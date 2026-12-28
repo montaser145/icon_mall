@@ -1,5 +1,4 @@
-import qrcode from 'qrcode-generator';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { getSession, useApp } from '../data/store';
 import { AppError, call } from '../data/tx';
 import type { Txt } from '../domain/types';
@@ -146,7 +145,6 @@ export const Stat = ({ v, label, to, hot, small }: { v: ReactNode; label: string
 export const Bars = ({ rows, empty }: { rows: [string, number, string?][]; empty?: string }) => { const m = Math.max(1, ...rows.map((r) => r[1])); return rows.length ? <div>{rows.map(([l, x, s]) => <div className="bar" key={l}><span>{l}</span><i style={{ width: `${Math.max(1, (x / m) * 100)}%` }} /><b className="n">{s ?? x.toLocaleString('en-US')}</b></div>)}</div> : <p className="mute">{empty ?? t('لا بيانات في هذه الفترة', 'No data in this period')}</p>; };
 export const Days = ({ data, label }: { data: [string, number][]; label: string }) => { const m = Math.max(1, ...data.map((d) => d[1])), top = data.findIndex((d) => d[1] === m); return <figure><div className="days" role="img" aria-label={label}>{data.map((d, i) => <i key={d[0]} title={`${d[0]}: ${d[1]}`} className={i === top ? 'hi' : ''} style={{ height: `${(d[1] / m) * 100}%` }} />)}</div><figcaption className="row between mute ltr" style={{ marginTop: 6 }}><span>{data[0]?.[0]}</span><span>{data.at(-1)?.[0]}</span></figcaption></figure>; };
 export const Meter = ({ ratio, mark }: { ratio: number; mark?: number }) => <div className="meter" role="meter" aria-label={t('نسبة الصرف من الحد', 'Share of limit spent')} aria-valuenow={Math.round(ratio * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${Math.min(100, ratio * 100)}%` }} />{mark !== undefined && <u style={{ insetInlineStart: `${mark}%` }} />}</div>;
-export const Qr = ({ text, size = 160 }: { text: string; size?: number }) => { const d = useMemo(() => { const q = qrcode(0, 'M'); q.addData(text); q.make(); const c = q.getModuleCount(); let p = ''; for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) if (q.isDark(y, x)) p += `M${x} ${y}h1v1h-1z`; return { p, c }; }, [text]); return <svg width={size} height={size} viewBox={`-2 -2 ${d.c + 4} ${d.c + 4}`} shapeRendering="crispEdges" role="img" aria-label={`QR ${text}`} style={{ background: '#fff', display: 'block', maxWidth: '100%' }}><path d={d.p} fill="#1E0309" /></svg>; };
 
 /* ---------- الجدول ---------- */
 export interface Col<R> { k: string; label: string; val: (r: R) => string | number; cell?: (r: R) => ReactNode }

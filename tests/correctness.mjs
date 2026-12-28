@@ -25,7 +25,7 @@ try {
         await p.locator('#hq').fill('عروض بيتزا');
         await p.keyboard.press('Enter');
       } else await nav(p, page === 'offer' ? 'v-offer-o1' : 'v-offers');
-      const title = p.locator('main').getByText('بيتزا كبيرة ومشروبان', { exact: true }).first();
+      const title = p.locator(page === 'chat' ? 'main .bot' : 'main').getByText('بيتزا كبيرة ومشروبان', { exact: true }).first();
       await title.waitFor();
       await p.clock.fastForward(31000);
       await title.waitFor({ state: 'hidden', timeout: 1000 });

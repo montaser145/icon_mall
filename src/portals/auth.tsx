@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { User } from '../domain/types';
-import { auth, DEMO_CODE, DEMO_PASSWORD } from '../data/services';
+import { auth, DEMO_CODE, DEMO_PASSWORD } from '../data/visitorServices';
 import { getDB, setSession, useApp } from '../data/store';
 import { call } from '../data/tx';
 import { d, getLang, t } from '../i18n';
 import { Logo, ShopFront } from '../ui/art';
-import { ask, Btn, errText, Form, go, Page, ui } from '../ui/kit';
+import { Btn, errText, Form, go, Page, ui } from '../ui/kit';
 import { roleName } from '../ui/labels';
-
-export const homeOf = (u: User) => ({ super: 'platform-home', admin: 'admin-home', finance: 'admin-home', moderator: 'admin-home', owner: 'shop-home', employee: 'shop-home', cashier: 'shop-redeem', visitor: 'v-home' })[u.role];
-export const logout = () => ask({ title: t('تسجّل الخروج؟', 'Sign out?'), body: t('كل ما حفظته يبقى كما هو.', 'Everything you saved stays.'), yes: t('اخرج', 'Sign out') }, () => { auth.logout(); go('login'); });
+import { homeOf, logout } from '../access';
 
 export function Login({ expired }: { expired?: boolean }) {
   const { session } = useApp(), [step, setStep] = useState<'phone' | 'code' | 'pw' | 'recover' | 'new'>('phone'), [phone, setPhone] = useState(''), [x, setX] = useState(''), [er, setEr] = useState(''), [wait, setWait] = useState(0), [busy, setBusy] = useState(false);

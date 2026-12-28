@@ -1,3 +1,4 @@
+import { Qr } from '../ui/Qr';
 import { useState } from 'react';
 import { balanceOf, couponState, DAY, dayKey, entitled, invState, isPro, lifecycle, offerPrice, paidOf, quotaOf, remaining, claimed, subOf, subState } from '../domain/rules';
 import { visibleOffers } from '../domain/selectors';
@@ -6,11 +7,12 @@ import { inboxOf, shop, type OfferInput, type ProductInput } from '../data/servi
 import { useApp } from '../data/store';
 import { d, date, ils, left, n, num, t, when } from '../i18n';
 import { Art, ShopFront } from '../ui/art';
-import { act, ask, Badge, Bars, bi, blank, Btn, Days, Empty, Form, fromLocal, go, Grid, opts, Page, Qr, Stat, toLocal, ui, useMall, type Field, type V } from '../ui/kit';
+import { act, ask, Badge, Bars, bi, blank, Btn, Days, Empty, Form, fromLocal, go, Grid, opts, Page, Stat, toLocal, ui, useMall, type Field, type V } from '../ui/kit';
 import { InvBadge, invName, Life, lifeName, LIFES, offerTag, offerTypes, redeemMsg, roleName, SubBadge } from '../ui/labels';
 import { Period, usePeriod, sumStat, daily, Statement, showReceipt, showInvoice } from './shared';
 import { Impact } from './campaigns';
-import { StorePeek } from './visitor';
+import { StorePeek } from './visitorPages';
+import { miss } from './shared';
 
 const useShop = () => { const a = useApp(), s = a.db.stores.find((x) => x.id === a.me?.storeId)!; return { ...a, s, sub: subOf(a.db, s.id), pro: isPro(a.db, s.id, a.now), offers: a.db.offers.filter((o) => o.storeId === s.id), prods: a.db.products.filter((p) => p.storeId === s.id), coupons: a.db.coupons.filter((c) => c.storeId === s.id) }; };
 const noPro = () => t('العروض للمشتركين. جدّد اشتراكك أولًا.', 'Offers need an active subscription.');
@@ -148,7 +150,6 @@ export function ShopReports() {
     <section><h2 style={{ marginBottom: 12 }}>{t('الزيارات كل يوم', 'Daily profile visits')}</h2><Days label={t('زيارات صفحة المحل', 'Profile visits')} data={daily(db.stats, 'visit', [s.id], p.from, p.to)} /></section>
     <div className="cols"><section><h2>{t('كل عرض', 'By offer')}</h2><Bars rows={offers.map((o) => [n(o.title), g('view', [o.id]), t(`${num(g('view', [o.id]))} شافوه، ${g('redeem', [o.id])} استخدموه`, `${num(g('view', [o.id]))} views, ${g('redeem', [o.id])} used`)] as [string, number, string]).filter((x) => x[1]).sort((a, b) => b[1] - a[1])} /></section><section><h2>{t('كل منتج: كوبونات مستخدمة', 'By product: redeemed coupons')}</h2><Bars rows={prods.map((x) => [n(x.name), g('redeem', offers.filter((o) => o.productId === x.id).map((o) => o.id))] as [string, number]).filter((x) => x[1])} /></section><section><h2>{t('شو يطلب زوار المول؟', 'Category demand')}</h2><Bars rows={cat.map((x) => [n(x.name), g('ask', [x.id])] as [string, number]).filter((x) => x[1]).sort((a, b) => b[1] - a[1])} /></section><section><h2>{t('أكثر كلمات البحث', 'Popular search terms')}</h2><p className="mute">{t('مما يكتبه الزوار، بلا هوية.', 'What visitors type, anonymously.')}</p><Bars rows={miss(db.stats.filter((x) => x.mallId === s.mallId && x.type === 'term' && x.d >= p.from && x.d <= p.to))} /></section><section><h2>{t('طلبوه وما لقوه', 'Unmet demand')}</h2><p className="mute">{t('فرص ممكن تضيفها.', 'Opportunities you could fill.')}</p><Bars rows={miss(db.stats.filter((x) => x.mallId === s.mallId && x.type === 'miss' && x.d >= p.from && x.d <= p.to))} /></section></div></Page>;
 }
-export const miss = (l: { ref: string; n: number }[]): [string, number][] => Object.entries(l.reduce<Record<string, number>>((a, x) => ({ ...a, [x.ref]: (a[x.ref] ?? 0) + x.n }), {})).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => [d(k), v]);
 
 /* ---------- الموظفون والدعم ---------- */
 export function ShopStaff() {
@@ -160,4 +161,3 @@ export function ShopSupport() {
   const { db, s } = useShop(), l = db.tickets.filter((k) => k.storeId === s.id);
   return <Page title={t('محتاج مساعدة؟', 'Need help?')} actions={<Btn kind="main" onClick={() => ui.form({ title: t('طلب جديد', 'New request'), fields: [{ k: 's', label: t('الموضوع', 'Subject'), req: true }, { k: 'b', label: t('التفاصيل', 'Details'), type: 'area', req: true }], submit: t('أرسل للإدارة', 'Send'), done: t('وصل طلبك', 'Request sent'), run: (v) => shop.request('support', String(v.s), String(v.b)) })}>{t('اكتب للإدارة', 'Write to management')}</Btn>}>{l.length ? <div className="lines">{l.map((k) => <div key={k.id} style={{ alignItems: 'start' }}><span className="grow"><h3>{d(k.subject)}</h3><p>{d(k.body)}</p>{k.replies.map((r) => <p key={r.at} className="tint" style={{ marginTop: 8, padding: 12 }}><b>{d(r.by)}:</b> {d(r.text)}</p>)}<span className="mute">{when(k.at)}</span></span><Badge tone={k.status === 'open' ? 'warn' : 'good'}>{k.status === 'open' ? t('مفتوح', 'Open') : t('انتهى', 'Closed')}</Badge></div>)}</div> : <Empty title={t('لا طلبات سابقة', 'No previous requests')} />}</Page>;
 }
-

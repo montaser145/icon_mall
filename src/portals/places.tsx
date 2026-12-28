@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { defaultSpot, listedStores, visitorSpot, type Spot } from '../domain/selectors';
 import type { DB, Loc, Store } from '../domain/types';
-import { visitor, visitorOf } from '../data/services';
+import { visitor, visitorOf } from '../data/visitorServices';
 import { useApp } from '../data/store';
 import { n, t } from '../i18n';
 import { litOf, MallModel } from '../ui/art';

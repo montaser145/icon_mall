@@ -1,5 +1,5 @@
 /** التنقل: يحفظ مكان التمرير والتصفية لكل صفحة، ويرجعها عند الرجوع، ولا يضيّع نموذجًا مفتوحًا */
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 const on = typeof window !== 'undefined', KEY = 'icon-ai.nav';
 interface Saved { trail: string[]; y: Record<string, number>; kept: Record<string, unknown>; drafts: Record<string, Record<string, unknown>> }
@@ -48,3 +48,13 @@ export function useKept<T>(key: string, init: T): [T, (v: T) => void] {
   return [v, (x) => { st.kept[k] = x; save(); set(x); }];
 }
 export const draft = { get: (k: string) => st.drafts[k], set: (k: string, v: Record<string, unknown>) => { st.drafts[k] = v; save(); }, clear: (k: string) => { delete st.drafts[k]; save(); } };
+
+// Run after the destination mounts, including on the first visit to a lazy portal.
+export function useRouteFocus(page: string, id: string) {
+  useEffect(() => {
+    const main = document.getElementById('main');
+    if (main && !main.contains(document.activeElement) && !document.querySelector('[role=dialog]')) {
+      main.focus({ preventScroll: true });
+    }
+  }, [page, id]);
+}

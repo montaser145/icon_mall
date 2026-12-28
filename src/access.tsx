@@ -1,0 +1,29 @@
+import { auth, system, visitor, visitorOf } from './data/visitorServices';
+import { resetDB, setSession, useApp } from './data/store';
+import { d, n, t, when } from './i18n';
+import { Icon } from './ui/art';
+import { act, ask, Btn, Empty, fromLocal, go, Page, toLocal, ui, useMall } from './ui/kit';
+import { roleName } from './ui/labels';
+import type { User } from './domain/types';
+
+export const homeOf = (u: User) => ({ super: 'platform-home', admin: 'admin-home', finance: 'admin-home', moderator: 'admin-home', owner: 'shop-home', employee: 'shop-home', cashier: 'shop-redeem', visitor: 'v-home' })[u.role];
+export const logout = () => ask({ title: t('تسجّل الخروج؟', 'Sign out?'), body: t('كل ما حفظته يبقى كما هو.', 'Everything you saved stays.'), yes: t('اخرج', 'Sign out') }, () => { auth.logout(); go('login'); });
+
+const DEMO = ['u-super', 'u-admin', 'u-fin', 'u-mod', 'u-s22', 'u-emp', 'u-cash'];
+
+function DevPanel() {
+  const { db, me, now, session } = useApp(), mall = useMall(), vis = visitorOf(), users = db.users.filter((u) => u.active), vm = db.malls.find((m) => m.id === session.mallId) ?? mall;
+  const as = (id: string) => { ui.closeAll(); if (!id) { auth.logout(); go('v-home'); } else go(homeOf(auth.enter(id))); };
+  return <div className="col" style={{ gap: 22 }}><p className="mute">{t('هذه الأدوات للتجربة فقط، وتُحذف من النسخة النهائية.', 'For testing only. Removed from the production build.')}</p>
+    <div><h3>{t('جرّب كدور آخر', 'Switch role')}</h3><div className="picks" style={{ margin: '8px 0' }}><button type="button" className="pick" aria-pressed={!me} onClick={() => as('')}>{roleName('visitor')}</button>{DEMO.map((id) => users.find((u) => u.id === id)).filter((u) => !!u).map((u) => <button key={u.id} type="button" className="pick" aria-pressed={me?.id === u.id} onClick={() => as(u.id)}>{roleName(u.role)}</button>)}</div><div className="f"><label htmlFor="dv-u">{t('أو أي حساب', 'Or any account')}</label><select id="dv-u" className="inp" value={me?.id ?? ''} onChange={(e) => as(e.target.value)}><option value="">{roleName('visitor')}</option>{users.map((u) => <option key={u.id} value={u.id}>{[d(u.name), roleName(u.role), n(db.malls.find((m) => m.id === u.mallId)?.name)].filter(Boolean).join(t('، ', ', '))}</option>)}</select></div></div>
+    <div className="cols"><div className="f"><label htmlFor="dv-m">{t('الزائر في أي مول؟', 'Visitor mall')}</label><select id="dv-m" className="inp" value={session.mallId} onChange={(e) => setSession({ mallId: e.target.value })}>{db.malls.map((m) => <option key={m.id} value={m.id}>{n(m.name)}</option>)}</select></div><div className="f"><label htmlFor="dv-q">{t('امسح رمز QR عند', 'Scan the QR at')}</label><select id="dv-q" className="inp" value={vis.qrId ?? ''} onChange={(e) => e.target.value && act(() => visitor.scan(e.target.value), t('تغيّر مكان الزائر', 'Visitor location changed'))}><option value="">{t('لم يمسح', 'Not scanned')}</option>{db.qrs.filter((q) => q.mallId === vm.id).map((q) => <option key={q.id} value={q.id}>{n(q.name)}{q.enabled ? '' : t(' (متوقف)', ' (disabled)')}</option>)}</select></div></div>
+    <div><h3>{t('الوقت في النظام', 'Simulated clock')}</h3><p style={{ margin: '4px 0 8px' }}>{when(now)}{db.offset !== 0 && <b> {t('(محاكى)', '(simulated)')}</b>}</p><div className="row">{[1, 7, 30].map((d) => <Btn sm key={d} onClick={() => act(() => system.shift(d), t('تقدّم الوقت', 'Clock moved'))}>{t(d === 1 ? 'يوم للأمام' : `${d} ${d < 11 ? 'أيام' : 'يومًا'} للأمام`, `+${d} day${d > 1 ? 's' : ''}`)}</Btn>)}<label className="vh" htmlFor="dv-t">{t('وقت محدد', 'Set time')}</label><input id="dv-t" type="datetime-local" className="inp" style={{ width: 230 }} value={toLocal(now)} onChange={(e) => { const x = fromLocal(e.target.value); if (!Number.isNaN(x)) void act(() => system.setClock(x)); }} /><Btn sm kind="text" disabled={!db.offset} onClick={() => act(() => system.realTime(), t('رجع للوقت الحقيقي', 'Back to real time'))}>{t('الوقت الحقيقي', 'Real time')}</Btn></div></div>
+    <div><h3>{t('ظروف صعبة', 'Conditions')}</h3><label className="chk"><input type="checkbox" checked={session.offline} onChange={(e) => setSession({ offline: e.target.checked })} />{t('النت فصل', 'Offline')}</label><label className="chk"><input type="checkbox" checked={session.slow} onChange={(e) => setSession({ slow: e.target.checked })} />{t('نت بطيء، لترى حالات التحميل', 'Slow network, to see loading states')}</label>{me && <Btn sm onClick={() => { setSession({ expired: true, next: location.hash.slice(1) }); ui.closeAll(); }}>{t('أنهِ الجلسة', 'Expire the session')}</Btn>}</div>
+    <Btn onClick={() => ask({ title: t('ترجع لبيانات البداية؟', 'Reset demo data?'), body: t('يُمسح كل ما أضفته في التجربة.', 'Everything you added is removed.'), yes: t('ارجع للبداية', 'Reset') }, () => { resetDB(); system.tick(); }, t('رجعت البيانات التجريبية', 'Demo data restored'))}>{t('ارجع لبيانات البداية', 'Reset demo data')}</Btn></div>;
+}
+export const DevBtn = () => { const { session } = useApp(); return session.demo ? <button type="button" className="ib" aria-label={t('أدوات التجربة', 'Testing tools')} title={t('أدوات التجربة', 'Testing tools')} onClick={() => ui.show(t('أدوات التجربة', 'Testing tools'), <DevPanel />, { wide: true })}><Icon k="flask" /></button> : null; };
+
+export function Denied() {
+  const { me } = useApp();
+  return <Page title={t('هاي مش إلك', 'No access')}><Empty title={t('حسابك لا يفتح هذه الصفحة', 'Your account cannot open this page')} body={t(`أنت داخل كـ${roleName(me!.role)}. اطلب من المدير إضافة الصلاحية.`, `You are signed in as ${roleName(me!.role)}. Ask an administrator for access.`)} action={<div className="row"><Btn kind="main" onClick={() => go(homeOf(me!))}>{t('إلى صفحتي', 'Go to my page')}</Btn><Btn onClick={logout}>{t('ادخل بحساب آخر', 'Use another account')}</Btn></div>} /></Page>;
+}
