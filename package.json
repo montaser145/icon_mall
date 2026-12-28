@@ -10,7 +10,7 @@
     "lint": "eslint src tests",
     "test": "vitest run",
     "e2e": "node tests/e2e.mjs",
-    "test:e2e": "npm run build && node tests/e2e.mjs && node tests/workflows.mjs && node tests/correctness.mjs && node tests/visitor-ui.mjs && node tests/staff-ui.mjs && node tests/ui-051.mjs",
+    "test:e2e": "npm run build && node tests/e2e.mjs && node tests/workflows.mjs && node tests/correctness.mjs && node tests/visitor-ui.mjs && node tests/staff-ui.mjs && node tests/ui-051.mjs && node tests/motion.mjs",
     "test:performance": "npm run build && node tests/performance.mjs",
     "test:ui": "npm run build && node tests/layout.mjs && node tests/tabs.mjs && node tests/a11y.mjs"
   },
