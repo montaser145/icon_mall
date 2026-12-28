@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { visitor } from '../data/visitorServices';
+import { topicWords } from '../domain/assistant';
 import { useKept } from '../ui/nav';
 import { n, t } from '../i18n';
 import { go, ui } from '../ui/kit';
@@ -148,7 +150,7 @@ function Directions() {
 }
 function Plan({ run }: { run: Finish }) {
   const { v, mall } = useV();
-  const [steps, set] = useKept<Choice[]>('agent-plan:' + mall.id + ':' + v.id, []);
+  const [steps, set] = useKept<Choice[]>('agent-plan:' + mall.id + ':' + v.id, [], 'visit');
   const [ready, review] = useState(steps.length > 0);
   const options: Choice[] = ['food', 'coffee', 'shoes', 'kids', 'perfume', 'deal'];
   return (
@@ -267,11 +269,41 @@ function ImageSearch({ insert }: { insert: Finish }) {
     </section>
   );
 }
+function Memory({ run }: { run: Finish }) {
+  const { db, v, mall, session } = useV();
+  const ctx = db.convs.find(c => c.id === v.convId && c.mallId === mall.id && c.visitorId === session.visitorId)?.ctx;
+  const [value, setValue] = useState(String(ctx?.budget || ''));
+  if (!ctx) return null;
+  const floor = db.floors.find(f => f.mallId === mall.id && f.level === ctx.floor);
+  const topic = topicWords(ctx.q).join(' ');
+  const valid = /^[1-9][0-9]{0,4}$/.test(value);
+  return <form className="agent-panel col" onSubmit={e => {
+    e.preventDefault();
+    if (!valid) return;
+    run(t('ميزانيتي ' + value + ' شيكل', 'My budget is ' + value + ' ILS'));
+  }}>
+    <strong dir="auto">{[topic, ctx.offersOnly && t('عروض فقط', 'Offers only'), floor && n(floor.name)].filter(Boolean).join(' · ') || ctx.q || t('بانتظار اختيارك', 'Waiting for a topic')}</strong>
+    <label className="f">{t('حد الميزانية بالشيكل', 'Budget limit in ILS')}
+      <input className="inp" type="text" inputMode="numeric" maxLength={5} required value={value}
+        placeholder={t('بدون حد', 'No limit')} onChange={e => setValue(e.target.value.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632)))} />
+    </label>
+    <button className="agent-run" type="submit" disabled={!valid}>{t('ابحث بالميزانية الجديدة', 'Search with this budget')}</button>
+    {ctx.budget > 0 && <button type="button" className="pick" onClick={() => run(t('بدون ميزانية', 'No budget limit'))}>
+      {t('ابحث بدون حد للسعر', 'Search without a price limit')}
+    </button>}
+    <p>{t('تُحفظ التفضيلات لهذه المحادثة على هذا الجهاز. مسحها يُبقي الرسائل والموقع وخطة الزيارة.', 'Preferences stay in this chat on this device. Clearing them keeps messages, location and your visit plan.')}</p>
+    <button type="button" className="pick agent-forget" onClick={() => { visitor.forgetContext(); ui.close(); }}>
+      {t('امسح تفضيلات الطلب', 'Clear request preferences')}
+    </button>
+  </form>;
+}
+
 export default function AgentPanel({ task, finish }: { task: string; finish: Finish }) {
   const done = (value: string) => {
     ui.close();
     finish(value);
   };
+  if (task === 'memory') return <Memory run={done} />;
   if (task === 'way') return <Directions />;
   if (task === 'voice') return <Voice insert={done} />;
   if (task === 'image') return <ImageSearch insert={done} />;

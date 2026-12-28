@@ -6,6 +6,10 @@ const T = (ar: string, en: string): Txt => ({ ar, en });
 /** متوسط رموز السؤال الواحد في البيانات التجريبية */
 export const TOK = { in: 900, out: 620 };
 export const DB_VERSION = 7;
+export const upperFloors: Floor[] = [
+  { id: 'f4', mallId: 'm1', level: 4, name: T('الطابق الرابع', 'Fourth floor') },
+  { id: 'f5', mallId: 'm1', level: 5, name: T('الطابق الخامس', 'Fifth floor') },
+];
 const HOURS: Hours = { open: '10:00', close: '22:00', friOpen: '14:00', friClose: '23:00' };
 const ALL: Feature[] = ['profile', 'products', 'offers', 'coupons', 'ai', 'analytics'];
 
@@ -73,7 +77,7 @@ export function seed(now = Date.now()): DB {
   });
   const malls = [mall('m1', T('آيكون مول', 'ICON Mall'), T('رام الله', 'Ramallah'), '#4B0D22', -200, 1500), mall('m2', T('سوق الكرمل', 'Karmel Market'), T('نابلس', 'Nablus'), '#1F6B57', -340, 1500)];
   const FN = [T('الطابق الأرضي', 'Ground floor'), T('الطابق الأول', 'First floor'), T('الطابق الثاني', 'Second floor'), T('الطابق الثالث', 'Third floor')];
-  const floors: Floor[] = [...FN.map((name, i) => ({ id: `f${i}`, mallId: 'm1', level: i, name })), ...FN.slice(0, 2).map((name, i) => ({ id: `g${i}`, mallId: 'm2', level: i, name }))];
+  const floors: Floor[] = [...FN.map((name, i) => ({ id: `f${i}`, mallId: 'm1', level: i, name })), ...upperFloors, ...FN.slice(0, 2).map((name, i) => ({ id: `g${i}`, mallId: 'm2', level: i, name }))];
   const categories: Category[] = ['m1', 'm2'].flatMap((m) => CATS.slice(0, m === 'm1' ? 8 : 4).map(([id, ar, en, icon, keywords, parentId], i) => ({ id: m === 'm1' ? id : `k${id}`, mallId: m, name: T(ar, en), icon, keywords, parentId, order: i, active: true })));
   const base = { hours: HOURS, holidays: [], closedUntil: null, closedNote: '', patch: null, move: null, logo: '', cover: '' };
   const stores: Store[] = SHOPS.map(([id, f, unit, ar, en, cat, sub, color, way, desc], i) => ({ ...base, hours: { ...HOURS }, holidays: [], id, mallId: 'm1', name: T(ar, en), desc, phone: sub === null ? '' : `02 000 00${10 + i}`, color, catId: cat, floorId: `f${f}`, unit, way, status: 'active', ownerId: sub === null ? null : `u-${id}`, createdAt: d(-180 + i * 4) }));

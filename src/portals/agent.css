@@ -700,3 +700,15 @@ body:has(.agent) {
     box-shadow: 0 6px 16px #a24f1117;
   }
 }
+.agent .chips .agent-minimum {
+  background: var(--wine);
+  color: white;
+}
+.agent .chips .agent-memory {
+  background: var(--paper);
+  border-color: var(--wine);
+}
+.agent-panel .agent-forget {
+  color: var(--wine);
+  border-color: currentColor;
+}

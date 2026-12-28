@@ -283,7 +283,9 @@ export function Redeem() {
       else result.current?.scrollIntoView({block:'nearest'});
     }
   },[checked]);
-  const focus=()=>requestAnimationFrame(()=>document.getElementById('rc')?.focus());
+  const focus=()=>requestAnimationFrame(()=>{
+    if (!matchMedia('(pointer:coarse)').matches) document.getElementById('rc')?.focus();
+  });
   const used=coupons.filter(c=>c.redeemedBy===me?.id&&c.status==='redeemed'&&c.redeemedAt!>=shift&&c.redeemedAt!<=now);
   useEffect(()=>{
     const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!document.querySelector('[role=dialog]'))setFast(false);};
@@ -369,7 +371,7 @@ export function Redeem() {
       {typeof navigator.vibrate==='function' && <button type="button" className="pick" aria-pressed={haptic} onClick={()=>setHaptic(!haptic)}>{t('اهتزاز','Vibrate')}</button>}
       <b>{n(s.name)}</b>
     </div>
-    <div className="two checkout" data-hand={hand}><div className="panel on-wine register">{!res ? <form className="col" onSubmit={(e) => { e.preventDefault(); look(code); }}><div className="f"><label htmlFor="rc">{t('حرف ثم 5 أرقام، كما هو عند الزبون', 'One letter then 5 digits, as shown by the customer')}</label><input id="rc" className="inp ltr" autoComplete="off" autoCapitalize="characters" autoFocus dir="ltr" placeholder="A12345" enterKeyHint="done" aria-invalid={malformed} aria-describedby="code-help" value={code} onChange={(e) => { setCode(clean(e.target.value)); setAbc(null); }} />
+    <div className="two checkout" data-hand={hand}><div className="panel on-wine register">{!res ? <form className="col" onSubmit={(e) => { e.preventDefault(); look(code); }}><div className="f"><label htmlFor="rc">{t('حرف إنجليزي ثم 5 أرقام', 'One letter then 5 digits')}</label><input id="rc" className="inp ltr" autoComplete="off" autoCapitalize="characters" autoFocus={!matchMedia('(pointer:coarse)').matches} dir="ltr" placeholder="A12345" enterKeyHint="done" aria-invalid={malformed} aria-describedby="code-help" value={code} onChange={(e) => { setCode(clean(e.target.value)); setAbc(null); }} />
         <span className="code-steps" dir="ltr" aria-hidden="true">
           {Array.from({ length: 6 }, (_, i) => <i key={i} className={i < code.length ? 'filled' : ''} />)}
         </span>

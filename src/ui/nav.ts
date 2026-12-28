@@ -8,7 +8,12 @@ const fresh = (): Saved => ({ trail: [], y: {}, kept: {}, drafts: {} });
 let st: Saved = fresh();
 if (on) try { st = { ...fresh(), ...(JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Partial<Saved>) }; } catch { /* نبدأ من جديد */ }
 let timer: ReturnType<typeof setTimeout> | undefined;
-const save = () => { clearTimeout(timer); timer = setTimeout(() => { try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch { /* صورة كبيرة أو تخزين ممنوع */ } }, 150); };
+const flushSaved = () => {
+  clearTimeout(timer);
+  try { sessionStorage.setItem(KEY, JSON.stringify(st)); } catch { /* صورة كبيرة أو تخزين ممنوع */ }
+};
+if (on) window.addEventListener('pagehide', flushSaved);
+const save = () => { clearTimeout(timer); timer = setTimeout(flushSaved, 150); };
 
 /* ---------- الحركة بين الصفحات: للزائر فقط، وتُلغى لمن أوقف الحركة في جهازه ---------- */
 type Move = 'fwd' | 'back' | 'fade' | 'list';
@@ -78,8 +83,8 @@ if (on) {
 }
 export const useRoute = () => useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f); }, () => cur);
 /** حالة قائمة تبقى عند فتح التفاصيل والرجوع، وعند تغيير اللغة أو تحديث الصفحة */
-export function useKept<T>(key: string, init: T): [T, (v: T) => void] {
-  const [k] = useState(() => `${route()}::${key}`), [v, set] = useState<T>(() => (k in st.kept ? (st.kept[k] as T) : init));
+export function useKept<T>(key: string, init: T, scope = route()): [T, (v: T) => void] {
+  const [k] = useState(() => `${scope}::${key}`), [v, set] = useState<T>(() => (k in st.kept ? (st.kept[k] as T) : init));
   return [v, (x) => { st.kept[k] = x; save(); set(x); }];
 }
 // Explicit partial saves must survive an immediate reload. Autosaves stay debounced.

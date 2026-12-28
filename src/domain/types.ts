@@ -61,9 +61,9 @@ export interface Payment { id: ID; mallId: ID; storeId: ID; invoiceId: ID; amoun
 /** سند ثابت: لا يعدّل ولا يحذف بعد إصداره */
 export interface Receipt { readonly id: ID; readonly no: string; readonly mallId: ID; readonly storeId: ID; readonly paymentId: ID; readonly invoiceNo: string; readonly amount: number; readonly method: 'cash' | 'bank'; readonly ref: string; readonly at: number; readonly by: string; readonly kind: 'receipt' | 'reversal' }
 export interface Card { kind: 'offer' | 'product' | 'store'; id: ID; sponsored: boolean }
-export interface Msg { id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; cancelled?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; directoryCategory?: ID; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
-export interface ChatCtx { q: string; catId: ID | null; budget: number }
-export interface Conversation { id: ID; mallId: ID; visitorId: ID; at: number; catId: ID | null; qrId: ID | null; lang: 'ar' | 'en'; msgs: Msg[]; ctx?: ChatCtx | null; loc?: Loc | null }
+export interface Msg { minimum?: number; id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; cancelled?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; directoryCategory?: ID; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
+export interface ChatCtx { floor?: number; offersOnly?: boolean; q: string; catId: ID | null; budget: number }
+export interface Conversation { memorySince?: number; id: ID; mallId: ID; visitorId: ID; at: number; catId: ID | null; qrId: ID | null; lang: 'ar' | 'en'; msgs: Msg[]; ctx?: ChatCtx | null; loc?: Loc | null }
 export interface Report { id: ID; mallId: ID; convId: ID; question: string; answer: string; note: string; status: 'open' | 'resolved'; at: number; correction: string }
 export interface Unanswered { id: ID; mallId: ID; q: string; count: number; status: 'open' | 'answered' | 'absent'; at: number }
 export interface Knowledge { id: ID; mallId: ID; type: 'mall' | 'faq' | 'custom' | 'store' | 'facility' | 'event'; q: string; a: Txt; keywords: string; status: 'draft' | 'published'; versions: { at: number; by: string; a: Txt }[]; updatedAt: number }

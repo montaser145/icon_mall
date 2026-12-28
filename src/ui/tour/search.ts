@@ -145,6 +145,7 @@ export function matches(d: Destination, q: string) {
   if (q === '@shops') return !d.facility && !/food|coffee|kids|services/.test(categoryFor(d));
   if (!term) return !q.trim();
   const raw = term.length > 4 ? term.replace(/^ال/, '') : term;
+  if (/^(نظارات|بصريات|glasses|eyeglasses|optics|eyewear|spectacles)$/.test(raw) && /Optics/.test(d.place)) return true;
   const category = groups.find(([re]) => re.test(raw));
   if (category) return category[1].test(d.place) || (!!d.category && groupIds[groups.indexOf(category)] === d.category);
   return [d.title, d.extra || '', aliases[d.place] || ''].some(

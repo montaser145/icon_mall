@@ -1,6 +1,6 @@
 import { slotFor } from '../ui/tour/tenants';
 import { TourCover } from '../ui/TourCover';
-import { useRouteFocus } from '../ui/nav';
+import { draft, useRouteFocus } from '../ui/nav';
 import { lazy, useEffect, useRef, useState } from 'react';
 import { DAY, dayKey, entitled, mallLive } from '../domain/rules';
 import { visibleOffers, blockerOf, cardState, todayOffers, visitorSpot } from '../domain/selectors';
@@ -8,14 +8,14 @@ import type { Card, DB, Store } from '../domain/types';
 import { norm, getLang, n, num, shops, t, when } from '../i18n';
 import { setSession, useApp } from '../data/store';
 import { call, wait } from '../data/tx';
-import { visitor } from '../data/visitorServices';
+import { visitor, visitorOf } from '../data/visitorServices';
 import { Art, Icon, litOf, Logo, MallModel } from '../ui/art';
 import { act, ask, Badge, Btn, copy, Empty, go, Load, ui, useMall } from '../ui/kit';
 import { roleName } from '../ui/labels';
 import { homeOf } from '../access';
 import { Here, locate } from './places';
 import { useV, OfferTile, ProductTile, StoreLine, StoreTile, ClaimBtn } from './visitorCards';
-import { TaskGrid, AgentStart, AgentInput, AgentIcon, useChatViewport } from './Agent';
+import { openAgent, TaskGrid, AgentStart, AgentInput, AgentIcon, useChatViewport } from './Agent';
 import { searchTerms } from '../domain/assistant';
 import { Deferred } from '../ui/Deferred';
 
@@ -135,13 +135,21 @@ function Chat() {
     [busy, setBusy] = useState(false),
     box = useRef<HTMLDivElement>(null),
     once = useRef(false);
-  const conv = db.convs.find((c) => c.id === v.convId),
+  const conv = db.convs.find((c) => c.id === v.convId && c.mallId === mall.id && c.visitorId === session.visitorId),
     msgs = conv?.msgs ?? [],
     cfg = db.ai.find((a) => a.mallId === mall.id)!;
+  const draftKey = (id: string | null) => JSON.stringify(['chat', session.userId, v.id, id]);
+  const scope = draftKey(v.convId);
   const send = async (text: string, retry?: string) => {
     if (!text.trim() || busy) return;
     if (active.current) return;
     const id = visitor.push(text.trim(), retry);
+    const unsent = draft.get(scope);
+    if (!v.convId && unsent) {
+      // A shortcut can create the first conversation while a different draft is in progress.
+      draft.set(draftKey(visitorOf().convId), unsent);
+      draft.clear(scope);
+    }
     const token = Symbol();
     active.current = token;
     message.current = id;
@@ -167,7 +175,7 @@ function Chat() {
     active.current = null;
     setBusy(false);
   };
-  const scope = JSON.stringify(['chat', session.userId, v.id, v.convId]);
+
   const run = useRef(send);
   run.current = send;
   useEffect(() => {
@@ -217,13 +225,18 @@ function Chat() {
   const destination =
     single && cardState(db, single, now) === 'ok' ? db.stores.find((s) => s.id === storeId && s.mallId === mall.id) : null;
   const chips =
-    cfg.enabled && last && !last.me && last.source === 'recommendation'
+    cfg.enabled && conv?.ctx && last && !last.me && last.source === 'recommendation'
       ? single
         ? [t('شو في غيره؟', 'What else?')]
         : last.chips
       : [];
-  const suggestions = (chips.length > 0 || destination) && !busy && (
+  const memory = cfg.enabled && conv?.ctx;
+  const minimum = memory && last?.minimum;
+  const suggestions = (memory || destination) && !busy && (
     <div className="chips">
+      {minimum && <button className="agent-minimum" onClick={() => send(t('ميزانيتي ' + minimum + ' شيكل', 'My budget is ' + minimum + ' ILS'))}>
+        {t('ارفع الحد إلى ', 'Raise limit to ')}<bdi dir="ltr">₪{minimum}</bdi>
+      </button>}
       {destination && (
         <button
           className="agent-route"
@@ -234,6 +247,9 @@ function Chat() {
           {t('خذني إليه', 'Take me there')}
         </button>
       )}
+      {memory && <button className="agent-memory" onClick={() => openAgent('memory', t('ذاكرة الطلب', 'Request memory'), send)}>
+        {t('ذاكرة الطلب', 'Memory')}{memory.budget > 0 && <> · <bdi dir="ltr">₪{memory.budget}</bdi></>}
+      </button>}
       {chips.map((c) => (
         <button key={c} type="button" onClick={() => send(c)}>
           {c}

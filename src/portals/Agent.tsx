@@ -9,7 +9,7 @@ import { useV } from './visitorCards';
 
 const Panel = lazy(() => import('./AgentPanel'));
 type Run = (text: string) => void;
-const open = (task: string, title: string, finish: Run) =>
+export const openAgent = (task: string, title: string, finish: Run) =>
   ui.show(
     title,
     <Deferred>
@@ -34,7 +34,7 @@ export function TaskGrid({ send, inSheet = false }: { send: Run; inSheet?: boole
           key={task}
           onClick={() => {
             if (inSheet) ui.close();
-            open(task, label, send);
+            openAgent(task, label, send);
           }}
         >
           <svg fill="none" viewBox="0 0 64 58" aria-hidden="true">
@@ -157,12 +157,12 @@ export function AgentInput({
       onSubmit={(e) => {
         e.preventDefault();
         if (!q.trim() || busy) return;
-        send(q);
         change('');
+        send(q);
         ref.current?.blur();
       }}
     >
-      <button type="button" className="agent-photo" aria-label={photo} onClick={() => open('image', photo, insert)}>
+      <button type="button" className="agent-photo" aria-label={photo} onClick={() => openAgent('image', photo, insert)}>
         <AgentIcon name="image" />
       </button>
       <label className="vh" htmlFor="cq">
@@ -184,7 +184,7 @@ export function AgentInput({
           }
         }}
       />
-      <button type="button" className="agent-mic" aria-label={mic} onClick={() => open('voice', mic, insert)}>
+      <button type="button" className="agent-mic" aria-label={mic} onClick={() => openAgent('voice', mic, insert)}>
         <AgentIcon name="mic" />
       </button>
       {busy ? (

@@ -13,14 +13,18 @@ export function useTrip(state: Travel, level: number, place: string, points: Des
     spot = visitorSpot(db, v),
     loc = v.loc;
   const floor = db.floors.find((f) => f.mallId === mall.id && f.id === spot?.floorId);
-  const local =
-    loc?.kind === 'store' && points.some((d) => d.level === floor?.level && d.place === '@' + loc.id)
-      ? '@' + loc.id
-      : loc?.kind === 'qr' && db.qrs.some((q) => q.enabled && q.mallId === mall.id && q.id === loc.id)
-        ? qrPoints[loc.id]
-        : undefined;
-  const here =
-    local && floor && spot && floors[floor.level] ? { level: floor.level, key: local, name: n(spot.label) } : null;
+  // Unmapped demo units have no exact point. Preserve the floor and explicitly
+  // start at its lift instead of silently routing from the main entrance.
+  const key = loc?.kind === 'store' && points.some(d => d.level === floor?.level && d.place === '@' + loc.id)
+    ? '@' + loc.id
+    : loc?.kind === 'qr' && db.qrs.some(q => q.enabled && q.mallId === mall.id && q.id === loc.id)
+      ? qrPoints[loc.id]
+      : loc?.kind === 'entrance' && db.entrances.some(e => e.id === loc.id && e.mallId === mall.id && e.open)
+        ? loc.id === 'en2' ? 'parking' : loc.id === 'en1' ? 'gate' : undefined
+        : loc?.kind === 'floor' ? 'lift' : undefined;
+  const here = floor && spot && floors[floor.level] && loc && (loc.kind !== 'qr' || key)
+    ? { level: floor.level, key: key ?? 'lift', name: n(spot.label) + (!key || loc.kind === 'floor' ? t(' · عند المصعد',' · By the lift') : '') }
+    : null;
   const chosen = points.find((d) => d.level + ':' + d.place === state.origin);
   const anchor = (!state.origin || state.origin === 'here') && here ? here : null;
   const origin = chosen?.place === '!gate' ? '0:gate' : anchor ? 'here' : chosen ? state.origin! : '0:gate',

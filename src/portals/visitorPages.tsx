@@ -87,7 +87,7 @@ function OfferFilters({children,count,total,clear}:{children:React.ReactNode;cou
 type CompareKind='offer'|'product';
 function Compare({kind,first,scope}:{kind:CompareKind;first?:string;scope?:string[]}){
   const {db,offers,mall,now,flo}=useV();
-  const rows=kind==='offer'
+  const pool=kind==='offer'
     ? offers.filter(o=>!scope||scope.includes(o.id)).map(o=>({
       id:o.id,name:n(o.title),image:o.image,store:o.storeId,price:o.after,before:o.before,
       note:left(o.end,now),terms:n(o.terms)
@@ -97,16 +97,29 @@ function Compare({kind,first,scope}:{kind:CompareKind;first?:string;scope?:strin
       return {id:p.id,name:n(p.name),image:p.image,store:p.storeId,price:best?.after??p.price,before:p.price,
         note:p.stock!=='in'?t('غير متوفر','Out of stock'):best?t('يتطلب كوبونًا','Coupon required'):t('متوفر','In stock'),terms:n(best?.terms)};
     });
-  const [ids,setIds]=useState(()=>{const a=first??rows[0]?.id;return [a,rows.find(r=>r.id!==a)?.id];});
+  const categories=new Map(db.stores.map(s=>[s.id,s.catId]));
+  const category=(id?:string)=>categories.get(pool.find(r=>r.id===id)?.store??'');
+  const groups=new Map<string,string[]>();
+  for(const item of pool){
+    const cat=categories.get(item.store);
+    if(cat)groups.set(cat,[...(groups.get(cat)??[]),item.id]);
+  }
+  const rows=pool.filter(r=>{
+    const cat=categories.get(r.store);
+    return cat && (groups.get(cat)?.length??0)>1 && (!first || cat===category(first));
+  });
+  const partner=(id?:string)=>groups.get(category(id)??'')?.find(x=>x!==id);
+  const [ids,setIds]=useState(()=>{const a=first??rows[0]?.id;return [a,partner(a)];});
+  const select=(index:number,id:string)=>setIds(([a,b])=>index?[a,id]:[id,category(id)===category(b)?b:partner(id)]);
   if(rows.length<2)return <p role="status">{t('ما في خيارين متاحين للمقارنة حاليًا.','Two available items are needed to compare.')}</p>;
   const visit=(path:string)=>{ui.closeAll();go(path);};
   return <div className="compare-pair">{ids.map((id,i)=>{
     const row=rows.find(r=>r.id===id),store=db.stores.find(s=>s.id===row?.store);
     return <div key={i} className="compare-item">
       <label>{i?t('الخيار الثاني','Second item'):t('الخيار الأول','First item')}
-        <select className="inp" value={row?id:''} onChange={e=>setIds(ids.map((v,j)=>i===j?e.target.value:v))}>
+        <select className="inp" value={row?id:''} onChange={e=>select(i,e.target.value)}>
           {!row&&<option value="">{t('اختر بديلًا','Pick another')}</option>}
-          {rows.filter(r=>r.id!==ids[1-i]).map(r=><option key={r.id} value={r.id}>{r.name} · {n(db.stores.find(s=>s.id===r.store)?.name)}</option>)}
+          {rows.filter(r=>r.id!==ids[1-i] && (!i || category(r.id)===category(ids[0]))).map(r=><option key={r.id} value={r.id}>{r.name} · {n(db.stores.find(s=>s.id===r.store)?.name)}</option>)}
         </select>
       </label>
       {row&&store?<><div className="compare-art">{isPhoto(row.image)?<img src={row.image} alt=""/>:<Art k={row.image} w={180}/>}</div>
@@ -176,7 +189,7 @@ function Offers() {
     </div>
     <div className="row between offer-count">
       <span role="status">{t(`عدد العروض: ${list.length}`, `Offers: ${list.length}`)}</span>
-      {list.length>1&&<CompareButton kind="offer" first={list[0].id} scope={list.map(o=>o.id)}/>}
+      {list.length>1&&<CompareButton kind="offer" scope={list.map(o=>o.id)}/>}
       {any && <button type="button" className="reset-offers"  onClick={reset}>{t('مسح الكل', 'Reset all')}</button>}
     </div>
     {list.length ? <div className="tiles">{list.map((o) => <OfferTile key={o.id} o={o} db={db} saved={mall.flags.favorites ? v.favOffers.includes(o.id) : undefined} />)}</div> : <div className="offers-empty"><Empty

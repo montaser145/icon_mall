@@ -93,3 +93,54 @@ it('preserves mall and location on unknown or disabled QR in another mall', () =
     expect(visitorOf().loc).toEqual(loc);
   }
 });
+
+const activeChat = () => getDB().convs.find(c => c.id === visitorOf().convId)!;
+
+it('keeps preferences in the right chat and only carries budgets to new topics on request', () => {
+  ask('عروض بيتزا بحدود ٨٠ شيكل');
+  const first = activeChat().id;
+  visitor.newChat();
+  ask('قهوة');
+  expect(activeChat().ctx?.budget).toBe(0);
+  visitor.resume(first);
+  expect(ask('ميزانيتي ٥٠').minimum).toBe(69);
+  expect(activeChat().ctx).toMatchObject({budget: 50, offersOnly: true});
+  ask('قهوة بنفس الميزانية');
+  expect(activeChat().ctx).toMatchObject({budget: 50, offersOnly: false});
+  ask('بيتزا');
+  expect(activeChat().ctx?.budget).toBe(0);
+  ask('عروض فقط');
+  expect(activeChat().ctx).toMatchObject({q:'بيتزا', offersOnly:true});
+  expect(ask('عروض اليوم').cards.length).toBeGreaterThan(1);
+  ask('بيتزا');
+  expect(ask('شو في عروض اليوم؟ لحد 50 شيكل').cards.length).toBeGreaterThan(0);
+  expect(activeChat().ctx?.q).not.toContain('بيتزا');
+});
+
+it('refines floor and budget independently and never suggests a higher price on the wrong floor', () => {
+  ask('Pizza offers around 80 ILS');
+  expect(ask('Fifth floor').cards).toEqual([]);
+  expect(ask('my budget is 50').minimum).toBeUndefined();
+  expect(activeChat().ctx).toMatchObject({budget:50, floor:5, offersOnly:true});
+  ask('No budget limit');
+  expect(activeChat().ctx).toMatchObject({budget:0, floor:5});
+  const floor = getDB().stores.find(s=>s.id==='s22')!.floorId;
+  expect(ask('floor ' + getDB().floors.find(f=>f.id===floor)!.level).cards.map(c=>c.id)).toEqual(['o1']);
+});
+
+it('clears only request memory, preserving the transcript and isolating visitors and malls', () => {
+  ask('بيتزا بحدود ٨٠');
+  const {id,msgs} = activeChat();
+  visitor.forgetContext();
+  expect(activeChat().ctx).toBeNull();
+  expect(activeChat().msgs).toEqual(msgs);
+  expect(ask('ميزانيتي ٨٠').cards).toEqual([]);
+  expect(ask('بيتزا').cards.map(c => c.id)).toEqual(['o1']);
+  expect(activeChat().ctx?.budget).toBe(80);
+  setSession({mallId:'m2'});
+  expect(()=>visitor.resume(id)).toThrow();
+  expect(()=>visitor.dropChat(id)).toThrow();
+  setSession({mallId:'m1',visitorId:'other'});
+  expect(()=>visitor.resume(id)).toThrow();
+  expect(()=>visitor.dropChat(id)).toThrow();
+});

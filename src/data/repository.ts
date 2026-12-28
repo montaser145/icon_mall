@@ -1,5 +1,5 @@
 import type { DB } from '../domain/types';
-import { DB_VERSION } from './seed';
+import { DB_VERSION, upperFloors } from './seed';
 
 export interface Repository {
   load(): DB | null;
@@ -21,7 +21,15 @@ export class LocalRepository implements Repository {
       this.rev = localStorage.getItem(REV) ?? '';
       if (raw === null) return null;
       const db = JSON.parse(raw) as DB | null;
-      if (db?.v === DB_VERSION) return db;
+      if (db?.v === DB_VERSION) {
+        // Preserve edited floors and all visitor data in existing four-floor demos.
+        if (db.malls?.some(m => m.id === 'm1') && Array.isArray(db.floors)) {
+          for (const f of upperFloors) {
+            if (!db.floors.some(x => x.id === f.id || (x.mallId === f.mallId && x.level === f.level))) db.floors.push(f);
+          }
+        }
+        return db;
+      }
     } catch { /* Keep the original bytes available even when JSON parsing failed. */ }
     this.recovery = raw;
     return null;

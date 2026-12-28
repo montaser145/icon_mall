@@ -80,7 +80,7 @@ export const visitor = {
   push(text: string, retry?: ID): ID {
     return tx((t) => {
       const v = vis(t), s = getSession();
-      let c = t.db.convs.find((x) => x.id === v.convId);
+      let c = conversationFor(t);
       if (!c) { c = t.add('convs', { id: t.id('cv'), mallId: v.mallId, visitorId: s.visitorId, at: t.at, catId: null, qrId: v.qrId, loc: v.loc, lang: s.lang, msgs: [] }); t.set('visitors', v.id, { convId: c.id, spent: 0 }); }
       const id = retry ?? t.id('ms');
       t.set('convs', c.id, { msgs: retry ? c.msgs.map((m) => (m.id === retry ? { ...m, failed: false, cancelled: false } : m)) : [...c.msgs, { id, me: true, text, at: t.at, cards: [], steps: [], chips: [], cost: 0 }] });
@@ -109,7 +109,7 @@ export const visitor = {
       const resting = () => plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
       if (!cfg.enabled) return resting();
       if (!rates) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }
-      const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: location, ctx: c.ctx, seen: c.msgs.flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
+      const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: location, ctx: c.ctx, seen: c.msgs.slice(c.memorySince ?? 0).flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
       // The simulator knows the entire token count before delivery. Reserve the exact
       // quote in this synchronous transaction, before logging or showing any cards.
       const inTok = baseTokens.input + text.length * 2 + a.cards.length * 40;
@@ -124,7 +124,7 @@ export const visitor = {
       const cost = dollars(units(reservation.inputCost) + units(reservation.outputCost));
       log(rates.id === p.primary ? 'ok' : 'fallback', rates.id, inTok, outTok, cost);
       if (active) t.set('visitors', v.id, { spent: dollars(units(v.spent) + units(cost)), ...(a.loc ? { loc: a.loc } : {}) });
-      say({ text: a.text, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
+      say({ text: a.text, minimum: a.minimum, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
       t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? location, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);
       for (const id of a.eligibleStores ?? []) {
@@ -144,10 +144,16 @@ export const visitor = {
     });
   },
   /** يرجع لمحادثة سابقة من نفس الجهاز */
-  resume(id: ID) { tx((t) => { const c = t.get('convs', id); if (c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.set('visitors', vis(t).id, { convId: id, spent: c.msgs.reduce((a, m) => a + m.cost, 0) }); }); },
-  dropChat(id: ID) { tx((t) => { const c = t.get('convs', id), v = vis(t); if (c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.del('convs', id); if (v.convId === id) t.set('visitors', v.id, { convId: null, spent: 0 }); }); },
+  forgetContext() {
+    tx(t => {
+      const c = conversationFor(t);
+      if (c) t.set('convs', c.id, { ctx: null, memorySince: c.msgs.length });
+    });
+  },
+  resume(id: ID) { tx((t) => { const c = t.get('convs', id); if (c.mallId !== getSession().mallId || c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.set('visitors', vis(t).id, { convId: id, spent: c.msgs.reduce((a, m) => a + m.cost, 0) }); }); },
+  dropChat(id: ID) { tx((t) => { const c = t.get('convs', id), v = vis(t); if (c.mallId !== getSession().mallId || c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.del('convs', id); if (v.convId === id) t.set('visitors', v.id, { convId: null, spent: 0 }); }); },
   newChat() { tx((t) => t.set('visitors', vis(t).id, { convId: null, spent: 0 })); },
-  clearChat() { tx((t) => { const v = vis(t); if (v.convId) t.del('convs', v.convId); t.set('visitors', v.id, { convId: null, spent: 0 }); }); },
+  clearChat() { tx((t) => { const v = vis(t); const c = conversationFor(t); if (c) t.del('convs', c.id); t.set('visitors', v.id, { convId: null, spent: 0 }); }); },
   report(msgId: ID, note: string) {
     tx((t) => {
       const v = vis(t), c = t.get('convs', v.convId!), i = c.msgs.findIndex((m) => m.id === msgId);
