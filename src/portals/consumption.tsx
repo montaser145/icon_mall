@@ -41,6 +41,7 @@ export function Consumption() {
 function Summary() {
   const { db, now } = useApp(), p = usePeriod(now, 'month'), [mall, setMall] = useKept('mall', ''), x = usageIn(db, p.ft, p.tt, mall), [by, setBy] = useKept<'day' | 'month'>('by', 'day');
   if (!p.valid) return <Period p={p} />;
+  const was = usageIn(db, shiftDay(p.ft, -p.len), p.ft, mall);
   const monthly = by === 'month' || p.len > 120;
   const data: [string, number][] = [];
   if (monthly) {
@@ -61,7 +62,7 @@ function Summary() {
     }
   }
   return <><div className="row"><Period p={p} /><div className="f" style={{ width: 200 }}><label htmlFor="cm" className="vh">{t('المول', 'Mall')}</label><select id="cm" className="inp" value={mall} onChange={(e) => setMall(e.target.value)}><option value="">{t('كل المولات', 'All malls')}</option>{db.malls.map((m) => <option key={m.id} value={m.id}>{n(m.name)}</option>)}</select></div></div>
-    <div className="stats"><Stat v={num(x.cost, 2)} label={t('دولار، التكلفة', 'US dollars, cost')} /><Stat v={num(x.n)} label={t('سؤالًا', 'questions')} /><Stat v={num(x.inTok / 1000)} label={t('ألف رمز إدخال', 'thousand input tokens')} /><Stat v={num(x.outTok / 1000)} label={t('ألف رمز إخراج', 'thousand output tokens')} /></div>
+    <div className="stats"><Stat vs={[x.cost, was.cost]} v={num(x.cost, 2)} label={t('دولار، التكلفة', 'US dollars, cost')} /><Stat vs={[x.n, was.n]} v={num(x.n)} label={t('سؤالًا', 'questions')} /><Stat v={num(x.inTok / 1000)} label={t('ألف رمز إدخال', 'thousand input tokens')} /><Stat v={num(x.outTok / 1000)} label={t('ألف رمز إخراج', 'thousand output tokens')} /></div>
     <div className="cols"><section><h2 style={{ marginBottom: 12 }}>{t('كم يكلفك الواحد؟', 'Unit cost')}</h2><dl className="kv" style={{ fontSize: 18 }}><dt>{t('السؤال', 'Per question')}</dt><dd>{cents(per(x.cost, x.n))}</dd><dt>{t('المحادثة', 'Per conversation')}</dt><dd>{cents(per(x.cost, x.convs))}</dd><dt>{t('الزائر', 'Per visitor')}</dt><dd>{cents(per(x.cost, x.visitors))}</dd><dt>{t('أسئلة في المحادثة', 'Questions per conversation')}</dt><dd className="n">{num(per(x.n, x.convs), 1)}</dd></dl></section>
       <section><h2 style={{ marginBottom: 12 }}>{t('أين يذهب المال؟', 'Where the money goes')}</h2><Bars rows={[[t('كتابة الجواب', 'Output'), x.outputCost, usd(x.outputCost)], [t('قراءة السؤال والسياق', 'Input'), x.inputCost, usd(x.inputCost)]]} />
       {x.unknownCost > 0 && <p>{t('تكلفة بلا تسعير محفوظ', 'Unallocated historical cost')} {usd(x.unknownCost)}</p>}<p className="mute">{t('الجواب الأقصر يوفّر أكثر من السؤال الأقصر.', 'Shorter answers save more than shorter questions.')}</p></section></div>

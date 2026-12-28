@@ -12,7 +12,7 @@ export async function open(b, { user = null, lang = 'ar', w = 1440, h = 900, ext
   await p.addInitScript(([u, l, x]) => { if (!sessionStorage.getItem('icon-ai.session')) sessionStorage.setItem('icon-ai.session', JSON.stringify({ userId: u, visitorId: 'vtest', mallId: 'm1', lang: l, demo: true, ...x })); }, [user, lang, extra]);
   await p.goto(URL0 + path); return p;
 }
-export const nav = async (p, h) => { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(60); await p.locator('[data-loading-route]').waitFor({ state: 'hidden' }); };
+export const nav = async (p, h) => { await p.evaluate((x) => { location.hash = x; }, h); await p.waitForTimeout(60); await p.waitForFunction(() => !document.documentElement.dataset.nav); await p.locator('[data-loading-route]').waitFor({ state: 'hidden' }); };
 export const ROUTES = {
   null: ['v-home', 'v-offers', 'v-offer-o1', 'v-offer-zzz', 'v-chat', 'v-stores', 'v-stores-cat-food', 'v-store-s22', 'v-store-s21', 'v-product-p1', 'v-product-p3', 'v-product-zzz', 'v-way-s22', 'v-way-s05', 'v-event-ev1', 'v-history', 'v-coupons', 'v-saved', 'v-info', 'v-settings', 'login'],
   'u-s22': ['home', 'redeem', 'offers', 'offer-o1', 'offer-o9', 'products', 'product-p1', 'product-p4', 'campaigns', 'coupons', 'reports', 'store', 'billing', 'staff', 'support', 'inbox', 'account'].map((x) => `shop-${x}`),

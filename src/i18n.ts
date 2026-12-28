@@ -15,6 +15,7 @@ export const ils = (v: number) => t(`${num(v, 2)} شيكل`, `₪${num(v, 2)}`);
 export const usd = (v: number) => t(`${num(v, 2)} دولار`, `$${num(v, 2)}`);
 export const date = (ts: number) => new Date(ts).toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' });
 export const time = (ts: number) => new Date(ts).toLocaleTimeString(loc(), { hour: 'numeric', minute: '2-digit' });
+export const day = (ts: number) => new Date(ts).toLocaleDateString(loc(), { day: 'numeric', month: 'long' });
 export const when = (ts: number) => `${date(ts)}${t('، ', ', ')}${time(ts)}`;
 const plural = (v: number, one: string, two: string, few: string, many: string) => (v === 1 ? one : v === 2 ? two : v <= 10 ? `${v} ${few}` : `${v} ${many}`);
 export const daysAr = (v: number) => plural(v, 'يوم واحد', 'يومان', 'أيام', 'يومًا');

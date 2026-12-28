@@ -66,8 +66,9 @@ try{
       await p.locator('.dlg details summary').click();assert.equal(await p.locator('.dlg textarea').first().isVisible(),false);
     });
     await check('u-s22','shop-home',async p=>{
-      const range=p.locator('.trend input');await range.focus();await range.press('Home');await range.press('ArrowRight');
-      assert.equal(await range.inputValue(),'1');
+      const range=p.locator('.offer-performance .days');await range.focus();await range.press('Home');
+      const start=await p.locator('.days-foot b').first().innerText();assert.ok(start);
+      await range.press(t('ArrowLeft','ArrowRight'));assert.notEqual(await p.locator('.days-foot b').first().innerText(),start);
       await p.locator('.progress-profile').waitFor();
       await nav(p,'shop-reports');await p.locator('.demand summary').click();assert.equal(await p.locator('.demand .stat').count(),4);
     });
@@ -125,8 +126,8 @@ try{
       await p.locator('.portfolio').waitFor();assert.equal(await p.locator('.portfolio article').count(),(await db()).malls.length);
       await p.locator('.portfolio article button').first().click();await p.locator('#cm').waitFor();assert.equal(await p.locator('#cm').inputValue(),(await db()).malls[0].id);
       await p.getByRole('tab',{name:t('محاكي التكلفة','Cost simulator')}).click();
-      await click('20');const amount=await p.locator('.projection .reading bdi').innerText();
-      await click('100');assert.notEqual(await p.locator('.projection .reading bdi').innerText(),amount);
+      await click('20');await p.locator('.projection .days').press('End');const amount=await p.locator('.projection .days-foot b').innerText();assert.ok(amount);
+      await click('100');await p.locator('.projection .days').press('End');assert.notEqual(await p.locator('.projection .days-foot b').innerText(),amount);
     });
   }
 }finally{await browser.close();server.close();}

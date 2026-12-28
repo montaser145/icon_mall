@@ -13,7 +13,10 @@ import { offerTag } from '../ui/labels';
 export const Peek = createContext(false);
 
 export const useV = () => { const a = useApp(), mall = useMall(), v = visitorOf(); return { ...a, mall, v, get offers() { return visibleOffers(a.db, mall.id, a.now); }, get stores() { return listedStores(a.db, mall.id); }, flo: (id: string) => a.db.floors.find((f) => f.id === id), lvl: (id: string) => a.db.floors.find((f) => f.id === id)?.level ?? 0 }; };
-const claim = (id: string) => act(() => visitor.claim(id), t('الكوبون صار معك', 'Coupon claimed')).then((c) => { if (c) go(`v-coupons-${c}`); });
+/** آخر كوبون أُخذ الآن: تذكرته تُقصّ مرة واحدة، لا عند كل فتح */
+const cut = { id: '', at: 0 };
+export const justCut = (id: string) => cut.id === id && Date.now() - cut.at < 2500;
+const claim = (id: string) => act(() => visitor.claim(id), t('الكوبون صار معك', 'Coupon claimed')).then((c) => { if (c) { cut.id = c; cut.at = Date.now(); go(`v-coupons-${c}`); } });
 export const Fav = ({ kind, id, on }: { kind: 'favStores' | 'favProducts' | 'favOffers'; id: string; on: boolean }) => <button type="button" className="ib" aria-pressed={on} aria-label={on ? t('أزل من المفضلة', 'Remove from favourites') : t('أضف إلى المفضلة', 'Add to favourites')} onClick={() => act(() => visitor.favorite(kind, id))}><Icon k="heart" fill={on} /></button>;
 
 export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boolean; saved?: boolean }) {
@@ -22,7 +25,7 @@ export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boo
   const card = <button type="button" className="tile" onClick={() => go(`v-offer-${o.id}`)}>
     <span className="tag">{offerTag(o)}</span>
     {spon && <span className="tag spon">{t('ممول', 'Sponsored')}</span>}
-    <span className="pic"><Art k={o.image} w={isPhoto(o.image) ? '100%' : 150} /></span>
+    <span className="pic" data-pic={`offer-${o.id}`}><Art k={o.image} w={isPhoto(o.image) ? '100%' : 150} /></span>
     <span className="tx">
       <h3>{title}</h3>
       <span className="mute">{n(store.name)}</span>
@@ -42,7 +45,7 @@ export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boo
     </button>
   </div>;
 }
-export const ProductTile = ({ p, db }: { p: Product; db: DB }) => <button type="button" className="tile" onClick={() => go(`v-product-${p.id}`)}><span className="pic"><Art k={p.image} w={isPhoto(p.image) ? '100%' : 150} /></span><span className="tx"><h3>{n(p.name)}</h3><span className="mute">{p.stock === 'out' ? t('خلص اليوم', 'Out of stock') : n(db.stores.find((s) => s.id === p.storeId)?.name)}</span><span className="price n">{num(p.price, 2)}<small>{t('شيكل', 'ILS')}</small></span></span></button>;
+export const ProductTile = ({ p, db }: { p: Product; db: DB }) => <button type="button" className="tile" onClick={() => go(`v-product-${p.id}`)}><span className="pic" data-pic={`product-${p.id}`}><Art k={p.image} w={isPhoto(p.image) ? '100%' : 150} /></span><span className="tx"><h3>{n(p.name)}</h3><span className="mute">{p.stock === 'out' ? t('خلص اليوم', 'Out of stock') : n(db.stores.find((s) => s.id === p.storeId)?.name)}</span><span className="price n">{num(p.price, 2)}<small>{t('شيكل', 'ILS')}</small></span></span></button>;
 /** الصورة تُكبَّر، والمنتج له صفحة */
 export const zoom = (k: string, title: string) => ui.show(title, isPhoto(k) ? <img src={k} alt={title} style={{ width: '100%' }} /> : <Art k={k} w="100%" alt={title} />);
 export function StoreLine({ s }: { s: Store }) {
