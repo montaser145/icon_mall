@@ -1,7 +1,8 @@
 /** كل عمليات النظام. الشاشات تستدعي هذه الدوال فقط ولا تلمس البيانات مباشرة. */
 import { answer, searchStores } from '../domain/assistant';
-import { addMonths, budgetOf, canClaim, checkCoupon, DAY, dueOf, isPro, lifecycle, offerPrice, offerVisible, remaining, ROLE_PERMS, subOf, subState } from '../domain/rules';
-import type { AiConfig, Category, Entrance, Facility, Floor, ID, Knowledge, Mall, MallEvent, Msg, Offer, Payment, Perm, Plan, Platform, Product, Provider, QrSpot, RedeemResult, Role, Store, StoreProfile, Subscription, Ticket, Txt, User, VisitorState, Zone } from '../domain/types';
+import { campaignState, sponsorSlotOn, visibleOffers as visible } from '../domain/selectors';
+import { addMonths, budgetOf, canClaim, checkCoupon, DAY, dayKey, dueOf, isPro, lifecycle, mallLive, offerPrice, remaining, ROLE_PERMS, subOf, subState } from '../domain/rules';
+import type { AiConfig, Category, Entrance, Facility, Floor, ID, Knowledge, Loc, Mall, MallEvent, Msg, Offer, Payment, Perm, Plan, Platform, Product, Provider, QrSpot, RedeemResult, Role, Store, StoreProfile, Subscription, Ticket, Txt, User, VisitorState, Zone } from '../domain/types';
 import { norm } from '../i18n';
 import { getDB, getSession, now, setSession } from './store';
 import { fail, tx, type Tx } from './tx';
@@ -21,25 +22,31 @@ export const auth = {
   },
   verify(phone: string, code: string) { const u = auth.find(phone); if (norm(code) !== DEMO_CODE) fail('الرمز غير صحيح', 'Incorrect code'); return auth.enter(u.id); },
   password(phone: string, pw: string) { const u = auth.find(phone); if (hash(pw) !== (u.pw ?? hash(DEMO_PASSWORD))) fail('الرقم أو كلمة السر غير صحيحة', 'Incorrect number or password'); return auth.enter(u.id); },
-  enter(id: ID) { const u = getDB().users.find((x) => x.id === id)!; setSession({ userId: id, expired: false }); return u; },
+  enter(id: ID) { const u = getDB().users.find((x) => x.id === id)!; setSession({ userId: id, expired: false, ro: null }); return u; },
   setPassword(id: ID, pw: string) {
     if (pw.length < 8) fail('كلمة السر 8 أحرف على الأقل', 'Use at least 8 characters');
     tx((t) => { t.set('users', id, { pw: hash(pw) }); t.audit('password', 'user', id, '', '', '', t.get('users', id).mallId); });
   },
   changePassword(id: ID, old: string, pw: string) { const u = getDB().users.find((x) => x.id === id)!; if (hash(old) !== (u.pw ?? hash(DEMO_PASSWORD))) fail('كلمة السر الحالية غير صحيحة', 'Current password is incorrect'); auth.setPassword(id, pw); },
   profile(p: { name: string; email: string; notify?: Record<string, boolean> }) { tx((t) => { const u = t.user ?? fail('سجّل الدخول أولًا', 'Sign in first'); t.set('users', u.id, p); t.audit('edit', 'user', u.id, u.name, p.name); }); },
-  logout() { setSession({ userId: null, expired: false }); },
+  /** يفتح لوحة المول كما يراها مديره، بلا أي صلاحية حفظ */
+  preview(mallId: ID, route: string) { const s = getSession(), db = getDB(), u = db.users.find((x) => x.id === s.userId), a = db.users.find((x) => x.mallId === mallId && x.role === 'admin' && x.active); if (u?.role !== 'super') fail('المعاينة لصاحب المنصة فقط', 'Only the platform owner can preview'); if (!a) return fail('لا يوجد مدير فعّال لهذا المول', 'This mall has no active administrator'); setSession({ userId: a.id, ro: { back: u!.id, route } }); },
+  endPreview() { const ro = getSession().ro; if (!ro) return ''; setSession({ userId: ro.back, ro: null }); return ro.route; },
+  logout() { setSession({ userId: null, expired: false, ro: null }); },
 };
 
 /* ================= الزائر ================= */
-const emptyVisitor = (id: ID, mallId: ID): VisitorState => ({ id, mallId, favStores: [], favProducts: [], favOffers: [], recent: [], convId: null, qrId: null, spent: 0 });
+const emptyVisitor = (id: ID, mallId: ID): VisitorState => ({ id, mallId, favStores: [], favProducts: [], favOffers: [], recent: [], convId: null, qrId: null, loc: null, spent: 0 });
 export const visitorOf = () => { const s = getSession(); return getDB().visitors.find((v) => v.id === `${s.visitorId}.${s.mallId}`) ?? emptyVisitor(`${s.visitorId}.${s.mallId}`, s.mallId); };
 const vis = (t: Tx) => { const v = visitorOf(); if (!t.db.visitors.some((x) => x.id === v.id)) t.add('visitors', v); return t.get('visitors', v.id); };
 export const visitor = {
-  scan(zoneOrId: string) { tx((t) => { const m = getSession().mallId, q = t.db.qrs.find((x) => x.mallId === m && (x.id === zoneOrId || x.zone === zoneOrId)); if (!q) return fail('هذا الرمز لا يخص هذا المول', 'This code does not belong to this mall'); if (!q.enabled) return fail('هذا الرمز متوقف', 'This QR code is disabled'); const v = vis(t); t.set('visitors', v.id, { qrId: q.id }); t.stat(m, 'scan', q.id); }); },
-  open(kind: 'store' | 'offer', id: ID) { tx((t) => { const v = vis(t); t.set('visitors', v.id, { recent: [{ kind, id }, ...v.recent.filter((r) => r.id !== id)].slice(0, 6) }); t.stat(v.mallId, kind === 'store' ? 'visit' : 'view', id); }); },
+  scan(zoneOrId: string) { tx((t) => { const m = getSession().mallId, q = t.db.qrs.find((x) => x.mallId === m && (x.id === zoneOrId || x.zone === zoneOrId)); if (!q) return fail('هذا الرمز لا يخص هذا المول', 'This code does not belong to this mall'); if (!q.enabled) return fail('هذا الرمز متوقف', 'This QR code is disabled'); const v = vis(t); t.set('visitors', v.id, { qrId: q.id, loc: { kind: 'qr', id: q.id } }); t.stat(m, 'scan', q.id); }); },
+  /** رابط رمز QR: يختار المول أولًا، ثم المكان */
+  enter(mallId: ID, zone: string) { if (!getDB().malls.some((m) => m.id === mallId)) fail('هذا الرابط لمول غير موجود', 'This link points to an unknown mall'); setSession({ mallId }); visitor.scan(zone); },
+  locate(loc: Loc | null) { tx((t) => { t.set('visitors', vis(t).id, { loc }); }); },
+  open(kind: 'store' | 'offer', id: ID) { if (getSession().ro) return; tx((t) => { const v = vis(t); t.set('visitors', v.id, { recent: [{ kind, id }, ...v.recent.filter((r) => r.id !== id)].slice(0, 6) }); t.stat(v.mallId, kind === 'store' ? 'visit' : 'view', id); }); },
   favorite(kind: 'favStores' | 'favProducts' | 'favOffers', id: ID) { return tx((t) => { const v = vis(t), on = !v[kind].includes(id); t.set('visitors', v.id, { [kind]: on ? [id, ...v[kind]] : v[kind].filter((x) => x !== id) }); return on; }); },
-  search(q: string) { tx((t) => { const m = getSession().mallId; t.stat(m, 'search', 'all'); if (!searchStores(t.db, m, q).length) t.stat(m, 'miss', q.trim().slice(0, 40)); }); },
+  search(q: string) { if (getSession().ro) return; tx((t) => { const m = getSession().mallId; t.stat(m, 'search', 'all'); t.stat(m, 'term', q.trim().slice(0, 40)); if (!searchStores(t.db, m, q).length) t.stat(m, 'miss', q.trim().slice(0, 40)); }); },
   /** رسالة الزائر تظهر فورًا، والرد يأتي بعدها */
   push(text: string, retry?: ID): ID {
     return tx((t) => {
@@ -54,24 +61,31 @@ export const visitor = {
   failMsg(id: ID) { tx((t) => { const c = t.get('convs', vis(t).convId!); t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true } : m)) }); }); },
   reply(text: string) {
     tx((t) => {
-      const v = vis(t), s = getSession(), c = t.get('convs', v.convId!), mall = t.get('malls', v.mallId), cfg = t.db.ai.find((a) => a.mallId === v.mallId)!;
-      const b = budgetOf(t.db, mall, cfg, t.at, v.spent), en = s.lang === 'en';
-      const say = (m: Partial<Msg>) => t.set('convs', c.id, { ...(m.source === 'x' ? {} : {}), msgs: [...t.get('convs', c.id).msgs, { id: t.id('ms'), me: false, text: '', at: t.at, cards: [], steps: [], chips: [], cost: 0, ...m }] });
+      const v = vis(t), s = getSession(), c = t.get('convs', v.convId!), mall = t.get('malls', v.mallId), cfg = t.db.ai.find((a) => a.mallId === v.mallId)!, first = !c.msgs.some((m) => !m.me);
+      const b = budgetOf(t.db, mall, cfg, t.at, v.spent), en = s.lang === 'en', p = t.db.platform;
+      const say = (m: Partial<Msg>) => t.set('convs', c.id, { msgs: [...t.get('convs', c.id).msgs, { id: t.id('ms'), me: false, text: '', at: t.at, cards: [], steps: [], chips: [], cost: 0, ...m }] });
+      const log = (status: 'ok' | 'fallback' | 'blocked' | 'failed', model = '', inTok = 0, outTok = 0, cost = 0) => {
+        const ok = status === 'ok' || status === 'fallback', n = ok ? 1 : 0;
+        t.add('logs', { id: t.id('lg'), mallId: v.mallId, at: t.at, model, inTok, outTok, cost, ms: ok ? 420 + ((inTok + outTok) % 500) : 0, status });
+        t.add('usage', { id: t.id('us'), mallId: v.mallId, at: t.at, cost, n, blocked: status === 'blocked' ? 1 : 0, model, inTok, outTok, convs: ok && first ? 1 : 0, visitors: ok && first ? 1 : 0 });
+      };
+      const plain = (ar: string, eng: string) => { const f = searchStores(t.db, v.mallId, text).slice(0, 4); t.stat(v.mallId, 'search', 'all'); say({ source: 'search', browse: true, text: en ? eng : ar, cards: f.map((x) => ({ kind: 'store', id: x.id, sponsored: false })) }); };
       if (!cfg.enabled || b.state === 'blocked') {
-        const f = searchStores(t.db, v.mallId, text).slice(0, 4), cat = f[0]?.catId ?? null;
-        t.add('usage', { id: t.id('us'), mallId: v.mallId, at: t.at, cost: 0, n: 0, blocked: 1, model: 'none' }); t.stat(v.mallId, 'search', 'all');
-        if (cfg.enabled && b.why !== 'session') t.notify('admin', v.mallId, 'budget', { ar: 'توقف المساعد: وصل الصرف إلى الحد. الدليل والبحث شغالان.', en: 'Assistant paused: spending limit reached. Directory and search still work.' }, 'admin-ai', `bud-stop-${v.mallId}-${b.why}-${new Date(t.at).toDateString()}`);
-        return say({ source: 'search', cards: f.map((x) => ({ kind: 'store', id: x.id, sponsored: false })), text: f.length ? (en ? 'The assistant is resting. Here is a normal search of the directory:' : 'المساعد بيرتاح شوي. هاي نتيجة البحث العادي في الدليل:') : (en ? 'The assistant is resting. You can still browse the directory and offers.' : 'المساعد بيرتاح شوي. الدليل والعروض شغالين.'), chips: [], ...(cat ? {} : {}) });
+        if (cfg.enabled) log('blocked');
+        if (cfg.enabled && b.why !== 'session') t.notify('admin', v.mallId, 'budget', { ar: 'توقف المساعد: وصل الصرف إلى الحد. الدليل والبحث شغالان.', en: 'Assistant paused: spending limit reached. Directory and search still work.' }, 'admin-ai', `bud-stop-${v.mallId}-${b.why}-${dayKey(t.at)}`);
+        return plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
       }
-      const lastBot = c.msgs.filter((m) => !m.me && m.cards.length).at(-1), prevQ = [...c.msgs].reverse().find((m) => m.me && /\d/.test(m.text) && m.text !== text);
-      const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], qrId: v.qrId, prev: { catId: c.catId, budget: prevQ ? Number(prevQ.text.match(/\d{2,5}/)?.[0] ?? 0) : 0 }, seen: lastBot?.cards.map((x) => x.id) }, t.at);
-      const p = t.db.platform, ok = (id: string) => t.db.providers.find((x) => x.id === t.db.models.find((m) => m.id === id)?.providerId), up = (id: string) => { const x = ok(id); return !!x?.enabled && x.simulate === 'ok'; };
+      const provider = (id: string) => t.db.providers.find((x) => x.id === t.db.models.find((m) => m.id === id)?.providerId), up = (id: string) => { const x = provider(id); return !!x?.enabled && x.simulate === 'ok'; };
       const model = up(p.primary) ? p.primary : p.autoFallback && up(p.fallback) ? p.fallback : '';
-      if (!model) { const f = searchStores(t.db, v.mallId, text).slice(0, 4); return say({ source: 'search', text: en ? 'The assistant is unavailable right now. Here is what the directory has:' : 'المساعد غير متاح الآن. هذا ما في الدليل:', cards: f.map((x) => ({ kind: 'store', id: x.id, sponsored: false })) }); }
-      t.add('usage', { id: t.id('us'), mallId: v.mallId, at: t.at, cost: p.costPerAsk, n: 1, blocked: 0, model });
-      t.set('visitors', v.id, { spent: v.spent + p.costPerAsk });
-      say({ text: a.text, cards: a.cards, steps: a.steps, chips: a.chips, cost: p.costPerAsk, source: a.source });
-      if (a.catId) { t.set('convs', c.id, { catId: a.catId }); t.stat(v.mallId, 'ask', a.catId); }
+      if (!model) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }
+      const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: v.loc, ctx: c.ctx, seen: c.msgs.flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
+      const m = t.db.models.find((x) => x.id === model)!, inTok = 780 + text.length * 2 + a.cards.length * 40, outTok = 470 + a.text.length, cost = (inTok * m.inPrice + outTok * m.outPrice) / 1e6;
+      log(model === p.primary ? 'ok' : 'fallback', model, inTok, outTok, cost);
+      t.set('visitors', v.id, { spent: v.spent + cost, ...(a.loc ? { loc: a.loc } : {}) });
+      say({ text: a.text, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, needLoc: a.needLoc });
+      t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? v.loc, ...(a.catId ? { catId: a.catId } : {}) });
+      if (a.catId) t.stat(v.mallId, 'ask', a.catId);
+      if (a.campaignId) t.stat(v.mallId, 'spon', a.campaignId);
       a.cards.forEach((x) => { const sid = x.kind === 'store' ? '' : (x.kind === 'offer' ? t.get('offers', x.id) : t.get('products', x.id)).storeId; if (sid) t.stat(v.mallId, 'ai', sid); });
       if (a.miss && !a.cards.length) {
         const key = norm(text), u = t.db.unanswered.find((x) => x.mallId === v.mallId && norm(x.q) === key);
@@ -79,9 +93,12 @@ export const visitor = {
         t.stat(v.mallId, 'miss', text.slice(0, 40));
       }
       const after = budgetOf(t.db, mall, cfg, t.at);
-      if (after.state === 'warn' && b.state === 'ok') t.notify('admin', v.mallId, 'budget', { ar: `صرف المساعد وصل ${Math.round(after.ratio * 100)}% من الحد`, en: `Assistant spending reached ${Math.round(after.ratio * 100)}% of the limit` }, 'admin-ai', `bud-warn-${v.mallId}-${new Date(t.at).toDateString()}`);
+      if (after.state === 'warn' && b.state === 'ok') t.notify('admin', v.mallId, 'budget', { ar: `صرف المساعد وصل ${Math.round(after.ratio * 100)}% من الحد`, en: `Assistant spending reached ${Math.round(after.ratio * 100)}% of the limit` }, 'admin-ai', `bud-warn-${v.mallId}-${dayKey(t.at)}`);
     });
   },
+  /** يرجع لمحادثة سابقة من نفس الجهاز */
+  resume(id: ID) { tx((t) => { const c = t.get('convs', id); if (c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.set('visitors', vis(t).id, { convId: id, spent: c.msgs.reduce((a, m) => a + m.cost, 0) }); }); },
+  dropChat(id: ID) { tx((t) => { const c = t.get('convs', id), v = vis(t); if (c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.del('convs', id); if (v.convId === id) t.set('visitors', v.id, { convId: null, spent: 0 }); }); },
   newChat() { tx((t) => t.set('visitors', vis(t).id, { convId: null, spent: 0 })); },
   clearChat() { tx((t) => { const v = vis(t); if (v.convId) t.del('convs', v.convId); t.set('visitors', v.id, { convId: null, spent: 0 }); }); },
   report(msgId: ID, note: string) {
@@ -94,8 +111,10 @@ export const visitor = {
   },
   claim(offerId: ID): ID {
     return tx((t) => {
-      const s = getSession(), v = vis(t), o = t.db.offers.find((x) => x.id === offerId && x.mallId === v.mallId), e = canClaim(t.db, o, s.visitorId, t.at);
-      if (e === 'limit') fail('أخذت هذا الكوبون من قبل. ستجده في كوبوناتي.', 'You already claimed this coupon. See My Coupons.');
+      const s = getSession(), v = vis(t);
+      if (!mallLive(t.db.malls.find((m) => m.id === v.mallId), t.at)) fail('خدمة المول متوقفة مؤقتًا', 'This mall service is temporarily unavailable');
+      const o = t.db.offers.find((x) => x.id === offerId && x.mallId === v.mallId), e = canClaim(t.db, o, s.visitorId, t.at);
+      if (e === 'limit') fail(o!.perVisitor > 1 ? `أخذت كل حصتك: ${o!.perVisitor} كوبونات` : 'أخذت هذا الكوبون من قبل. ستجده في كوبوناتي.', o!.perVisitor > 1 ? `You already claimed your ${o!.perVisitor} coupons` : 'You already claimed this coupon. See My Coupons.');
       if (e === 'exhausted') fail('خلصت الكوبونات لهذا العرض', 'This offer has run out of coupons');
       if (e) fail('هذا العرض لم يعد متاحًا', 'This offer is no longer available');
       let code = ''; do { code = `${'ABCDEFGHJKLMNPRSTUVWXYZ'[Math.floor(Math.random() * 23)]}${Math.floor(10000 + Math.random() * 90000)}`; } while (t.db.coupons.some((c) => c.code === code));
@@ -142,6 +161,16 @@ const checkOffer = (d: Pick<Offer, 'type' | 'value' | 'before' | 'start' | 'end'
   if (!(d.qty >= 1)) fail('عدد الكوبونات 1 على الأقل', 'At least one coupon');
   if (!(d.perVisitor >= 1 && d.perVisitor <= d.qty)) fail('حد الزائر أكبر من عدد الكوبونات', 'Per-visitor limit exceeds quantity');
 };
+const checkCampaign = (t: Tx, offerId: ID, start: number, end: number, id: ID | null) => {
+  const o = t.get('offers', offerId);
+  if (!t.db.malls.find((m) => m.id === o.mallId)?.flags.sponsored) fail('المنصة لم تفتح الإعلانات الممولة لهذا المول', 'The platform has not enabled sponsored placement for this mall');
+  if (!isPro(t.db, o.storeId, t.at)) fail('الحملات للمشتركين فقط', 'Campaigns need an active subscription');
+  if (!['active', 'scheduled'].includes(lifecycle(o, t.at))) fail('اختر عرضًا وافقت عليه الإدارة ولم ينتهِ', 'Choose an approved offer that has not ended');
+  if (!(end > start)) fail('نهاية الحملة بعد بدايتها', 'Campaign end must be after its start');
+  if (end <= t.at) fail('موعد نهاية الحملة مضى', 'The campaign end is in the past');
+  if (start >= o.end) fail('العرض ينتهي قبل بداية الحملة', 'The offer ends before the campaign starts');
+  if (t.db.campaigns.some((c) => c.id !== id && c.offerId === offerId && ['pending', 'scheduled', 'active', 'paused'].includes(campaignState(c, t.at)) && c.start < end && start < c.end)) fail('لهذا العرض حملة أخرى في نفس الفترة', 'This offer already has a campaign in that period');
+};
 export type OfferInput = Pick<Offer, 'title' | 'productId' | 'type' | 'value' | 'before' | 'start' | 'end' | 'terms' | 'qty' | 'perVisitor' | 'image'>;
 export type ProductInput = Pick<Product, 'name' | 'price' | 'image' | 'keywords' | 'catId' | 'stock'>;
 const shopOf = (t: Tx, p: Perm) => { const u = t.need(p); return t.get('stores', u.storeId ?? fail('هذا الحساب غير مرتبط بمحل', 'This account is not linked to a store')); };
@@ -179,7 +208,7 @@ export const shop = {
       if (!d.title.ar.trim()) fail('اكتب اسم العرض', 'Enter the offer title');
       checkOffer(d, t.at);
       const oid = id ?? t.id('o'), after = offerPrice(d.type, d.before, d.value);
-      if (!id) t.add('offers', { ...newMod(t.at), ...d, after, id: oid, mallId: s.mallId, storeId: s.id, sponsored: false });
+      if (!id) t.add('offers', { ...newMod(t.at), ...d, after, id: oid, mallId: s.mallId, storeId: s.id });
       const o = t.get('offers', oid); t.need('m.offers', { storeId: o.storeId });
       saveContent(t, 'offers', oid, d as unknown as Record<string, unknown>, submit);
       if (t.get('offers', oid).mod !== 'approved') t.set('offers', oid, { after });
@@ -208,6 +237,11 @@ export const shop = {
       return r.result;
     });
   },
+  /** طلب ظهور ممول: لا يظهر قبل موافقة الإدارة */
+  campaign(offerId: ID, start: number, end: number, note: string): ID {
+    return tx((t) => { const s = shopOf(t, 'm.offers'), o = t.get('offers', offerId); t.need('m.offers', { storeId: o.storeId }); checkCampaign(t, offerId, start, end, null); const c = t.add('campaigns', { id: t.id('cp'), mallId: s.mallId, storeId: s.id, offerId, start, end, mod: 'pending', paused: false, reason: '', note, by: t.user!.name, createdAt: t.at }); t.notify('admin', s.mallId, 'approval', { ar: `طلب حملة ممولة: ${o.title.ar}`, en: `Sponsored campaign request: ${o.title.en || o.title.ar}` }, 'admin-campaigns'); t.audit('create', 'campaign', c.id, '', o.title.ar); return c.id; });
+  },
+  dropCampaign(id: ID) { tx((t) => { const c = t.get('campaigns', id); t.need('m.offers', { storeId: c.storeId }); if (!['pending', 'rejected'].includes(campaignState(c, t.at))) fail('الحملة وافقت عليها الإدارة. اطلب منها إيقافها.', 'This campaign is approved. Ask management to stop it.'); t.del('campaigns', id); t.audit('delete', 'campaign', id, c.mod, ''); }); },
   staff(id: ID | null, d: { name: string; phone: string; role: Role; active: boolean }) { tx((t) => { const s = shopOf(t, 'm.staff'); saveUser(t, id, { ...d, mallId: s.mallId, storeId: s.id }, ['employee', 'cashier']); }); },
   request(kind: 'support' | 'upgrade' | 'renewal', subject: string, body: string) {
     tx((t) => { const u = t.user ?? fail('سجّل الدخول أولًا', 'Sign in first'), s = t.get('stores', u.storeId!); if (kind !== 'support' && t.db.tickets.some((k) => k.storeId === s.id && k.kind === kind && k.status === 'open')) fail('طلبك السابق ما زال مفتوحًا', 'Your previous request is still open'); t.add('tickets', { id: t.id('tk'), mallId: s.mallId, storeId: s.id, from: `${u.name}، ${s.name.ar}`, to: 'admin', kind, subject, body, status: 'open', at: t.at, replies: [] }); t.notify('admin', s.mallId, kind, { ar: `${subject}: ${s.name.ar}`, en: `${subject}: ${s.name.en || s.name.ar}` }, kind === 'support' ? 'admin-support' : 'admin-subs'); });
@@ -231,6 +265,7 @@ const saveUser = (t: Tx, id: ID | null, d: { name: string; phone: string; role: 
 };
 
 /* ================= إدارة المول ================= */
+const openSlot = (t: Tx, mallId: ID) => { if (sponsorSlotOn(t.db, mallId)) return; t.db.ai = t.db.ai.map((x) => (x.mallId === mallId ? { ...x, sponsored: true } : x)); t.audit('ai', 'settings', mallId, { sponsored: false }, { sponsored: true }); };
 export type StoreInput = Pick<Store, 'name' | 'desc' | 'phone' | 'catId' | 'floorId' | 'unit' | 'way' | 'color'>;
 export type ReviewKind = 'products' | 'offers' | 'profile' | 'move' | 'registration';
 export const queueOf = (db: ReturnType<typeof getDB>, mallId: ID) => [
@@ -297,6 +332,13 @@ export const admin = {
       t.audit(ok ? 'approve' : 'reject', kind, id, 'pending', ok ? 'approved' : 'rejected', reason);
     });
   },
+  /** نقل محل على المخطط: إلى مكان فارغ، أو تبديل مع محل آخر */
+  relocate(id: ID, floorId: ID, unit: number) { tx((t) => { const s = t.get('stores', id); owned(t, 'structure', s); if (t.get('floors', floorId).mallId !== s.mallId) fail('هذا الطابق من مول آخر', 'That floor belongs to another mall'); const other = t.db.stores.find((x) => x.floorId === floorId && x.unit === unit && x.id !== id && x.status !== 'archived'); if (other) t.set('stores', other.id, { floorId: s.floorId, unit: s.unit }); else checkUnit(t, floorId, unit, id); t.set('stores', id, { floorId, unit }); t.audit('relocate', 'store', id, `${s.floorId}/${s.unit}`, `${floorId}/${unit}`, other ? `تبديل مع ${other.name.ar}` : ''); }); },
+  campaign(id: ID | null, d: { offerId: ID; start: number; end: number; note: string }, slot = false): ID {
+    return tx((t) => { const u = t.need('campaigns'), o = t.get('offers', d.offerId); owned(t, 'campaigns', o); checkCampaign(t, d.offerId, d.start, d.end, id); if (id) { const c = t.get('campaigns', id); owned(t, 'campaigns', c); t.set('campaigns', id, d); t.audit('edit', 'campaign', id, c, d); } else { id = t.add('campaigns', { ...d, id: t.id('cp'), mallId: u.mallId!, storeId: o.storeId, mod: 'approved', paused: false, reason: '', by: u.name, createdAt: t.at }).id; t.audit('create', 'campaign', id, '', o.title.ar); } if (slot) openSlot(t, u.mallId!); return id!; });
+  },
+  campaignReview(id: ID, ok: boolean, reason = '', slot = false) { tx((t) => { const c = t.get('campaigns', id), o = t.get('offers', c.offerId), s = t.get('stores', c.storeId); owned(t, 'campaigns', c); if (c.mod !== 'pending') fail('تمت مراجعة هذا الطلب من قبل', 'This request was already reviewed'); if (!ok && reason.trim().length < 3) fail('اكتب سبب الرفض', 'Give a reason'); if (ok) checkCampaign(t, c.offerId, c.start, c.end, id); t.set('campaigns', id, ok ? { mod: 'approved', reason: '' } : { mod: 'rejected', reason }); if (ok && slot) openSlot(t, c.mallId); t.audit(ok ? 'approve' : 'reject', 'campaign', id, 'pending', ok ? 'approved' : 'rejected', reason); if (s.ownerId) t.notify(s.ownerId, c.mallId, ok ? 'approved' : 'rejected', { ar: ok ? `وافقت الإدارة على حملتك: ${o.title.ar}` : `رُفضت حملتك: ${o.title.ar}. ${reason}`, en: ok ? `Campaign approved: ${o.title.en || o.title.ar}` : `Campaign rejected: ${o.title.en || o.title.ar}. ${reason}` }, 'shop-campaigns'); }); },
+  campaignPause(id: ID, paused: boolean) { tx((t) => { const c = t.get('campaigns', id); owned(t, 'campaigns', c); if (!['active', 'scheduled', 'paused'].includes(campaignState(c, t.at))) fail('هذه الحملة منتهية أو غير معتمدة', 'This campaign has ended or is not approved'); t.set('campaigns', id, { paused }); t.audit(paused ? 'paused' : 'resume', 'campaign', id, String(c.paused), String(paused)); }); },
   hold(kind: Kind, id: ID, on: boolean, reason = '') { tx((t) => { const x = t.get(kind, id) as Product | Offer; owned(t, 'content', x); if (on && reason.trim().length < 3) fail('اكتب السبب', 'Give a reason'); t.set(kind, id, { hold: on, pub: on ? 'paused' : 'active', reason: on ? reason : '' }); t.audit(on ? 'suspend' : 'restore', kind.slice(0, -1), id, x.pub, on ? 'paused' : 'active', reason); const s = t.get('stores', x.storeId); if (s.ownerId) t.notify(s.ownerId, x.mallId, on ? 'rejected' : 'approved', { ar: on ? `أوقفت الإدارة: ${titleOf(x).ar}. ${reason}` : `أعادت الإدارة: ${titleOf(x).ar}`, en: on ? `Suspended by management: ${titleOf(x).en}. ${reason}` : `Restored: ${titleOf(x).en}` }, LINK[kind]); }); },
   category(id: ID | null, d: Pick<Category, 'name' | 'icon' | 'parentId' | 'keywords' | 'active'>) { tx((t) => { const u = t.need('categories'); if (!d.name.ar.trim()) fail('اكتب اسم التصنيف', 'Enter a category name'); if (d.parentId === id && id) fail('التصنيف لا يتبع نفسه', 'A category cannot be its own parent'); if (id) { const c = t.get('categories', id); owned(t, 'categories', c); t.set('categories', id, d); t.audit('edit', 'category', id, c.name.ar, d.name.ar); } else { const c = t.add('categories', { ...d, id: t.id('cat'), mallId: u.mallId!, order: t.db.categories.filter((x) => x.mallId === u.mallId).length }); t.audit('create', 'category', c.id, '', d.name.ar); } }); },
   moveCategory(id: ID, dir: -1 | 1) { tx((t) => { const c = t.get('categories', id); owned(t, 'categories', c); const l = t.db.categories.filter((x) => x.mallId === c.mallId && x.parentId === c.parentId).sort((a, b) => a.order - b.order), i = l.findIndex((x) => x.id === id), o = l[i + dir]; if (!o) return; t.set('categories', id, { order: o.order }); t.set('categories', o.id, { order: c.order }); t.audit('reorder', 'category', id, c.order, o.order); }); },
@@ -432,9 +474,10 @@ export const inboxOf = (u: User | null) => {
   return db.notices.filter((x) => (x.to === u.id ? u.notify[MINE[x.type]] !== false : x.to === 'platform' ? u.role === 'super' : x.to === 'admin' && u.mallId === x.mallId && !u.storeId && forRole(u, x.type) && mall?.notify[PREF[x.type]] !== false));
 };
 export const system = {
-  read(ids: ID[]) { tx((t) => { t.db.notices = t.db.notices.map((x) => (ids.includes(x.id) ? { ...x, read: true } : x)); }); },
+  read(ids: ID[]) { if (getSession().ro) return; tx((t) => { t.db.notices = t.db.notices.map((x) => (ids.includes(x.id) ? { ...x, read: true } : x)); }); },
   /** ما يعمله الخادم كل يوم: تنبيه الانتهاء. هنا يعمل عند الفتح وعند تغيير الوقت */
   tick() {
+    if (getSession().ro) return;
     const db = getDB(), at = now();
     const due = db.stores.filter((s) => s.ownerId).map((s) => ({ s, sub: subOf(db, s.id) })).filter(({ s, sub }) => { if (!sub || !['active', 'trial', 'expired'].includes(subState(sub, at))) return false; const days = (sub.end - at) / DAY, remind = db.plans.find((p) => p.id === sub.planId)?.remindDays ?? 10; return days <= remind && !db.notices.some((x) => x.id === `exp-${s.id}-${sub.end}-${days <= 0 ? 'end' : 'soon'}`); });
     if (due.length) tx((t) => due.forEach(({ s, sub }) => { const over = sub!.end <= at; t.notify(s.ownerId!, s.mallId, 'subscription', over ? { ar: 'انتهى اشتراكك. محلك باقٍ في الدليل، وعروضك متوقفة.', en: 'Your subscription ended. You stay in the directory; offers are paused.' } : { ar: 'اشتراكك ينتهي قريبًا. اطلب التجديد.', en: 'Your subscription ends soon. Request a renewal.' }, 'shop-billing', `exp-${s.id}-${sub!.end}-${over ? 'end' : 'soon'}`); }));
@@ -443,5 +486,4 @@ export const system = {
   setClock(ts: number) { tx((t) => { t.db.offset = ts - Date.now(); }); system.tick(); },
   realTime() { tx((t) => { t.db.offset = 0; }); },
 };
-export const visibleOffers = (mallId: ID) => { const db = getDB(), at = now(); return db.offers.filter((o) => o.mallId === mallId && offerVisible(db, o, at)); };
-export const lifeOf = lifecycle;
+export const visibleOffers = (mallId: ID) => visible(getDB(), mallId, now());

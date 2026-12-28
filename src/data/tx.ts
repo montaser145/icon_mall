@@ -1,5 +1,5 @@
 import type { DB, ID, Perm, StatType, Txt, User } from '../domain/types';
-import { can, dayKey } from '../domain/rules';
+import { can, dayKey, mallLive } from '../domain/rules';
 import { getLang } from '../i18n';
 import { commit, getSession, latest, me, now } from './store';
 
@@ -36,11 +36,13 @@ export class Tx {
     if (!can(u, p)) return fail('حسابك لا يملك هذه الصلاحية', 'Your account does not have this permission');
     if (scope.mallId !== undefined && u.role !== 'super' && scope.mallId !== u.mallId) return fail('هذا العنصر يخص مولًا آخر', 'This item belongs to another mall');
     if (scope.storeId !== undefined && u.storeId && scope.storeId !== u.storeId) return fail('هذا العنصر يخص محلًا آخر', 'This item belongs to another store');
-    if (u.mallId && this.db.malls.find((m) => m.id === u.mallId)?.status === 'suspended') return fail('حساب المول موقوف من المنصة', 'This mall is suspended by the platform');
+    if (u.mallId && !mallLive(this.db.malls.find((m) => m.id === u.mallId), this.at)) return fail('اشتراك المول متوقف. القراءة فقط حتى يتجدد.', 'The mall subscription is inactive. Read only until it is renewed.');
     return u;
   }
 }
-export function tx<T>(fn: (t: Tx) => T): T { const t = new Tx(); const r = fn(t); commit(t.db); return r; }
+export function tx<T>(fn: (t: Tx) => T): T {
+  if (getSession().ro) fail('هذه معاينة للقراءة فقط. لا يُحفظ أي تغيير.', 'This is a read-only preview. Nothing is saved.');
+  const t = new Tx(); const r = fn(t); commit(t.db); return r; }
 export const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** يحاكي رحلة الشبكة: بطيئة أو مقطوعة حسب أداة التجربة */
 export async function call<T>(fn: () => T): Promise<T> {

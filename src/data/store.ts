@@ -4,7 +4,7 @@ import type { DB, ID, User } from '../domain/types';
 import { LocalRepository, type Repository } from './repository';
 import { seed } from './seed';
 
-export interface Session { userId: ID | null; visitorId: ID; mallId: ID; lang: Lang; offline: boolean; slow: boolean; expired: boolean; next: string }
+export interface Session { userId: ID | null; visitorId: ID; mallId: ID; lang: Lang; offline: boolean; slow: boolean; expired: boolean; next: string; /** أدوات المحاكاة ظاهرة */ demo: boolean; /** معاينة للقراءة فقط: إلى من نرجع وأين */ ro: { back: ID; route: string } | null }
 const subs = new Set<() => void>();
 const inBrowser = typeof window !== 'undefined';
 const repo: Repository | null = inBrowser ? new LocalRepository() : null;
@@ -13,7 +13,7 @@ let db: DB = saved ?? seed();
 if (!saved) repo?.save(db);
 const read = (k: string, s: Storage) => { try { return JSON.parse(s.getItem(k) ?? '{}') as Partial<Session>; } catch { return {}; } };
 let session: Session = {
-  userId: null, visitorId: `v${Math.random().toString(36).slice(2, 8)}`, mallId: 'm1', lang: 'ar', offline: false, slow: false, expired: false, next: '',
+  userId: null, visitorId: `v${Math.random().toString(36).slice(2, 8)}`, mallId: 'm1', lang: 'ar', offline: false, slow: false, expired: false, next: '', demo: false, ro: null,
   ...(inBrowser ? { ...read('icon-ai.device', localStorage), ...read('icon-ai.session', sessionStorage) } : {}),
 };
 setLangValue(session.lang);
@@ -32,7 +32,7 @@ export const setSession = (p: Partial<Session>) => {
   setLangValue(session.lang);
   try {
     sessionStorage.setItem('icon-ai.session', JSON.stringify(session));
-    localStorage.setItem('icon-ai.device', JSON.stringify({ visitorId: session.visitorId, lang: session.lang, mallId: session.mallId }));
+    localStorage.setItem('icon-ai.device', JSON.stringify({ visitorId: session.visitorId, lang: session.lang, mallId: session.mallId, demo: session.demo }));
   } catch { /* لا يلزم */ }
   emit();
 };

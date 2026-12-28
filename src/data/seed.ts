@@ -1,9 +1,11 @@
 /** بيانات تجريبية ثابتة المعرّفات. كل التواريخ نسبية ليوم التشغيل. */
-import { addMonths, DAY, dayKey, ROLE_PERMS, startOfDay } from '../domain/rules';
+import { addMonths, DAY, dayKey, startOfDay } from '../domain/rules';
 import type { Category, DB, Facility, Feature, Floor, Hours, ID, Mall, Offer, Product, Stat, Store, Txt, User } from '../domain/types';
 
 const T = (ar: string, en: string): Txt => ({ ar, en });
-export const DB_VERSION = 6;
+/** متوسط رموز السؤال الواحد في البيانات التجريبية */
+export const TOK = { in: 900, out: 620 };
+export const DB_VERSION = 7;
 const HOURS: Hours = { open: '10:00', close: '22:00', friOpen: '14:00', friClose: '23:00' };
 const ALL: Feature[] = ['profile', 'products', 'offers', 'coupons', 'ai', 'analytics'];
 
@@ -66,7 +68,7 @@ export function seed(now = Date.now()): DB {
   const today = startOfDay(now), d = (x: number) => today + x * DAY;
   const mall = (id: ID, name: Txt, city: Txt, color: string, start: number, fee: number): Mall => ({
     id, name, city, status: 'active', color, logo: '', hours: { ...HOURS }, currency: 'ILS', timezone: 'Asia/Hebron', langs: ['ar', 'en'], parking: T('مواقف مجانية تحت المبنى، 200 سيارة', 'Free underground parking, 200 cars'), phone: '02 000 0000', email: `info@${id}.example`,
-    saasStart: d(start), saasEnd: addMonths(d(start), 12), annualFee: fee, platformCap: 60, flags: { events: true, favorites: true, trials: true, sponsored: false, english: true }, whiteLabel: { appName: 'ICON AI', hideBrand: false },
+    saasStart: d(start), saasEnd: addMonths(d(start), 12), annualFee: fee, platformCap: 60, flags: { events: true, favorites: true, trials: true, sponsored: true, english: true }, whiteLabel: { appName: 'ICON AI', hideBrand: false },
     notify: { approvals: true, payments: true, budget: true, complaints: true }, privacy: { keepDays: 90, anonymize: true },
   });
   const malls = [mall('m1', T('آيكون مول', 'ICON Mall'), T('رام الله', 'Ramallah'), '#4B0D22', -200, 1500), mall('m2', T('سوق الكرمل', 'Karmel Market'), T('نابلس', 'Nablus'), '#1F6B57', -340, 1500)];
@@ -90,14 +92,14 @@ export function seed(now = Date.now()): DB {
   products.push({ ...mod, versions: [], id: 'zp1', mallId: 'm2', storeId: 'z01', name: T('بيتزا مارغريتا', 'Margherita pizza'), catId: 'kfood', price: 50, image: 'pizza', keywords: 'بيتزا pizza', stock: 'in', mod: 'approved', pub: 'active', updatedAt: d(-20) });
   const offers: Offer[] = OFFERS.map(([id, storeId, productId, type, value, from, to, qty, m, pub, ar, en]) => {
     const p = products.find((x) => x.id === productId)!, after = type === 'percent' ? p.price * (1 - value / 100) : type === 'amount' ? p.price - value : type === 'bogo' ? p.price : value;
-    return { ...mod, versions: [], id, mallId: 'm1', storeId, productId, title: ar ? T(ar, en!) : p.name, type, value, before: p.price, after, start: d(from) + 10 * 36e5, end: d(to) + 22 * 36e5, terms: 'كوبون واحد لكل زائر. لا يُجمع مع عرض آخر.', qty, perVisitor: 1, image: p.image, sponsored: false, mod: m ?? 'approved', pub: pub ?? 'active', reason: m === 'rejected' ? 'السعر قبل الخصم لا يطابق سعر المنتج في القائمة.' : '', updatedAt: d(from) };
+    return { ...mod, versions: [], id, mallId: 'm1', storeId, productId, title: ar ? T(ar, en!) : p.name, type, value, before: p.price, after, start: d(from) + 10 * 36e5, end: d(to) + 22 * 36e5, terms: T('كوبون واحد لكل زائر. لا يُجمع مع عرض آخر.', 'One coupon per visitor. Cannot be combined with other offers.'), qty, perVisitor: 1, image: p.image, mod: m ?? 'approved', pub: pub ?? 'active', reason: m === 'rejected' ? 'السعر قبل الخصم لا يطابق سعر المنتج في القائمة.' : '', updatedAt: d(from) };
   });
-  offers.push({ ...mod, versions: [], id: 'zo1', mallId: 'm2', storeId: 'z01', productId: 'zp1', title: T('بيتزا مارغريتا', 'Margherita pizza'), type: 'price', value: 35, before: 50, after: 35, start: d(-3), end: d(8), terms: 'كوبون واحد لكل زائر.', qty: 40, perVisitor: 1, image: 'pizza', sponsored: false, mod: 'approved', pub: 'active', updatedAt: d(-3) });
+  offers.push({ ...mod, versions: [], id: 'zo1', mallId: 'm2', storeId: 'z01', productId: 'zp1', title: T('بيتزا مارغريتا', 'Margherita pizza'), type: 'price', value: 35, before: 50, after: 35, start: d(-3), end: d(8), terms: T('كوبون واحد لكل زائر.', 'One coupon per visitor.'), qty: 40, perVisitor: 1, image: 'pizza', mod: 'approved', pub: 'active', updatedAt: d(-3) });
 
   const plans = ['m1', 'm2'].map((m) => ({ id: `pl-${m}`, mallId: m, name: T('برو', 'Pro'), price: 150, months: 3, features: [...ALL], active: true, trialDays: 14, remindDays: 10 }));
   plans.push({ id: 'pl-lite', mallId: 'm1', name: T('أساسي', 'Basic'), price: 80, months: 3, features: ['profile', 'products', 'ai'], active: true, trialDays: 0, remindDays: 7 });
   const db: DB = {
-    v: DB_VERSION, seq: 100, offset: 0, malls, floors, categories, stores, users, products, offers, plans, coupons: [], attempts: [], subs: [], invoices: [], payments: [], receipts: [], convs: [], reports: [], usage: [], notices: [], stats: [], audit: [], tickets: [], visitors: [], saas: [],
+    v: DB_VERSION, seq: 100, offset: 0, malls, floors, categories, stores, users, products, offers, plans, coupons: [], attempts: [], subs: [], invoices: [], payments: [], receipts: [], convs: [], reports: [], usage: [], logs: [], campaigns: [], notices: [], stats: [], audit: [], tickets: [], visitors: [], saas: [],
     ai: malls.map((m) => ({ mallId: m.id, enabled: true, langs: ['ar', 'en'], style: 'dialect', max: 3, preferNear: true, fairRotation: true, suggestDirectory: true, sponsored: false, hidden: [], monthly: 60, daily: 5, perSession: 0.25, warnAt: 80 })),
     zones: [{ id: 'zn1', mallId: 'm1', floorId: 'f0', name: T('البهو الرئيسي', 'Main lobby') }, { id: 'zn2', mallId: 'm1', floorId: 'f2', name: T('ساحة المطاعم', 'Food court') }, { id: 'zn3', mallId: 'm2', floorId: 'g0', name: T('الساحة', 'Plaza') }],
     entrances: [{ id: 'en1', mallId: 'm1', floorId: 'f0', name: T('المدخل الرئيسي', 'Main entrance'), open: true }, { id: 'en2', mallId: 'm1', floorId: 'f0', name: T('مدخل المواقف', 'Parking entrance'), open: true }, { id: 'en3', mallId: 'm2', floorId: 'g0', name: T('المدخل الشمالي', 'North entrance'), open: true }],
@@ -134,8 +136,16 @@ export function seed(now = Date.now()): DB {
     categories.filter((c) => c.mallId === 'm1').forEach((c, k) => push(i, 'm1', 'ask', c.id, (30 - k * 3) * wave(i, k) * trend / 2));
     db.qrs.forEach((q, k) => push(i, 'm1', 'scan', q.id, (34 - k * 6) * wave(i, k) * trend));
     ['محل ألعاب إلكترونية', 'صيدلية', 'تصليح موبايل', 'مطعم نباتي'].forEach((w, k) => push(i, 'm1', 'miss', w, (i + k) % (k + 2) === 0 ? 2 : 0));
-    ['m1', 'm2'].forEach((m) => { const c = m === 'm1' ? Math.round(110 * wave(i, 1) * trend) : 20; db.usage.push({ id: `us-${m}-${i}`, mallId: m, at: Math.min(d(-i) + 20 * 36e5, now - 6e4), cost: Math.round(c * 0.004 * 1000) / 1000, n: c, blocked: 0, model: 'fast-a' }); push(i, m, 'search', 'all', c / 3); });
+    ['m1', 'm2'].forEach((m) => { const c = m === 'm1' ? Math.round(110 * wave(i, 1) * trend) : 20; db.usage.push({ id: `us-${m}-${i}`, mallId: m, at: Math.min(d(-i) + 20 * 36e5, now - 6e4), n: c, inTok: c * TOK.in, outTok: c * TOK.out, cost: Math.round(c * (TOK.in + TOK.out * 5)) / 1e6, convs: Math.ceil(c / 3), visitors: Math.ceil(c / 4), blocked: 0, model: 'fast-a' }); push(i, m, 'search', 'all', c / 3); });
   }
+  // كلمات بحث، وحملات، وآخر طلبات الذكاء: نمط ثابت
+  ['بيتزا', 'قهوة', 'أحذية', 'كنافة', 'ألعاب', 'عطر', 'صيدلية', 'موبايل'].forEach((w, k) => { for (let i = 0; i < 30; i++) push(i, 'm1', 'term', w, (9 - k) * wave(i, k) / 1.5); });
+  db.campaigns.push(
+    { id: 'cp1', mallId: 'm1', storeId: 's05', offerId: 'o3', start: d(0), end: d(7) + 22 * 36e5, mod: 'pending', paused: false, reason: '', note: 'نريد الظهور صباحًا', by: 'صاحب محمصة رُكن', createdAt: now - 5 * 36e5 },
+    { id: 'cp2', mallId: 'm1', storeId: 's01', offerId: 'o2', start: d(-14), end: d(-4), mod: 'approved', paused: false, reason: '', note: '', by: 'صاحب برجر الركن', createdAt: d(-15) },
+  );
+  for (let i = 4; i < 14; i++) push(i, 'm1', 'spon', 'cp2', 12 * wave(i, 2));
+  for (let i = 0; i < 60; i++) { const blocked = i % 17 === 9, failed = i % 23 === 7, back = !blocked && !failed && i % 11 === 5, inTok = blocked ? 0 : 780 + (i * 37) % 260, outTok = blocked || failed ? 0 : 480 + (i * 53) % 300; db.logs.push({ id: `lg${i}`, mallId: i % 6 === 4 ? 'm2' : 'm1', at: now - (i + 1) * 43 * 6e4, model: blocked ? '' : back ? 'fast-b' : 'fast-a', inTok, outTok, cost: failed ? 0 : (inTok + outTok * (back ? 6 : 5)) / 1e6, ms: blocked ? 0 : 520 + (i * 71) % 700, status: blocked ? 'blocked' : failed ? 'failed' : back ? 'fallback' : 'ok' }); }
   // كوبونات سابقة
   let cn = 0;
   offers.filter((o) => o.mod === 'approved').forEach((o, k) => {
@@ -157,6 +167,5 @@ export function seed(now = Date.now()): DB {
   db.notices.push({ id: 'nt1', mallId: 'm1', to: 'admin', type: 'approval', text: T('عرض جديد بانتظار الموافقة: مناقيش جبنة، حبتان', 'New offer awaiting approval: Two cheese manaqish'), at: now - 72e5, read: false, link: 'admin-moderation' }, { id: 'nt2', mallId: 'm1', to: 'u-s22', type: 'rejected', text: T('رُفض منتج: بيتزا خضار. الصورة غير واضحة.', 'Product rejected: Veggie pizza. The photo is unclear.'), at: now - 864e5, read: false, link: 'shop-products' });
   db.audit.push({ id: 'au1', mallId: 'm1', by: 'ليان مدير', role: 'admin', action: 'approve', entity: 'offer', entityId: 'o1', before: 'pending', after: 'approved', reason: '', at: d(-4) }, { id: 'au2', mallId: 'm1', by: 'سامر مالية', role: 'finance', action: 'payment', entity: 'invoice', entityId: 'inv-s22', before: '0', after: '150', reason: '', at: d(-3) });
   db.tickets.push({ id: 'tk1', mallId: 'm1', storeId: null, from: 'زائر', to: 'admin', kind: 'complaint', subject: 'المصعد بطيء', body: 'انتظرنا 5 دقائق مساء الخميس.', status: 'open', at: d(-1), replies: [] }, { id: 'tk2', mallId: 'm2', storeId: null, from: 'مدير الكرمل', to: 'platform', kind: 'support', subject: 'إضافة طابق ثالث', body: 'نحتاج مساعدة في إضافة الطابق الجديد.', status: 'open', at: d(-2), replies: [] });
-  void ROLE_PERMS;
   return db;
 }

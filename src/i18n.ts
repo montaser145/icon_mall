@@ -1,11 +1,14 @@
 import type { Txt } from './domain/types';
 export type Lang = 'ar' | 'en';
-let lang: Lang = 'ar';
+let lang: Lang = 'ar', demo: (s: string) => string = (s) => s;
+/** ترجمة نصوص البيانات التجريبية فقط، مثل أسماء الموظفين. ما يكتبه المستخدم يبقى كما كتبه */
+export const setDemoWords = (f: typeof demo) => { demo = f; };
+export const d = (s: string) => (lang === 'en' && /[\u0600-\u06ff]/.test(s) ? demo(s) : s);
 export const setLangValue = (l: Lang) => { lang = l; };
 export const getLang = () => lang;
 /** كل نص في الواجهة يُكتب باللغتين في مكانه */
 export const t = (ar: string, en: string) => (lang === 'en' ? en : ar);
-export const n = (x: Txt | undefined | null) => (!x ? '' : lang === 'en' ? x.en || x.ar : x.ar || x.en);
+export const n = (x: Txt | undefined | null) => (!x ? '' : lang === 'en' ? x.en || d(x.ar) : x.ar || x.en);
 const loc = () => (lang === 'en' ? 'en-GB' : 'ar-u-nu-latn-ca-gregory');
 export const num = (v: number, d = 0) => v.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 });
 export const ils = (v: number) => t(`${num(v, 2)} شيكل`, `₪${num(v, 2)}`);

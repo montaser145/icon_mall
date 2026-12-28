@@ -8,13 +8,13 @@ export const startOfMonth = (t: number) => { const d = new Date(t); d.setHours(0
 export const addMonths = (t: number, m: number) => { const d = new Date(t); const day = d.getDate(); d.setMonth(d.getMonth() + m); if (d.getDate() !== day) d.setDate(0); return d.getTime(); };
 
 /* ---------- الصلاحيات ---------- */
-const MALL_ALL: Perm[] = ['dashboard', 'stores', 'categories', 'moderation', 'content', 'subs', 'finance', 'ai', 'knowledge', 'convs', 'structure', 'reports', 'staff', 'audit', 'settings'];
+const MALL_ALL: Perm[] = ['dashboard', 'stores', 'categories', 'moderation', 'campaigns', 'content', 'subs', 'finance', 'ai', 'knowledge', 'convs', 'structure', 'reports', 'staff', 'audit', 'settings'];
 const SHOP_ALL: Perm[] = ['m.dashboard', 'm.store', 'm.products', 'm.offers', 'm.coupons', 'm.redeem', 'm.billing', 'm.analytics', 'm.staff', 'm.settings'];
 export const ROLE_PERMS: Record<Role, Perm[]> = {
   super: ['platform'],
   admin: MALL_ALL,
   finance: ['dashboard', 'subs', 'finance', 'reports'],
-  moderator: ['dashboard', 'moderation', 'content', 'knowledge', 'convs'],
+  moderator: ['dashboard', 'moderation', 'campaigns', 'content', 'knowledge', 'convs'],
   owner: SHOP_ALL,
   employee: ['m.dashboard', 'm.products', 'm.offers', 'm.coupons', 'm.redeem', 'm.settings'],
   cashier: ['m.redeem', 'm.settings'],
@@ -77,6 +77,8 @@ export const isOpen = (s: Store, now: number) => {
 };
 
 /* ---------- الكوبون ---------- */
+/** كم كوبونًا بقي لهذا الزائر من هذا العرض، ضمن حد الزائر وعدد الكوبونات */
+export const quotaOf = (db: DB, o: Offer, visitorId: ID) => { const taken = db.coupons.filter((c) => c.offerId === o.id && c.visitorId === visitorId && c.status !== 'cancelled').length; return { taken, limit: o.perVisitor, left: Math.max(0, Math.min(o.perVisitor - taken, remaining(db, o))) }; };
 export type ClaimError = 'hidden' | 'exhausted' | 'limit' | 'noCoupons';
 export const canClaim = (db: DB, o: Offer | undefined, visitorId: ID, now: number): ClaimError | null => {
   if (!o || !offerVisible(db, o, now)) return 'hidden';
@@ -111,6 +113,8 @@ export const balanceOf = (db: DB, storeId: ID) => db.invoices.filter((i) => i.st
 /* ---------- ميزانية الذكاء الاصطناعي: مصدر واحد لكل الشاشات ---------- */
 export interface Budget { spent: number; today: number; cap: number; daily: number; mallCap: number; platformLeft: number; ratio: number; state: 'ok' | 'warn' | 'blocked'; why: '' | 'monthly' | 'daily' | 'platform' | 'session' }
 export const spentSince = (db: DB, t: number, mallId?: ID) => db.usage.filter((u) => u.at >= t && (!mallId || u.mallId === mallId)).reduce((a, u) => a + u.cost, 0);
+/** المول شغّال: لم يوقفه صاحب المنصة، واشتراكه السنوي سارٍ */
+export const mallLive = (m: Mall | undefined, now: number) => !!m && m.status === 'active' && m.saasEnd > now;
 export const budgetOf = (db: DB, mall: Mall, cfg: AiConfig, now: number, session = 0): Budget => {
   const spent = spentSince(db, startOfMonth(now), mall.id), today = spentSince(db, startOfDay(now), mall.id), all = spentSince(db, startOfMonth(now));
   const mallCap = Math.min(cfg.monthly, mall.platformCap), platformLeft = db.platform.ceiling - all, cost = db.platform.costPerAsk;

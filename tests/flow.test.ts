@@ -8,7 +8,7 @@ const as = (id: string | null) => setSession({ userId: id });
 const user = (phone: string) => getDB().users.find((u) => u.phone === phone)!;
 const err = (f: () => unknown) => { try { f(); } catch (e) { if (e instanceof AppError) return e.en; throw e; } return ''; };
 const ask = (q: string) => { visitor.push(q); visitor.reply(q); const c = getDB().convs.find((x) => x.id === visitorOf().convId)!; return c.msgs.at(-1)!; };
-const offer = (o = {}) => ({ title: { ar: 'بيتزا الافتتاح', en: 'Opening pizza' }, productId: null, type: 'price' as const, value: 69, before: 100, start: now() - 1000, end: now() + 5 * DAY, terms: '', qty: 2, perVisitor: 1, image: 'pizza', ...o });
+const offer = (o = {}) => ({ title: { ar: 'بيتزا الافتتاح', en: 'Opening pizza' }, productId: null, type: 'price' as const, value: 69, before: 100, start: now() - 1000, end: now() + 5 * DAY, terms: { ar: '', en: '' }, qty: 2, perVisitor: 1, image: 'pizza', ...o });
 
 beforeEach(() => { resetDB(); setSession({ userId: null, visitorId: 'vt', mallId: 'm1', lang: 'ar', offline: false }); });
 
