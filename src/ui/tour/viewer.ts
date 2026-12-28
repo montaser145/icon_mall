@@ -1,3 +1,6 @@
+import { buildTrail, type Trail } from './trail';
+import { waypoint, world } from './paths';
+import { demoServices } from './services';
 import * as T from 'three';
 import { buildMall } from './model';
 import type { View } from './plan';
@@ -15,6 +18,18 @@ export function createViewer(
     iso = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 400),
     hall = new T.PerspectiveCamera(73, 1, 0.09, 180);
   const gallery = m.gallery;
+  for (const d of demoServices()) {
+    const [x, z] = world(d.level, waypoint(d.level, d.place));
+    gallery.anchors.set(d.level + ':' + d.place, new T.Vector3(x, 0.55, z));
+  }
+  let trail: ReturnType<typeof buildTrail> | undefined,
+    progress = 0,
+    tracking = false,
+    spread = 0,
+    flight = 0,
+    flightStart = 0;
+  const plain = gallery.picks[0].material;
+  const highlight = new T.MeshBasicMaterial({ color: '#ffcb32', transparent: true, opacity: 0.32, depthWrite: false });
   const section = [new T.Plane(new T.Vector3(0, 0, -1), 8.71)];
   let approach = 1;
   const pan = new T.Vector2(),
@@ -53,6 +68,7 @@ export function createViewer(
       h = canvas.clientHeight;
     const used: number[][] = [];
     for (const node of labels.querySelectorAll('button')) {
+      if (!node.dataset.key) continue;
       const v = gallery.anchors.get(view.level + ':' + node.dataset.key)?.clone();
       node.hidden = true;
       if (!v) continue;
@@ -60,7 +76,15 @@ export function createViewer(
       v.project(iso);
       const x = ((v.x + 1) * w) / 2,
         y = ((1 - v.y) * h) / 2;
-      const width = radius(node.textContent || '');
+      let compact = false;
+      let width = radius(node.textContent || '');
+      const collides = (size: number) =>
+        used.some(([cx, cy, r]) => Math.abs(y - cy) < 45 && Math.abs(x - cx) < size + r + 3);
+      if (x < width || x > w - width || collides(width)) {
+        compact = true;
+        width = 17;
+      }
+      node.classList.toggle('mini-label', compact);
       if (
         x < width ||
         x > w - width ||
@@ -69,7 +93,7 @@ export function createViewer(
         (y > h - 125 && x - width < 76) ||
         y > h - 24 ||
         (y > h - 85 && x + width > w - 76) ||
-        used.some(([cx, cy, r]) => Math.abs(y - cy) < 46 && Math.abs(x - cx) < width + r + 4)
+        collides(width)
       )
         continue;
       used.push([x, y, width]);
@@ -84,15 +108,23 @@ export function createViewer(
       aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1),
       all = level < 0;
     const focus = gallery.anchors.get(level + ':' + place);
+    const spacing = gallery.spacing + spread * 10;
+    const trackPoint = trail?.move(progress);
     const open = !inside && !view.exterior;
     m.shell.visible = m.roof.visible = !open;
     m.shared.visible = inside;
-    gallery.supports.visible = gallery.penthouse.visible = open && all;
+    gallery.supports.visible = gallery.penthouse.visible = open && all && spread < 0.02;
     gallery.levels.forEach((f, i) => {
+      f.position.y = i * spacing;
       f.visible = open && (all || level === i);
     });
     gl.clippingPlanes = inside && all ? section : [];
-    m.marker.visible = !!focus && !inside;
+    m.marker.visible = !!focus && !inside && !trail;
+    for (const hit of gallery.picks) {
+      const selected =
+        hit.userData.level === level && (hit.userData.name === place || view.matches?.includes(hit.userData.name));
+      hit.material = selected ? highlight : plain;
+    }
     if (focus) m.marker.position.copy(focus).y += level * gallery.spacing;
     m.levels.forEach((f) => {
       f.visible = inside;
@@ -126,16 +158,17 @@ export function createViewer(
           if (all || level === i)
             for (const p of points) {
               const v = p.clone();
-              v.y += i * gallery.spacing;
+              v.y += i * spacing;
               extend(v);
             }
         });
-        if (all) for (const x of [-13, 8.6]) extend(new T.Vector3(x, gallery.spacing * 5 + 12.4, -11.2));
+        if (all && !view.exploded) for (const x of [-13, 8.6]) extend(new T.Vector3(x, gallery.spacing * 5 + 12.4, -11.2));
         width = box.max.x - box.min.x;
         height = box.max.y - box.min.y;
         const center = box.getCenter(new T.Vector2());
         at.copy(right).multiplyScalar(center.x).addScaledVector(up, center.y);
-        if (focus) at.lerp(focus.clone().add(new T.Vector3(0, level * gallery.spacing, 0)), approach);
+        if (trackPoint && tracking) at.lerp(trackPoint, 0.88);
+        if (focus && !trail) at.lerp(focus.clone().add(new T.Vector3(0, level * gallery.spacing, 0)), approach);
       }
       // Fit the projected building, reserving room for floating controls even on short screens.
       const border = h < 360 && w > 310 ? 51 : 65;
@@ -155,7 +188,29 @@ export function createViewer(
       iso.updateProjectionMatrix();
       gl.setClearColor(0, 0);
       gl.render(m.scene, iso);
-      if (!all && !place) layoutLabels();
+      if (!all && !place && !trail) layoutLabels();
+      const project = (p: T.Vector3) => {
+        const v = p.clone().project(iso);
+        return [((v.x + 1) * w) / 2, ((1 - v.y) * h) / 2];
+      };
+      if (view.exploded) {
+        labels.querySelectorAll<HTMLElement>('[data-deck]').forEach((node) => {
+          const i = Number(node.dataset.deck);
+          const [x, y] = project(new T.Vector3(-30, i * spacing + 1, 4));
+          node.hidden = y < 85 || y > h - 28 || x < -10 || x > w + 40;
+          node.style.left = clamp(x - 21, y > h - 130 ? 91 : 24, w - (y > h - 85 ? 91 : 24)) + 'px';
+          node.style.top = clamp(y, 27, h - 27) + 'px';
+        });
+      }
+      if (trail) {
+        for (const node of labels.querySelectorAll<HTMLElement>('[data-stop]')) {
+          const start = node.dataset.stop === 'start';
+          const [x, y] = project(start ? trail.start : trail.end);
+          node.hidden = x < 0 || x > w || y < 0 || y > h;
+          node.style.left = clamp(x, node.offsetWidth / 2 + 3, w - node.offsetWidth / 2 - 3) + 'px';
+          node.style.top = clamp(y + (start ? 26 : -26), 16, h - 16) + 'px';
+        }
+      }
       const pin = labels.parentElement?.querySelector<HTMLElement>('.tour-pin');
       if (pin && focus) {
         const xy = m.marker.position.clone().project(iso);
@@ -174,13 +229,52 @@ export function createViewer(
     gl.setSize(w, h, false);
     draw();
   }
-  function update(next: View) {
+  function animateTrail(time: number) {
+    flight = 0;
+    if (
+      !active ||
+      !trail ||
+      !visible ||
+      document.hidden ||
+      !canvas.clientWidth ||
+      progress >= 1 ||
+      (motion.matches && !tracking)
+    )
+      return;
+    if (!flightStart) flightStart = time;
+    progress = Math.min(1, (time - flightStart) / trail.duration);
+    draw();
+    if (progress < 1) flight = requestAnimationFrame(animateTrail);
+  }
+  function resume() {
+    if (!flight && trail && progress < 1 && (!motion.matches || tracking)) {
+      flightStart = performance.now() - progress * trail.duration;
+      flight = requestAnimationFrame(animateTrail);
+    }
+  }
+  function update(next: View, route?: Trail) {
+    cancelAnimationFrame(flight);
+    flight = 0;
+    trail?.dispose();
+    trail = undefined;
+    tracking = !!route?.follow;
+    progress = 0;
+    const prevSpread = spread;
+    if (route) {
+      trail = buildTrail(next.level, next.level * gallery.spacing, route);
+      m.scene.add(trail.group);
+      canvas.dataset.route = String(route.points.length);
+      resume();
+    } else delete canvas.dataset.route;
+    canvas.dataset.exploded = String(!!next.exploded);
     cancelAnimationFrame(raf);
     cancel();
     pan.set(0, 0);
     const from = eye,
       animate = view.inside && next.inside && view.level >= 0 && next.level >= 0 && !motion.matches;
-    const travel = !!next.place && !next.inside && view.place !== next.place && !motion.matches;
+    const unfold =
+      !motion.matches && prevSpread !== Number(!!next.exploded) && next.level < 0 && !next.exterior && !next.inside;
+    const travel = !route && !!next.place && !next.inside && view.place !== next.place && !motion.matches;
     view = next;
     yaw = view.inside
       ? view.level === -1
@@ -208,13 +302,22 @@ export function createViewer(
         : view.place
           ? 0.48
           : 0.84;
-    zoom = view.place && !view.inside ? 3.36 : 1;
+    if (route) {
+      yaw = 0.12;
+      pitch = 1.09;
+    }
+    if (next.exploded) {
+      yaw = 0.23;
+      pitch = 0.275;
+    }
+    zoom = tracking ? 1.85 : view.place && !view.inside ? 3.36 : 1;
     const targetZoom = zoom;
     const to = view.level === -1 ? 11.9 : view.level * m.H + 1.66;
     const start = performance.now();
     function frame(t: number) {
-      const a = travel || (animate && from !== to) ? Math.min(1, Math.max(0, (t - start) / 460)) : 1;
+      const a = unfold || travel || (animate && from !== to) ? Math.min(1, Math.max(0, (t - start) / 460)) : 1;
       const ease = a * a * (3 - 2 * a);
+      spread = prevSpread + (Number(!!next.exploded) - prevSpread) * ease;
       approach = travel ? ease : 1;
       if (travel) zoom = 1 + (targetZoom - 1) * ease;
       eye = from + (to - from) * ease;
@@ -240,6 +343,15 @@ export function createViewer(
       return;
     }
     if (action === 'reset') {
+      if (trail) {
+        tracking = false;
+        zoom = 1;
+        yaw = 0.12;
+        pitch = 1.09;
+        pan.set(0, 0);
+        draw();
+        return;
+      }
       update(view);
       return;
     }
@@ -290,7 +402,7 @@ export function createViewer(
           if (frames === 12) {
             if (slow > 6 && ratio > 1) {
               ratio = Math.max(1, ratio * 0.78);
-              gl.setPixelRatio(ratio);
+              gl.setPixelRatio(Math.min(ratio, Math.sqrt(1800000 / (canvas.clientWidth * canvas.clientHeight))));
             }
             frames = slow = 0;
           }
@@ -359,7 +471,7 @@ export function createViewer(
     pickPoint(e);
   }
   function pickPoint(e: PointerEvent) {
-    if (view.inside || !active || !canvas.clientWidth) return;
+    if (view.inside || trail || !active || !canvas.clientWidth) return;
     const r = canvas.getBoundingClientRect();
     ray.setFromCamera(
       new T.Vector2((2 * (e.clientX - r.left)) / r.width - 1, 1 - (2 * (e.clientY - r.top)) / r.height),
@@ -397,11 +509,17 @@ export function createViewer(
     failed();
   }
   const refresh = () => {
-    if (!document.hidden) draw();
+    if (!document.hidden) {
+      draw();
+      resume();
+    }
   };
   const visibility = new IntersectionObserver(([e]) => {
     visible = e.isIntersecting;
-    if (visible) draw();
+    if (visible) {
+      draw();
+      resume();
+    }
   });
   visibility.observe(canvas);
   document.addEventListener('visibilitychange', refresh);
@@ -429,6 +547,9 @@ export function createViewer(
       canvas.removeEventListener('pointerup', up);
       canvas.removeEventListener('pointercancel', cancel);
       canvas.removeEventListener('webglcontextlost', lost);
+      cancelAnimationFrame(flight);
+      trail?.dispose();
+      highlight.dispose();
       m.dispose();
       gl.dispose();
     },

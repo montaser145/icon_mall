@@ -1,3 +1,5 @@
+import {categoryFor,directory,matches as mapMatch,tourLink} from '../ui/tour/search';
+import {demoServices,levelNames} from '../ui/tour/services';
 import {slotFor} from '../ui/tour/tenants';
 import { TourCover } from '../ui/TourCover';
 import { Qr } from '../ui/Qr';
@@ -21,14 +23,21 @@ type Ask = (query: string) => void;
 function Directory({ id, startAsk }: { id: string; startAsk: Ask }) {
   const { db, stores, mall, now, lvl } = useV(), [q, setQ] = useKept('q', ''), [cat, setCat] = useKept('cat', id.startsWith('cat-') ? id.slice(4) : ''), [open, setOpen] = useKept('open', false);
   const floors = db.floors.filter((f) => f.mallId === mall.id).sort((a, b) => a.level - b.level), [fl, setFl] = useKept('fl', '');
+  const names=levelNames();
+  const floorTabs=mall.id==='m1'?names.map((name,i)=>({id:floors.find(f=>f.level===i)?.id??'plan-'+i,name:t('الطابق '+name,name+' floor'),level:i})):floors.map(f=>({...f,name:n(f.name)}));
+  const selectedLevel=floorTabs.find(f=>f.id===fl)?.level;
+  const landmarks=mall.id==='m1'&&!open?[...directory,...demoServices()].filter(d=>(!fl||d.level===selectedLevel)&&(!cat||categoryFor(d)===cat)&&(!q||mapMatch(d,q))):[];
   const cats = db.categories.filter((c) => c.mallId === mall.id && c.active), kids = [cat, ...cats.filter((c) => c.parentId === cat).map((c) => c.id)];
   const list = (q ? searchStores(db, mall.id, q, now) : stores).filter((s) => (!cat || kids.includes(s.catId)) && (!fl || s.floorId === fl) && (!open || (entitled(db, s.id, 'profile', now) && isOpen(s, now)))).sort((a, b) => lvl(a.floorId) - lvl(b.floorId) || a.unit - b.unit), any = q || cat || fl || open;
   useEffect(() => { if (norm(q).length < 3) return; const x = setTimeout(() => visitor.search(q), 1200); return () => clearTimeout(x); }, [q]);
   return <div className="vw" style={{ paddingBottom: 40 }}><div className="row between" style={{ padding: '10px 0 16px' }}><h1>{t('وين بدك تروح؟', 'Where to?')}</h1>{mall.id === 'm1' && <Btn kind="dark" sm onClick={() => go('v-tour')}>{t('جولة ثلاثية الأبعاد', '3D tour')}</Btn>}</div><div className="two"><div><div className="say"><label className="vh" htmlFor="dq">{t('ابحث عن محل', 'Find a store')}</label><input id="dq" type="search" placeholder={t('اسم محل أو نوعه', 'Store name or type')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
-    <div style={{ margin: '8px 0' }}><Tabs label={t('الطوابق', 'Floors')} value={fl} set={setFl} items={[['', t('كل الطوابق', 'All floors')], ...floors.map((f) => [f.id, n(f.name)] as [string, string])]} /></div>
+    <div style={{ margin: '8px 0' }}><Tabs label={t('الطوابق', 'Floors')} value={fl} set={setFl} items={[['', t('كل الطوابق', 'All floors')], ...floorTabs.map((f) => [f.id, f.name] as [string, string])]} /></div>
     <div className="picks" style={{ marginBottom: 14 }}>{cats.filter((c) => !c.parentId).map((c) => <button key={c.id} type="button" className="pick" aria-pressed={cat === c.id} onClick={() => setCat(cat === c.id ? '' : c.id)}>{n(c.name)}</button>)}<button type="button" className="pick" aria-pressed={open} onClick={() => setOpen(!open)}>{t('مفتوح الآن', 'Open now')}</button>{any && <Btn sm kind="text" onClick={() => { setQ(''); setCat(''); setFl(''); setOpen(false); }}>{t('امسح التصفية', 'Clear filters')}</Btn>}</div>
-    {list.length ? <><p className="mute" role="status">{t(`عدد المحلات: ${list.length}`, `${list.length} stores`)}</p><div className="lines">{list.map((s) => <StoreLine key={s.id} s={s} />)}</div></> : <Empty title={t('ما لقينا محلًا بهذا الوصف', 'No matching stores')} body={t('جرّب كلمة أقصر، أو اسأل المساعد.', 'Try a shorter word, or ask the assistant.')} action={<Btn kind="dark" onClick={() => startAsk(q)}>{t('اسأل المساعد', 'Ask the assistant')}</Btn>} />}</div>
-    <div style={{ maxWidth: 480, justifySelf: 'center', width: '100%' }}>{mall.id==='m1'?<TourCover floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1}/>: <MallModel lit={any ? litOf(list, lvl) : []} floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1} />}</div></div></div>;
+    {list.length ? <><p className="mute" role="status">{t(`عدد المحلات: ${list.length}`, `${list.length} stores`)}</p><div className="lines">{list.map((s) => <StoreLine key={s.id} s={s} />)}</div></> : landmarks.length ? null : <Empty title={t('ما لقينا محلًا بهذا الوصف', 'No matching stores')} body={t('جرّب كلمة أقصر، أو اسأل المساعد.', 'Try a shorter word, or ask the assistant.')} action={<Btn kind="dark" onClick={() => startAsk(q)}>{t('اسأل المساعد', 'Ask the assistant')}</Btn>} />}
+    {landmarks.length>0&&<section className="lines" aria-label={t('وجهات الخريطة','Map locations')}><h3 style={{paddingBlock:14}}>{t('وجهات الخريطة','Map locations')} · {landmarks.length}</h3>
+      {landmarks.map(d=><button key={tourLink(d.level,d.place)} className="row between" style={{width:'100%',paddingBlock:12,textAlign:'start',gap:10}} onClick={()=>go(tourLink(d.level,d.place))}><bdi>{d.title}</bdi><small>{names[d.level]} · {t('الخريطة','Map')}</small></button>)}
+    </section>}</div>
+    <div style={{ maxWidth: 480, justifySelf: 'center', width: '100%' }}>{mall.id==='m1'?<TourCover floor={fl ? selectedLevel : list[0] && any ? lvl(list[0].floorId) : 1}/>: <MallModel lit={any ? litOf(list, lvl) : []} floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1} />}</div></div></div>;
 }
 function Way({ s }: { s: Store }) {
   const { v, db, mall } = useV(), peek = useContext(Peek), spot = visitorSpot(db, v), from = spot ?? defaultSpot(db, mall.id);
@@ -278,7 +287,7 @@ const Tour = lazy(() => import('../ui/tour/MallTour'));
 const pages = { offers: Offers, offer: OfferPage, stores: Directory, store: StorePage, coupons: Coupons, saved: Saved, info: Info, product: ProductPage, event: EventPage, way: WayPage, history: History, settings: Settings };
 export default function VisitorPages({ page, id, startAsk, fallback }: { page: string; id: string; startAsk: Ask; fallback: React.ReactNode }) {
   const { mall } = useV();
-  if (page === 'tour' && mall.id === 'm1') return <div className="vw"><Tour id={id} exit={() => back('v-stores')} /></div>;
+  if (page === 'tour' && mall.id === 'm1') return <div className="vw"><Tour key={id} id={id} exit={() => back('v-stores')} /></div>;
   if (!Object.hasOwn(pages, page)) return fallback;
   const Page = pages[page as keyof typeof pages];
   return <Page id={id} startAsk={startAsk} />;

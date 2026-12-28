@@ -77,6 +77,8 @@ try {
     await at('.tour-find').tap();
     await input.fill('KFC');
     await at('.tour-search section button').tap();
+    await at('.tour-map').waitFor();
+    await at('.map-toggle').tap();
     check(await at('.tour-find').isVisible(), 'persistent search');
     await at('.tour-options').tap();
     await at('.tour-hint').waitFor();

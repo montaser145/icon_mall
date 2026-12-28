@@ -42,6 +42,8 @@ try {
   await canvas.waitFor();
   assert.equal(await at('.tour-choices select').inputValue(), 'KFC');
   await tap('.route-action');
+  await at('canvas[data-route]').waitFor();
+  await tap('.map-toggle');
   await at('.map-form').waitFor();
   assert.match(await at('.map-form p').innerText(), /نقطة الانتقال/);
   const select = at('.map-form select');
@@ -68,6 +70,7 @@ try {
     );
   await axe();
   await tap('.map-toggle');
+  await tap('.route-action');
   await tap('.floor-all');
   await tap('.tour-full');
   await at('.tour-sheet').waitFor({state:'hidden'});

@@ -28,9 +28,9 @@ export function buildMall() {
     light: new T.MeshBasicMaterial({ vertexColors: true, side }),
     glass: new T.MeshPhongMaterial({
       transparent: true,
-      opacity: 0.52,
-      specular: '#fff3da',
-      shininess: 42,
+      opacity: 0.49,
+      specular: '#fff9ea',
+      shininess: 62,
       depthWrite: false,
       vertexColors: true,
       side,

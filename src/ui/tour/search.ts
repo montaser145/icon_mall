@@ -111,6 +111,7 @@ const groups: [RegExp, RegExp][] = [
   ],
   [/^(حلويات|desserts?)$/, /Froyo|Nutella|Ice Cream|Waffle|Bake n Roll/],
 ];
+const groupIds = ['food', 'coffee', 'kids', 'fashion', 'coffee'];
 export const clean = (s: string) =>
   s
     .toLowerCase()
@@ -120,27 +121,57 @@ export const clean = (s: string) =>
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
     .replace(/[ً-ْـ]/g, '')
     .replace(/[^\p{L}\p{N}]/gu, '');
-export type Destination = { level: number; place: string; title: string; extra?: string };
+export type Destination = {
+  level: number;
+  place: string;
+  title: string;
+  extra?: string;
+  category?: string;
+  offer?: boolean;
+  facility?: boolean;
+};
 export const directory = places.flatMap((list, level) => list.map((place) => ({ level, place, title: place })));
 export function matches(d: Destination, q: string) {
-  const term = clean(q);
+  const term = clean(
+    q
+      .trim()
+      .replace(
+        /^(?:وين|فين|أين|اين|كيف (?:أ|ا)وصل|where (?:can i find|is|are)|how do i get to)\s+(?:(?:بلاقي|الاقي|ألاقي|محل|مطعم|the|a)\s+)*/i,
+        '',
+      ),
+  );
+  if (q === '@offers') return !!d.offer;
+  if (q === '@services') return !!d.facility;
+  if (q === '@shops') return !d.facility && !/food|coffee|kids|services/.test(categoryFor(d));
   if (!term) return !q.trim();
   const raw = term.length > 4 ? term.replace(/^ال/, '') : term;
   const category = groups.find(([re]) => re.test(raw));
-  if (category) return category[1].test(d.place);
+  if (category) return category[1].test(d.place) || (!!d.category && groupIds[groups.indexOf(category)] === d.category);
   return [d.title, d.extra || '', aliases[d.place] || ''].some(
     (value) => clean(value).includes(term) || clean(value).includes(raw),
   );
 }
+export function categoryFor(d: Destination) {
+  if (d.category) return d.category;
+  if (d.facility) return 'services';
+  const i = groups.findIndex(([, re]) => re.test(d.place));
+  if (i >= 0) return groupIds[i];
+  if (/Optics|Entrance|Exchange|Elevator|Bank|Management|Pharmacy|Jawwal|Ooredoo/.test(d.place)) return 'services';
+  if (/Inglot|Beauty/.test(d.place)) return 'beauty';
+  return 'other';
+}
 export const tourLink = (level: number, place: string) =>
-  'v-tour-' + (place.startsWith('@') ? place.slice(1) : level + '-' + places[level].indexOf(place));
+  'v-tour-' +
+  (place.startsWith('@')
+    ? place.slice(1)
+    : level + '-' + (place.startsWith('!') ? place.slice(1) : places[level].indexOf(place)));
 // Direct location questions only. No category, price or recommendation fallback.
 export function askedPlace(query: string) {
   const location = query
     .toLowerCase()
     .trim()
     .replace(/^(وين|فين|اين|أين|كيف (?:أ|ا)وصل|where(?: is|'s)?|how do i get to)\s+(?:بلاقي |محل |مطعم |لـ? |the )?/, '');
-  const term = clean(location);
+  const term = clean(location.replace(/(?:\s+و?كيف\s+(?:ب|أ|ا)?وصل.*|\s+and how do i get there.*)$/i, ''));
   if (term.length < 3) return;
   const found = directory.filter(
     (d) =>

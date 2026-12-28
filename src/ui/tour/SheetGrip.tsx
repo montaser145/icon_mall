@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { t } from '../../i18n';
 import { MapIcon } from './MapIcon';
 
-export function SheetGrip({ open, change }: { open: boolean; change: (open: boolean) => void }) {
+export function SheetGrip({ open, change, details }: { details?: boolean; open: boolean; change: (open: boolean) => void }) {
   const start = useRef<number | null>(null);
   const dragged = useRef(false);
   const grip = useRef<HTMLButtonElement>(null);
@@ -22,11 +22,15 @@ export function SheetGrip({ open, change }: { open: boolean; change: (open: bool
       ref={grip}
       className="sheet-grip"
       aria-expanded={open}
-      aria-controls="tour-floor-list"
+      aria-controls={details ? 'tour-detail' : 'tour-floor-list'}
       aria-label={
-        t('اختر الطابق', 'Choose a floor') +
-        ' · ' +
-        (open ? t('طي قائمة المحلات', 'Collapse places') : t('عرض قائمة المحلات', 'Show places'))
+        details
+          ? t('تفاصيل الوجهة', 'Place details') +
+            ' · ' +
+            (open ? t('طي التفاصيل', 'Collapse details') : t('توسيع التفاصيل', 'Expand details'))
+          : t('اختر الطابق', 'Choose a floor') +
+            ' · ' +
+            (open ? t('طي قائمة المحلات', 'Collapse places') : t('عرض قائمة المحلات', 'Show places'))
       }
       onPointerDown={(e) => {
         if (!e.isPrimary) return;
@@ -51,7 +55,7 @@ export function SheetGrip({ open, change }: { open: boolean; change: (open: bool
         dragged.current = false;
       }}
     >
-      <span>{t('اختر الطابق', 'Choose a floor')}</span>
+      <span>{details ? t('تفاصيل الوجهة', 'Place details') : t('اختر الطابق', 'Choose a floor')}</span>
       <MapIcon name="layers" size={24} />
     </button>
   );

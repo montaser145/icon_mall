@@ -7,8 +7,10 @@ export function FindPlace({
   floors,
   choose,
   destinations,
+  quick,
   mapResults,
 }: {
+  quick: (q: string, level: number) => void;
   destinations: Destination[];
   mapResults: (level: number, query: string) => void;
   floors: string[];
@@ -47,6 +49,34 @@ export function FindPlace({
             ×
           </button>
         </div>
+        <nav className="quick-filter" aria-label={t('تصفية حسب النوع', 'Filter by type')}>
+          {[
+            ['restaurants', t('مطاعم', 'Food')],
+            ['coffee', t('قهوة', 'Cafés')],
+            ['@shops', t('تسوّق', 'Shopping')],
+            ['entertainment', t('ترفيه', 'Fun')],
+            ['مصعد', t('مصاعد', 'Lifts')],
+            ['@services', t('مرافق', 'Facilities')],
+            ['@offers', t('عروض', 'Offers')],
+          ].map(([key, title]) => {
+            const first = destinations.find((d) => matches(d, key));
+            return (
+              <button
+                key={key}
+                data-filter={key}
+                disabled={!first}
+                onClick={() => {
+                  if (first) {
+                    dialog.current?.close();
+                    quick(key, first.level);
+                  }
+                }}
+              >
+                {title}
+              </button>
+            );
+          })}
+        </nav>
         {query.trim() && results.length > 1 && (
           <button
             type="button"
@@ -69,7 +99,10 @@ export function FindPlace({
                 choose(level, place);
               }}
             >
-              <bdi>{title}</bdi>
+              <bdi>
+                {title}
+                {place.startsWith('!') ? t(' · تجريبي', ' · Demo') : ''}
+              </bdi>
               <span>{floors[level]}</span>
             </button>
           ))}

@@ -1,3 +1,4 @@
+import { world } from './paths';
 import { unitKey } from './tenants';
 import * as T from 'three';
 import { outlines } from './outlines';
@@ -83,14 +84,7 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
     levels.push(level);
     level.position.y = k * spacing;
     const pairs = (a: number[]) => Array.from({ length: a.length / 2 }, (_, i) => new T.Vector2(a[2 * i], a[2 * i + 1]));
-    const box = new T.Box2().setFromPoints(pairs(f.base)),
-      mid = box.getCenter(new T.Vector2()),
-      width = box.max.x - box.min.x;
-    // Correct the consistent plan skew and normalize scans with different pixel sizes.
-    const convert = (v: T.Vector2) => {
-      const x = (v.x - mid.x) / width;
-      return new T.Vector2(x * 62.5, 88.75 * ((v.y - mid.y) / width + 0.092 * x));
-    };
+    const convert = (v: T.Vector2) => new T.Vector2(...world(k, [v.x, v.y]));
     const poly = (a: number[]) => {
       const p = pairs(a).map(convert);
       return T.ShapeUtils.isClockWise(p) ? p.reverse() : p;
@@ -171,7 +165,7 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
         continue;
       }
       const box = new T.Box2().setFromPoints(p);
-      shadow(c.x, c.y, (box.max.x - box.min.x) * 1.75, (box.max.y - box.min.y) * 1.65);
+      shadow(c.x, c.y, (box.max.x - box.min.x) * 1.91, (box.max.y - box.min.y) * 1.78);
       slab(p, 0, h, color);
       p.forEach((a, j) => {
         const b = p[(j + 1) % p.length],

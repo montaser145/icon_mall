@@ -68,8 +68,10 @@ try {
       assert.ok(names.length > 1);
       const labels = p.locator('.tour-labels button:visible');
       await labels.first().waitFor();
-      const name = await labels.first().textContent();
+      const name = await labels.first().getAttribute('data-key');
+      const title=await labels.first().getAttribute('aria-label');
       await labels.first().click();
+      assert.equal(await choices.locator('option:checked').textContent(),title);
       assert.equal(await choices.inputValue(), name);
       await p.locator('.tour-pin').click();
       assert.equal(await choices.inputValue(), '');
