@@ -15,7 +15,7 @@ const FAC: [FacilityType, string[]][] = [
 ];
 const FLOORS: [number, string[]][] = [[0, ['الطابق الارضي', 'ground floor']], [1, ['الطابق الاول', 'طابق 1', 'floor 1', 'first floor']], [2, ['الطابق الثاني', 'طابق 2', 'floor 2', 'second floor']], [3, ['الطابق الثالث', 'طابق 3', 'floor 3', 'third floor']]];
 const FOLLOW = /ارخص|غيره|غيرها|كمان|الاقرب|اقرب|قريب|cheap|else|more|near|close/, NEAR = /قريب|اقرب|حدي|جنبي|near|closest|close to me/, CHEAP = /ارخص|cheap/, OTHER = /غيره|غيرها|كمان|else|more/, OFFERS = /عرض|عروض|خصم|تخفيض|offer|deal|discount/;
-const STOP = new Set('علي بلاقي الاقي عندكم عندكو فين فيه اقترح اقترحلي اعطيني الي لل عندك اليوم حاليا لشخصين شخصين شي اشي ايش لو سمحت حد لحد حدود ميزانيه خصومات تخفيضات تخفيض بهذا بالقرب هنا where show can are there do you some looking please deal discount discounts two people below less than max budget nis بدي تحت اقل باقل من في شو وين كم معي شيكل شيقل لي عن على اليوم كبيره وجبه عرض عروض خصم محل محلات انا هون بالمول المول عند اي كل ارخص غيره غيرها كمان الاقرب اقرب قريب قريبه خيارات the for under want need find me ils is to and today offers offer any where what am at in on store shop stores nearest near cheaper cheapest anything else more options have have closest my mall deals'.split(' '));
+const STOP = new Set('available currently now whats متاح متاحه متوفر متوفره هسا هلا علي بلاقي الاقي عندكم عندكو فين فيه اقترح اقترحلي اعطيني الي لل عندك اليوم حاليا لشخصين شخصين شي اشي ايش لو سمحت حد لحد حدود ميزانيه خصومات تخفيضات تخفيض بهذا بالقرب هنا where show can are there do you some looking please deal discount discounts two people below less than max budget nis بدي تحت اقل باقل من في شو وين كم معي شيكل شيقل لي عن على اليوم كبيره وجبه عرض عروض خصم محل محلات انا هون بالمول المول عند اي كل ارخص غيره غيرها كمان الاقرب اقرب قريب قريبه خيارات the for under want need find me ils is to and today offers offer any where what am at in on store shop stores nearest near cheaper cheapest anything else more options have have closest my mall deals'.split(' '));
 const has = (q: string, w: string[]) => w.some((x) => x.length > 1 && q.includes(x));
 const words = (s: string) => norm(s).split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 1);
 const bare = (w: string) => w.length > 4 ? w.replace(/^(?:ال|لل)/, '') : w;
@@ -40,7 +40,7 @@ export function searchTerms(raw: string) {
 const synonyms = [
   ['glasses','eyeglasses','spectacles','optics','eyewear','نظارات','نظارة'],
   ['sneakers','trainers','سنيكرز'], ['perfume','fragrance','عطر','عطور'],
-  ['coffee','قهوة'], ['pizza','بيتزا'], ['burger','برجر','برغر'], ['shoes','shoe','حذاء','أحذية']
+  ['coffee','قهوة'], ['pizza','piza','pizzza','بيتزا','بتزا','بيتسا','بيتزه'], ['burger','burgers','برجر','برغر','بركر'], ['shoes','shoe','حذاء','أحذية','حداء']
 ].map(group=>group.map(norm));
 export function matchesText(text:string, term:string) {
   return text.includes(term) || synonyms.some(group=>group.includes(term)&&group.some(alias=>text.includes(alias)));

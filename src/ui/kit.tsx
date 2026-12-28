@@ -13,7 +13,7 @@ setGuard((move) => { void ui.confirm({ title: t('عندك تعديلات لم ت
 /* ---------- الإشعارات والنوافذ ---------- */
 export type V = Record<string, unknown>;
 export interface Field { k: string; label: string; type?: 'text' | 'area' | 'number' | 'select' | 'check' | 'checks' | 'date' | 'datetime' | 'time' | 'color' | 'image' | 'phone' | 'password' | 'email'; req?: boolean; options?: [string, string][]; hint?: string; ph?: string; min?: number; max?: number; integer?: boolean; half?: boolean; ltr?: boolean; show?: (v: V) => boolean; check?: (x: unknown, v: V) => string }
-export interface FormSpec { title: string; advancedFrom?: string; fields: Field[] | ((v: V) => Field[]); initial?: V; submit?: string; done?: string; run: (v: V) => unknown; also?: { partial?:boolean; label: string; done?: string; run: (v: V) => unknown }; note?: ReactNode; aside?: (v: V) => ReactNode; /** مفتاح المسودة، لتمييز عنصر عن آخر */ id?: string; wide?: boolean; onChange?: (v: V, k: string, previous: V) => V }
+export interface FormSpec { draftKey?:string; title: string; advancedFrom?: string; fields: Field[] | ((v: V) => Field[]); initial?: V; submit?: string; done?: string; run: (v: V) => unknown; also?: { partial?:boolean; label: string; done?: string; run: (v: V) => unknown }; note?: ReactNode; aside?: (v: V) => ReactNode; /** مفتاح المسودة، لتمييز عنصر عن آخر */ id?: string; wide?: boolean; onChange?: (v: V, k: string, previous: V) => V }
 interface Ask { title: string; body?: ReactNode; yes?: string; danger?: boolean; reason?: string }
 type Dlg = { id: number; kind: 'form'; spec: FormSpec } | { id: number; kind: 'ask'; spec: Ask; done: (r: string | null) => void } | { id: number; kind: 'show'; title: string; node: ReactNode; wide?: boolean; foot?: ReactNode };
 let dlgs: Dlg[] = [], toasts: { id: number; text: string; bad: boolean; undo?:()=>void }[] = [], seq = 0, ver = 0;
@@ -66,6 +66,7 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
   const [dk] = useState(() => {
     const fields = typeof spec.fields === 'function' ? spec.fields(spec.initial ?? {}) : spec.fields;
     if (fields.some(f => f.type === 'password')) return '';
+    if (spec.draftKey) return spec.draftKey;
     const user = me(), session = getSession();
     return JSON.stringify([session.ro?.back, user?.id ?? session.visitorId, user?.mallId ?? session.mallId,
       user?.storeId, route(), spec.id, fields.map(f => f.k)]);
@@ -96,6 +97,7 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
     el?.focus();
   };
   const send = async (run: (v: V) => unknown, done?: string) => {
+    if (busy) return;
     const e = check(), first = Object.keys(e)[0];
     if (first && spec.also?.partial && run===spec.also.run && dk) {
       if (!persistDraft(dk,v)) {
@@ -110,7 +112,7 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
     try { await call(() => run(v)); forget(); setKept(false); setTouched(false); if (page) setDirty(false); if (done !== '') ui.toast(done ?? t('تم الحفظ', 'Saved')); close?.(); }
     catch (x) { if (!(x instanceof AppError)) console.error(x); setTop(errText(x)); } finally { setBusy(false); }
   };
-  const leave = async () => { if (touched && (await ui.confirm({ title: t('تتجاهل ما كتبته؟', 'Discard your changes?'), yes: t('تجاهل', 'Discard'), danger: true })) === null) return; forget(); close?.(); };
+  const leave = async () => { if (busy) return; if (touched && (await ui.confirm({ title: t('تتجاهل ما كتبته؟', 'Discard your changes?'), yes: t('تجاهل', 'Discard'), danger: true })) === null) return; forget(); close?.(); };
   const inner = <>
     {kept && <div className="tint row between" role="status" style={{ marginBottom: 14, padding: 12 }}><span>{t('رجّعنا ما كتبته قبل أن تحفظه.', 'We restored what you typed before saving.')}</span><Btn sm onClick={() => { forget(); setKept(false); setTouched(false); setV(spec.initial ?? {}); }}>{t('ابدأ من جديد', 'Start over')}</Btn></div>}
     {spec.note && <div className="mute" style={{ marginBottom: 14 }}>{spec.note}</div>}
@@ -128,12 +130,13 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
           <div className="fs">{controls.slice(split)}</div></details></>;
     })()}
     {spec.aside && <div style={{ marginTop: 16 }}>{spec.aside(v)}</div>}</>;
-  const buttons = <><Btn type="submit" kind="main" disabled={busy || (page && !touched)} why={busy ? undefined : t('لم تغيّر شيئًا بعد', 'Nothing has changed yet')}>{busy ? t('جارٍ الحفظ...', 'Saving...') : spec.submit ?? t('احفظ', 'Save')}</Btn>{spec.also && <Btn disabled={busy} onClick={() => send(spec.also!.run, spec.also!.done)}>{spec.also.label}</Btn>}</>;
+  const content = <fieldset className="form-fields" disabled={busy} aria-busy={busy}>{inner}</fieldset>;
+  const buttons = <><Btn type="submit"  kind="main" disabled={busy || (page && !touched)} why={busy ? undefined : t('لم تغيّر شيئًا بعد', 'Nothing has changed yet')}>{busy ? t('جارٍ الحفظ...', 'Saving...') : spec.submit ?? t('احفظ', 'Save')}</Btn>{spec.also && <Btn disabled={busy} onClick={() => send(spec.also!.run, spec.also!.done)}>{spec.also.label}</Btn>}</>;
   const onSubmit = (e: React.FormEvent) => { e.preventDefault(); void send(spec.run, spec.done); };
-  if (page) return <form onSubmit={onSubmit} noValidate className={wine ? 'panel on-wine' : 'card'}>{spec.title && <h2 style={{ marginBottom: 14 }}>{spec.title}</h2>}{inner}<div className="row" style={{ marginTop: 18 }}>{buttons}</div></form>;
-  return <Shell title={spec.title} close={leave} wide={spec.wide} form={onSubmit} foot={<>{buttons}<Btn onClick={leave}>{t('إلغاء', 'Cancel')}</Btn></>}>{inner}</Shell>;
+  if (page) return <form onSubmit={onSubmit} noValidate className={wine ? 'panel on-wine' : 'card'}>{spec.title && <h2 style={{ marginBottom: 14 }}>{spec.title}</h2>}{content}<div className="row" style={{ marginTop: 18 }}>{buttons}</div></form>;
+  return <Shell locked={busy} title={spec.title} close={leave} wide={spec.wide} form={onSubmit} foot={<>{buttons}<Btn disabled={busy} onClick={leave}>{t('إلغاء', 'Cancel')}</Btn></>}>{content}</Shell>;
 }
-function Shell({ title, close, children, foot, wide, mini, form }: { title: string; close: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean; mini?: boolean; form?: (e: React.FormEvent) => void }) {
+function Shell({ title, close, children, foot, wide, mini, form, locked }: { locked?:boolean; title: string; close: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean; mini?: boolean; form?: (e: React.FormEvent) => void }) {
   const ref = useRef<HTMLDivElement>(null), id = useId();
   useEffect(() => {
     const old = document.activeElement as HTMLElement | null, el = ref.current!;
@@ -144,9 +147,9 @@ function Shell({ title, close, children, foot, wide, mini, form }: { title: stri
   }, []);
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); }
-    if (e.key === 'Tab') { const l = [...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,textarea,a[href]')].filter((x) => x.offsetParent), a = l[0], z = l.at(-1); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z?.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a?.focus(); } }
+    if (e.key === 'Tab') { const l = [...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')].filter((x) => x.offsetParent), a = l[0], z = l.at(-1); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z?.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a?.focus(); } }
   };
-  const body = <><header><h2 id={id}>{title}</h2><button type="button" className="ib" aria-label={t('أغلق', 'Close')} onClick={close}><Icon k="x" /></button></header><div className="in">{children}</div>{foot && <footer className="on-wine">{foot}</footer>}</>;
+  const body = <><header><h2 id={id}>{title}</h2><button type="button" className="ib" disabled={locked} aria-label={t('أغلق', 'Close')} onClick={close}><Icon k="x" /></button></header><div className="in" tabIndex={form?undefined:0}>{children}</div>{foot && <footer className="on-wine">{foot}</footer>}</>;
   const cls = `dlg ${wide ? 'wide' : ''} ${mini ? 'mini' : ''}`;
   return <div className="veil" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }} onKeyDown={key}><div ref={ref} role="dialog" aria-modal="true" aria-labelledby={id} style={{ display: 'contents' }}>{form ? <form className={cls} onSubmit={form} noValidate>{body}</form> : <div className={cls}>{body}</div>}</div></div>;
 }
@@ -188,13 +191,13 @@ export const Trend = ({ vs }: { vs: [number, number] }) => { const x = trend(...
 export const Stat = ({ v, label, to, hot, small, vs }: { v: ReactNode; label: string; to?: string | (() => void); hot?: boolean; small?: string; /** هذه الفترة، والتي قبلها */ vs?: [number, number] }) => { const c = <><b className="n">{v}</b><span>{label}{small && <><br /><small>{small}</small></>}{vs && <Trend vs={vs} />}</span></>; return to ? <button type="button" className={`stat ${hot ? 'hot' : ''}`} onClick={typeof to === 'string' ? () => go(to) : to}>{c}</button> : <div className={`stat ${hot ? 'hot' : ''}`}>{c}</div>; };
 export const Bars = ({ rows, empty }: { rows: [string, number, string?][]; empty?: string }) => { const m = Math.max(1, ...rows.map((r) => r[1])); return rows.length ? <div>{rows.map(([l, x, s]) => <div className="bar" key={l}><span>{l}</span><i style={{ width: `${Math.max(1, (x / m) * 100)}%` }} /><b className="n">{s ?? x.toLocaleString('en-US')}</b></div>)}</div> : <p className="mute">{empty ?? t('لا بيانات في هذه الفترة', 'No data in this period')}</p>; };
 /** رسم يومي: الأقدم أول القراءة، والمس أي يوم لترى رقمه. الخط هو الفترة السابقة */
-export function Days({ data, label, prev }: { data: [string, number][]; label: string; prev?: [string, number][] }) {
+export function Days({ data, label, prev, cumulative }: { cumulative?:boolean; data: [string, number][]; label: string; prev?: [string, number][] }) {
   const [at, setAt] = useState(-1), k = data.length, old = prev?.length===k && prev.some((x) => x[1] > 0) ? prev : undefined, m = Math.max(...data.map((x) => x[1]), ...(old ?? []).map((x) => x[1])) || 1, best = Math.max(...data.map((x) => x[1])), top = best > 0 ? data.findIndex((x) => x[1] === best) : -1;
   const num_ = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 3 }), dy = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) ? day(fromLocal(s)) : s, i = Math.min(at, k - 1), sum = (l: [string, number][]) => num_(l.reduce((a, x) => a + x[1], 0));
   const pick = (e: React.PointerEvent<HTMLElement>) => { const b = e.currentTarget.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, f = getComputedStyle(e.currentTarget).direction === 'rtl' ? 1 - x : x; setAt(Math.max(0, Math.min(k - 1, Math.floor(f * k)))); };
   const key = (e: React.KeyboardEvent) => { if (e.key==='Home'||e.key==='End'){e.preventDefault();setAt(e.key==='Home'?0:k-1);return;} const rtl = getLang() === 'ar', step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[e.key]; if (step) { e.preventDefault(); setAt(Math.max(0, Math.min(k - 1, i < 0 ? k - 1 : i + step))); } if (e.key === 'Escape' && i >= 0) { e.stopPropagation(); setAt(-1); } };
   if (!k) return null;
-  return <figure><div className="days" role="img" tabIndex={0} aria-label={`${label}${t('، المجموع ', ', total ')}${sum(data)}${top >= 0 ? t(`، الأعلى ${dy(data[top][0])} وفيه ${num_(best)}`, `, highest ${dy(data[top][0])} with ${num_(best)}`) : ''}${old ? t(`، والفترة السابقة ${sum(old)}`, `, period before ${sum(old)}`) : ''}`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={(e) => e.pointerType === 'mouse' && setAt(-1)} onKeyDown={key} onBlur={() => setAt(-1)}>
+  return <figure><div className="days" role="img" tabIndex={0} aria-label={`${label}${t('، المجموع ', ', total ')}${cumulative ? num_(data[k-1][1]) : sum(data)}${top >= 0 ? t(`، الأعلى ${dy(data[top][0])} وفيه ${num_(best)}`, `, highest ${dy(data[top][0])} with ${num_(best)}`) : ''}${old ? t(`، والفترة السابقة ${sum(old)}`, `, period before ${sum(old)}`) : ''}`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={(e) => e.pointerType === 'mouse' && setAt(-1)} onKeyDown={key} onBlur={() => setAt(-1)}>
     {data.map((x, j) => <i key={x[0]} title={`${dy(x[0])}: ${x[1]}`} className={`${j === top ? 'hi' : ''} ${j === i ? 'on' : ''}`} style={{ height: `${(x[1] / m) * 100}%`, animationDelay: `${Math.min(j, 30) * 8}ms` }} />)}
     {old && k > 1 && <svg viewBox={`0 0 ${k} 100`} preserveAspectRatio="none" aria-hidden="true"><polyline points={old.map((x, j) => `${j + 0.5},${100 - (x[1] / m) * 100}`).join(' ')} /></svg>}</div>
     <figcaption className="days-foot mute"><span>{dy(data[0][0])}</span><b role="status">{i >= 0 && <>{dy(data[i][0])}{t(': ', ': ')}<bdi className="n">{num_(data[i][1])}</bdi>{old?.[i] && <span>{t('، وقبلها ', ', before ')}<bdi className="n">{num_(old[i][1])}</bdi></span>}</>}</b><span>{k > 1 && dy(data[k - 1][0])}</span></figcaption>

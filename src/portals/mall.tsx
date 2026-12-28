@@ -54,23 +54,80 @@ function Poster({ mallId, name, zone, on }: { mallId: string; name: string; zone
 type Rep = 'vis' | 'dem' | 'mer' | 'cou' | 'mon' | 'ai';
 export function AdminReports() {
   const { db, in_, now, stores, cats, mall } = useM(), p = usePeriod(now), [tab, setTab] = useState<Rep>('vis'), st = in_(db.stats), g = (k: Parameters<typeof sumStat>[1], r: string[], prev = false) => sumStat(st, k, r, prev ? p.pf : p.from, prev ? p.pt : p.to), qrs = in_(db.qrs), qi = qrs.map((q) => q.id), offers = in_(db.offers), oi = offers.map((o) => o.id), us = in_(db.usage).filter((u) => u.at >= p.ft && u.at < p.tt), was = in_(db.usage).filter((u) => dayKey(u.at) >= p.pf && dayKey(u.at) <= p.pt), pays = in_(db.payments).filter((x) => x.at >= p.ft && x.at < p.tt), subs = in_(db.subs);
-  const S = (k: Parameters<typeof sumStat>[1], r: string[], l: string) => <Stat v={num(g(k, r))} label={l} vs={[g(k, r), g(k, r, true)]} />;
   const R = <T extends { id: string }>(l: T[], nm: (x: T) => string, k: Parameters<typeof sumStat>[1]) => l.map((x) => [nm(x), g(k, [x.id])] as [string, number]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 10), rate = g('claim', oi) ? Math.round((g('redeem', oi) / g('claim', oi)) * 100) : 0;
   const tables: Record<Rep, [string, number][]> = { vis: R(qrs, (x) => n(x.name), 'scan'), dem: R(cats, (x) => n(x.name), 'ask'), mer: R(stores, (x) => n(x.name), 'visit'), cou: R(offers, (o) => `${n(o.title)} (${sName(db, o.storeId)})`, 'redeem'), mon: stores.map((s) => [n(s.name), pays.filter((x) => x.storeId === s.id).reduce((a, x) => a + x.amount, 0)] as [string, number]).filter((x) => x[1]), ai: series(p.from, p.to, us.map(u=>[dayKey(u.at),u.n])) };
-  const H = ({ c }: { c: string }) => <h2 style={{ marginBottom: 10 }}>{c}</h2>;
   if (!p.valid) return <Page title={t('شو تقول الأرقام؟', 'Reports')} actions={<Period p={p} />}>{null}</Page>;
-  return <Page title={t('شو تقول الأرقام؟', 'Reports')} sub={<span className="ltr">{p.from} – {p.to}</span>} actions={<Period p={p} />}><div className="row between"><Tabs label={t('التقارير', 'Reports')} value={tab} set={setTab} items={[['vis', t('الزوار وQR', 'Visitors & QR')], ['dem', t('الطلب', 'Demand')], ['mer', t('المحلات والعروض', 'Stores & offers')], ['cou', t('الكوبونات', 'Coupons')], ['mon', t('المال والاشتراكات', 'Money')], ['ai', t('المساعد', 'Assistant')]]} /><Btn sm onClick={() => saveFile(`report-${tab}-${p.from}-${p.to}.csv`, `\ufeff${mall.id},${p.from},${p.to}\n${tables[tab].map(([a, b]) => `"${a.replace(/"/g, '""')}",${b}`).join('\n')}`, 'text/csv')}>{t('نزّل هذا التقرير', 'Export this report')}</Btn></div>
+  const comparisons=([['view',oi,t('المشاهدات','Views')],['claim',oi,t('أخذ الكوبون','Claims')],
+    ['redeem',oi,t('الاستخدام','Redemptions')],['scan',qi,t('المسح','Scans')]] as const)
+    .map(([k,ids,label])=>({label,value:g(k,ids),prior:g(k,ids,true)}));
+  type Metric={label:string;value:number;prior?:number;current?:boolean;trend?:[string,number][]};
+  const metric=(k:Parameters<typeof sumStat>[1],ids:string[],label:string):Metric=>({label,value:g(k,ids),prior:g(k,ids,true),trend:daily(st,k,ids,p.from,p.to)});
+  type Section={title:string;rows:[string,number][];prev?:[string,number][];hint?:string};
+  const metrics:Record<Rep,Metric[]>={
+    vis:[metric('scan',qi,t('مسحة QR','QR scans')),metric('search',['all'],t('بحثًا في الدليل','directory searches')),
+      metric('visit',stores.map(s=>s.id),t('زيارة لصفحات المحلات','store page visits')),metric('view',oi,t('مشاهدة للعروض','offer views'))],
+    dem:[],mer:[],
+    cou:[metric('claim',oi,t('كوبونًا أُخذ','claimed')),metric('redeem',oi,t('كوبونًا استُخدم','redeemed')),
+      {value:rate,label:t('نسبة الاستخدام %','redemption rate %')}],
+    mon:[{value:pays.reduce((a,x)=>a+x.amount,0),label:t('شيكل صافي المقبوض','ILS net collected')},
+      {value:in_(db.invoices).reduce((a,i)=>a+dueOf(db,i),0),label:t('شيكل باقية الآن','ILS outstanding now'),current:true},
+      {value:subs.filter(s=>['active','trial'].includes(subState(s,now))).length,label:t('اشتراكًا فعّالًا','active subscriptions'),current:true},
+      {value:subs.filter(s=>subState(s,now)==='expired').length,label:t('منتهيًا','expired'),current:true}],
+    ai:[{value:us.reduce((a,u)=>a+u.n,0),label:t('سؤالًا','questions'),prior:was.reduce((a,u)=>a+u.n,0)},
+      {value:Number(us.reduce((a,u)=>a+u.cost,0).toFixed(2)),label:t('دولار','US dollars')},
+      {value:us.reduce((a,u)=>a+u.blocked,0),label:t('سؤالًا وصل بعد الحد','blocked by the limit')}]
+  };
+  const panels:Record<Rep,Section[]>={
+    vis:[{title:p.len>120?t('المسحات خلال الفترة','Scans over time'):t('المسحات كل يوم','Scans per day'),
+      rows:daily(st,'scan',qi,p.from,p.to),prev:daily(st,'scan',qi,p.pf,p.pt)},
+      {title:t('أقوى مواقع QR','Best QR locations'),rows:tables.vis}],
+    dem:[{title:t('شو يطلبوا؟','What they ask for'),rows:tables.dem},
+      {title:t('طلبوه وما لقوه','Asked for, not found'),hint:t('مفيد عند تأجير محل جديد.','Useful when leasing a new unit.'),
+        rows:miss(st.filter(x=>x.type==='miss'&&x.d>=p.from&&x.d<=p.to))}],
+    mer:[{title:t('زيارات المحلات','Store visits'),rows:tables.mer},
+      {title:t('أكثر عرض مشاهدة','Most viewed offers'),rows:R(offers,o=>n(o.title),'view')},
+      {title:t('اقترحهم المساعد','AI recommendations'),rows:R(stores,s=>n(s.name),'ai')}],
+    cou:[{title:t('أكثر عرض استخدمه الزوار','Most redeemed offers'),rows:tables.cou}],
+    mon:[{title:t('مين دفع في هذه الفترة؟','Paid in this period'),rows:tables.mon}],
+    ai:[{title:p.len>120?t('الأسئلة خلال الفترة','Questions over time'):t('الأسئلة كل يوم','Questions per day'),
+      rows:tables.ai,prev:series(p.pf,p.pt,was.map(u=>[dayKey(u.at),u.n]))}]
+  };
+  const period=p.from+' – '+p.to, previous=p.pf+' – '+p.pt;
+  const exportReport=()=>{
+    const rows:(string|number)[][]=[[t('المول','Mall'),t('الفترة','Period'),t('القسم','Section'),t('المؤشر','Metric'),t('القيمة','Value'),t('الفترة السابقة','Prior period'),t('القيمة السابقة','Prior value')]];
+    for(const m of metrics[tab])rows.push([mall.id,m.current?dayKey(now):period,t('ملخص','Summary'),m.label,m.value,m.prior===undefined?'':previous,m.prior??'']);
+    for(const m of comparisons)rows.push([mall.id,period,t('مقارنة','Comparison'),m.label,m.value,previous,m.prior]);
+    for(const panel of panels[tab]){
+      if(!panel.rows.length) rows.push([mall.id,period,panel.title,t('لا بيانات','No data'),'','','']);
+      panel.rows.forEach(([label,value])=>rows.push([mall.id,period,panel.title,label,value,'','']));
+      panel.prev?.forEach(([label,value])=>rows.push([mall.id,previous,panel.title,label,'',previous,value]));
+    }
+    const quote=(v:string|number)=>typeof v==='number'?String(v):'"'+v.replace(/^(?=\s*[=+@-])/,"'").replaceAll('"','""')+'"';
+    return saveFile(`report-${tab}-${p.from}-${p.to}.csv`, '\ufeff'+rows.map(row=>row.map(quote).join(',')).join('\r\n'),'text/csv');
+  };
+  const details=(m:Metric)=>ui.show(m.label,<div className="col">
+    <bdi>{m.current?dayKey(now):period}</bdi><h2>{num(m.value,2)}</h2>
+    {m.prior!==undefined&&<><bdi>{previous}</bdi><p>{t('القيمة السابقة','Previous')} · {num(m.prior,2)}</p>
+      <p>{t('التغير','Change')} · <bdi>{num(m.value-m.prior,2)}</bdi></p></>}
+    {m.trend?<section><h3>{t('خلال الفترة','Over time')}</h3><Bars rows={m.trend}/></section>:
+      !m.current&&panels[tab].map(panel=><section key={panel.title}><h3>{panel.title}</h3><Bars rows={panel.rows}/></section>)}
+    <Btn onClick={()=>ui.close()}>{t('ارجع للتقرير','Back to report')}</Btn>
+  </div>);
+  return <Page title={t('شو تقول الأرقام؟','Reports')} sub={<bdi>{period}</bdi>} actions={<Period p={p}/>}>
+    <div className="row between report-controls"><Tabs label={t('التقارير', 'Reports')} value={tab} set={setTab} items={[['vis', t('الزوار وQR', 'Visitors & QR')], ['dem', t('الطلب', 'Demand')], ['mer', t('المحلات والعروض', 'Stores & offers')], ['cou', t('الكوبونات', 'Coupons')], ['mon', t('المال والاشتراكات', 'Money')], ['ai', t('المساعد', 'Assistant')]]} />
+      <Btn sm onClick={exportReport}>{t('نزّل هذا التقرير','Export this report')}</Btn>
+    </div>
+    {!!metrics[tab].length&&<div className="stats">{metrics[tab].map(m=>
+      <Stat key={m.label} v={num(m.value,2)} label={m.label} vs={m.prior===undefined?undefined:[m.value,m.prior]} to={()=>details(m)}/>)}</div>}
     <details className="fold comparison"><summary>{t('قارن بالفترة السابقة','Compare to the previous period')}</summary>
-      <p><bdi>{p.pf} – {p.pt}</bdi> · <bdi>{p.from} – {p.to}</bdi></p>
-      {([['view',oi,t('المشاهدات','Views')],['claim',oi,t('أخذ الكوبون','Claims')],['redeem',oi,t('الاستخدام','Redemptions')],['scan',qi,t('المسح','Scans')]] as const)
-        .map(([k,ids,label])=><div className="reading" key={k}><span>{label}</span><b>{t('سابقًا','Prior')} {g(k,ids,true)} · {t('الآن','Now')} {g(k,ids)}</b></div>)}
+      <p><bdi>{previous}</bdi> · <bdi>{period}</bdi></p>
+      {comparisons.map(m=><div className="reading" key={m.label}><span>{m.label}</span><b>{t('سابقًا','Prior')} {m.prior} · {t('الآن','Now')} {m.value}</b></div>)}
     </details>
-    {tab === 'vis' && <><div className="stats">{S('scan', qi, t('مسحة QR', 'QR scans'))}{S('search', ['all'], t('بحثًا في الدليل', 'directory searches'))}{S('visit', stores.map((s) => s.id), t('زيارة لصفحات المحلات', 'store page visits'))}{S('view', oi, t('مشاهدة للعروض', 'offer views'))}</div><section><H c={p.len>120?t('المسحات خلال الفترة','Scans over time'):t('المسحات كل يوم', 'Scans per day')} /><Days label={p.len>120?t('المسحات خلال الفترة','Scans over time'):t('المسحات كل يوم', 'Scans per day')} data={daily(st, 'scan', qi, p.from, p.to)} prev={daily(st, 'scan', qi, p.pf, p.pt)} /></section><section><H c={t('أقوى مواقع QR', 'Best QR locations')} /><Bars rows={tables.vis} /></section></>}
-    {tab === 'dem' && <div className="cols"><section><H c={t('شو يطلبوا؟', 'What they ask for')} /><Bars rows={tables.dem} /></section><section><H c={t('طلبوه وما لقوه', 'Asked for, not found')} /><p className="mute">{t('مفيد عند تأجير محل جديد.', 'Useful when leasing a new unit.')}</p><Bars rows={miss(st.filter((x) => x.type === 'miss' && x.d >= p.from && x.d <= p.to))} /></section></div>}
-    {tab === 'mer' && <div className="cols"><section><H c={t('زيارات المحلات', 'Store visits')} /><Bars rows={tables.mer} /></section><section><H c={t('أكثر عرض مشاهدة', 'Most viewed offers')} /><Bars rows={R(offers, (o) => n(o.title), 'view')} /></section><section><H c={t('اقترحهم المساعد', 'AI recommendations')} /><Bars rows={R(stores, (s) => n(s.name), 'ai')} /></section></div>}
-    {tab === 'cou' && <><div className="stats">{S('claim', oi, t('كوبونًا أُخذ', 'claimed'))}{S('redeem', oi, t('كوبونًا استُخدم', 'redeemed'))}<Stat v={`${rate}%`} label={t('نسبة الاستخدام', 'redemption rate')} /></div><section><H c={t('أكثر عرض استخدمه الزوار', 'Most redeemed offers')} /><Bars rows={tables.cou} /></section></>}
-    {tab === 'mon' && <><div className="stats"><Stat v={num(pays.reduce((a, x) => a + x.amount, 0))} label={t('شيكل صافي المقبوض', 'ILS net collected')} /><Stat v={num(in_(db.invoices).reduce((a, i) => a + dueOf(db, i), 0))} label={t('شيكل باقية الآن', 'ILS outstanding now')} /><Stat v={subs.filter((s) => ['active', 'trial'].includes(subState(s, now))).length} label={t('اشتراكًا فعّالًا', 'active subscriptions')} /><Stat v={subs.filter((s) => subState(s, now) === 'expired').length} label={t('منتهيًا', 'expired')} /></div><section><H c={t('مين دفع في هذه الفترة؟', 'Paid in this period')} /><Bars rows={tables.mon} /></section></>}
-    {tab === 'ai' && <><div className="stats"><Stat vs={[us.reduce((a, u) => a + u.n, 0), was.reduce((a, u) => a + u.n, 0)]} v={num(us.reduce((a, u) => a + u.n, 0))} label={t('سؤالًا', 'questions')} /><Stat v={num(us.reduce((a, u) => a + u.cost, 0), 2)} label={t('دولار', 'US dollars')} /><Stat v={num(us.reduce((a, u) => a + u.blocked, 0))} label={t('سؤالًا وصل بعد الحد', 'blocked by the limit')} /></div><section><H c={p.len>120?t('الأسئلة خلال الفترة','Questions over time'):t('الأسئلة كل يوم', 'Questions per day')} /><Days label={p.len>120?t('الأسئلة خلال الفترة','Questions over time'):t('الأسئلة كل يوم', 'Questions per day')} data={tables.ai} prev={series(p.pf, p.pt, was.map(u=>[dayKey(u.at),u.n]))} /></section></>}</Page>;
+    <div className={tab==='dem'||tab==='mer'?'cols':'col'}>{panels[tab].map(panel=>
+      <section key={panel.title}><h2 style={{marginBottom:10}}>{panel.title}</h2>
+      {panel.hint&&<p className="mute">{panel.hint}</p>}
+      {panel.prev?<Days label={panel.title} data={panel.rows} prev={panel.prev}/>:<Bars rows={panel.rows}/>}</section>)}</div>
+  </Page>;
 }
 
 /* ---------- الموظفون والسجل والإعدادات ---------- */

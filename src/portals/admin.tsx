@@ -34,6 +34,19 @@ export function AdminHome() {
     setSelection(`${next.kind}:${next.id}`);
   };
   return <Page title={t('شو صاير بالمول؟', "What's happening?")} sub={`${n(mall.name)}${t('، ', ', ')}${date(now)}`}>
+    {can('ai')&&budget.state!=='ok'&&<button type="button" className="li tint" onClick={()=>go('admin-ai')}>
+      {budget.state==='blocked'?t('توقف المساعد عند حد الإنفاق','Assistant spending blocked'):t('اقترب الصرف من الحد','Spending near the limit')} · {t('راجع الآن','Review now')}</button>}
+    <details className="fold task-center">
+      <summary>{t('مركز المهام','Task centre')}</summary>
+      <div className="lines">
+        {can('moderation')&&<button className="li" type="button" onClick={()=>go('admin-moderation')}>{t('طلبات تحتاج مراجعة','Awaiting review')} · {q.length}</button>}
+        {can('subs')&&<button className="li" type="button" onClick={()=>go('admin-subs-is-soon')}>{t('تجديدات قريبة','Upcoming renewals')} · {soon.length}</button>}
+        {can('subs')&&<button className="li" type="button" onClick={()=>go('admin-subs-is-expired')}>{t('اشتراكات منتهية','Expired plans')} · {stores.filter(s=>subState(subOf(db,s.id),now)==='expired').length}</button>}
+        {can('finance')&&<button className="li" type="button" onClick={()=>go('admin-finance-is-due')}>{t('فواتير مستحقة','Outstanding invoices')} · {ils(due)}</button>}
+        {can('knowledge')&&<button className="li" type="button" onClick={()=>go('admin-knowledge')}>{t('أسئلة بلا إجابة','Unanswered questions')} · {in_(db.unanswered).filter(x=>x.status==='open').length}</button>}
+        {can('ai')&&budget.state!=='ok'&&<button className="li" type="button" onClick={()=>go('admin-ai')}>{t('راجع حد الإنفاق','Check spending limit')}</button>}
+      </div>
+    </details>
     <div className="mall-overview">
       <div className="mall-summary">
         {can('moderation') && <section className="panel on-wine queue">
@@ -74,17 +87,7 @@ export function AdminHome() {
         <Btn sm onClick={() => go('admin-structure')}>{t('افتح مخطط الطوابق', 'Open floor plan')}</Btn>
       </section>}
     </div>
-    <details className="fold task-center">
-      <summary>{t('مركز المهام','Task centre')}</summary>
-      <div className="lines">
-        {can('moderation')&&<button className="li" type="button" onClick={()=>go('admin-moderation')}>{t('طلبات تحتاج مراجعة','Awaiting review')} · {q.length}</button>}
-        {can('subs')&&<button className="li" type="button" onClick={()=>go('admin-subs-is-soon')}>{t('تجديدات قريبة','Upcoming renewals')} · {soon.length}</button>}
-        {can('subs')&&<button className="li" type="button" onClick={()=>go('admin-subs-is-expired')}>{t('اشتراكات منتهية','Expired plans')} · {stores.filter(s=>subState(subOf(db,s.id),now)==='expired').length}</button>}
-        {can('finance')&&<button className="li" type="button" onClick={()=>go('admin-finance-is-due')}>{t('فواتير مستحقة','Outstanding invoices')} · {ils(due)}</button>}
-        {can('knowledge')&&<button className="li" type="button" onClick={()=>go('admin-knowledge')}>{t('أسئلة بلا إجابة','Unanswered questions')} · {in_(db.unanswered).filter(x=>x.status==='open').length}</button>}
-        {can('ai')&&budget.state!=='ok'&&<button className="li" type="button" onClick={()=>go('admin-ai')}>{t('راجع حد الإنفاق','Check spending limit')}</button>}
-      </div>
-    </details>
+
     <div className="cols summary-sections">
       {can('reports') && <section><h2 style={{ marginBottom: 8 }}>{t('شو يطلبوا أكثر؟', 'Most requested')}</h2><Bars rows={cats.map((c) => [n(c.name), sumStat(db.stats, 'ask', [c.id], from, to)] as [string, number]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6)} /></section>}
       {can('ai') && <section><h2 style={{ marginBottom: 8 }}>{t('صرف المساعد هذا الشهر', 'Assistant spending this month')}</h2><BudgetView b={budget} /><Btn sm onClick={() => go('admin-ai')}>{t('الحد والتنبيهات', 'Limits and alerts')}</Btn></section>}
@@ -103,11 +106,38 @@ const storeForm = (m: ReturnType<typeof useM>, s?: Store, at?: { floorId: string
 const ownerForm = (s: Store) => ui.form({ title: t('حساب صاحب المحل', 'Store owner account'), fields: [{ k: 'name', label: t('الاسم', 'Name'), req: true }, { k: 'phone', label: t('رقم الجوال، يدخل به', 'Mobile, used to sign in'), type: 'phone', req: true }], submit: t('أنشئ الحساب', 'Create account'), done: t('صار للمحل حساب', 'Account created'), run: (v) => admin.owner(s.id, { name: String(v.name), phone: String(v.phone) }) });
 const setStatus = (s: Store, st: Store['status']) => (st === 'active' ? act(() => admin.storeStatus(s.id, 'active'), t('المحل ظاهر للزوار', 'Store is visible')) : ask({ title: st === 'archived' ? t('تؤرشف المحل؟', 'Archive this store?') : t('تخفي المحل؟', 'Hide this store?'), body: t('يختفي من الدليل كليًا. هذا غير إيقاف الاشتراك، الذي يبقي الاسم والموقع.', 'It disappears from the directory. This differs from suspending a subscription, which keeps name and location.'), reason: t('السبب', 'Reason'), yes: t('أكّد', 'Confirm') }, (r) => admin.storeStatus(s.id, st, r), t('تغيّرت حالة المحل', 'Store status changed')));
 
+function StoreSelection(){
+  const {stores}=useM();
+  const [restore,setRestore]=useState(false),[query,setQuery]=useState(''),[items,setItems]=useState<Store[]>([]);
+  const matches=stores.filter(s=>s.status===(restore?'suspended':'active') &&
+    n(s.name).toLowerCase().includes(query.trim().toLowerCase()));
+  const action=restore?t('إعادة الظهور','Restore visibility'):t('إيقاف الظهور','Hide stores');
+  const submit=async()=>{
+    const reason=await ui.confirm({title:action+' · '+items.length,
+      body:<><p>{restore?t('ستعود المحلات إلى الدليل.','These stores will reappear in the directory.'):
+        t('ستختفي من الدليل والتوصيات. الاشتراكات تبقى كما هي.','Hidden from the directory and recommendations. Plans stay unchanged.')}</p>
+        <ul>{items.map(s=><li key={s.id}>{n(s.name)}</li>)}</ul></>,
+      reason:t('السبب','Reason'),yes:action,danger:!restore});
+    if(reason===null)return;
+    if(await act(()=>{admin.changeStores(items,restore?'active':'suspended',reason);return true;},
+      t('تم تحديث ظهور المحلات','Store visibility updated'))) ui.closeAll();
+  };
+  return <div className="col store-batch">
+    <Tabs label={t('الإجراء','Action')} value={restore?'show':'hide'} items={[[ 'hide',t('إيقاف','Hide')],['show',t('إعادة','Restore')]]}
+      set={v=>{setRestore(v==='show');setItems([]);setQuery('');}}/>
+    <input className="inp" aria-label={t('ابحث عن محل','Find a store')} placeholder={t('ابحث عن محل','Find a store')} value={query} onChange={e=>setQuery(e.target.value)}/>
+    <div className="lines">{matches.map(s=><label className="chk" key={s.id}><input type="checkbox" checked={items.some(x=>x.id===s.id)}
+      onChange={e=>setItems(e.target.checked?[...items,s]:items.filter(x=>x.id!==s.id))}/>{n(s.name)}</label>)}
+      {!matches.length&&<p>{t('لا توجد محلات مطابقة','No matching stores')}</p>}</div>
+    <Btn kind="main" disabled={!items.length} onClick={submit}>{action} · {items.length}</Btn>
+  </div>;
+}
+
 export function AdminStores({ id }: { id: string }) {
   const m = useM(), { db, stores, cats, floors, now } = m, f = is(id), start: Record<string, string> = f === 'pro' || f === 'free' ? { sub: f } : f ? { st: f } : {}, st = (s: Store) => subState(subOf(db, s.id), now), add = <Btn kind="main" onClick={() => storeForm(m)}>{t('أضف محلًا', 'Add store')}</Btn>, once = useRef('');
   // من مكان فارغ على المخطط
   useEffect(() => { const x = id.match(/^new-(.+)-(\d+)$/); if (x && once.current !== id) { once.current = id; storeForm(m, undefined, { floorId: x[1], unit: Number(x[2]) }); } }, [id, m]);
-  return <Page title={t('مين عندنا؟', 'Stores')} actions={add}><Grid presets cardSwitch rows={stores} file="stores" start={start} onRow={(s) => go(`admin-store-${s.id}`)} empty={<Empty title={t('لا محلات بعد', 'No stores yet')} body={t('أضف أول محل ليظهر في الدليل.', 'Add the first store to start the directory.')} action={add} />}
+  return <Page title={t('مين عندنا؟', 'Stores')} actions={<>{add}<Btn sm onClick={()=>ui.show(t('ظهور المحلات','Store visibility'),<StoreSelection/>)}>{t('إدارة ظهور عدة محلات','Manage store visibility')}</Btn></>}><Grid presets cardSwitch rows={stores} file="stores" start={start} onRow={(s) => go(`admin-store-${s.id}`)} empty={<Empty title={t('لا محلات بعد', 'No stores yet')} body={t('أضف أول محل ليظهر في الدليل.', 'Add the first store to start the directory.')} action={add} />}
     filters={[{ k: 'st', label: t('الحالة', 'Status'), options: (['active', 'pending', 'suspended', 'archived'] as const).map((x) => [x, storeStName(x)]), test: (s, v) => s.status === v }, { k: 'sub', label: t('الاشتراك', 'Subscription'), options: [['pro', t('مشترك', 'Subscribed')], ['free', t('مجاني', 'Free')]], test: (s, v) => isPro(db, s.id, now) === (v === 'pro') }, { k: 'fl', label: t('الطابق', 'Floor'), options: opts(floors, (x) => n(x.name)), test: (s, v) => s.floorId === v }, { k: 'cat', label: t('التصنيف', 'Category'), options: opts(cats, (x) => n(x.name)), test: (s, v) => s.catId === v }]}
     cols={[{ k: 'n', label: t('المحل', 'Store'), val: (s) => n(s.name) }, { k: 'f', label: t('الموقع', 'Location'), val: (s) => `${n(floors.find((x) => x.id === s.floorId)?.name)} ${s.unit}` }, { k: 'c', label: t('التصنيف', 'Category'), val: (s) => n(cats.find((x) => x.id === s.catId)?.name) }, { k: 'u', label: t('الاشتراك', 'Subscription'), val: (s) => subName(st(s)), cell: (s) => <SubBadge s={st(s)} /> }, { k: 's', label: t('الحالة', 'Status'), val: (s) => storeStName(s.status), cell: (s) => <StoreBadge s={s.status} /> }, { k: 'b', label: t('عليه', 'Owes'), val: (s) => balanceOf(db, s.id), cell: (s) => <span className="n">{balanceOf(db, s.id) || '-'}</span> }]}
     actions={(s) => (s.status === 'pending' ? <Btn sm kind="main" onClick={() => review('registration', s.id)}>{t('راجع الطلب', 'Review')}</Btn> : <Btn sm onClick={() => storeForm(m, s)}>{t('عدّل', 'Edit')}</Btn>)} /></Page>;
@@ -143,7 +173,10 @@ type ReviewOrder={id:string;kind:ReviewKind}[];
 const review = (kind: ReviewKind, id: string, order?:ReviewOrder) => ui.show(t('مراجعة', 'Review'), <Review kind={kind} id={id} order={order} />, { wide: true });
 function Review({ kind, id, order }: { kind: ReviewKind; id: string; order?:ReviewOrder }) {
   const { db, now, floors, mall, q } = useM(), x = (kind === 'offers' ? db.offers : kind === 'products' ? db.products : db.stores).find((r) => r.id === id);
-  if (!x) return null;
+  if (!x || !q.some(r=>r.id===id && r.kind===kind)) return <div role="status">
+    <h3>{t('تمت مراجعة هذا الطلب أو سحبه','Request already reviewed or withdrawn')}</h3>
+    <Btn onClick={()=>ui.closeAll()}>{t('ارجع للقائمة','Return to list')}</Btn>
+  </div>;
   const store = db.stores.find((s) => s.id === ('storeId' in x ? x.storeId : id))!, patch = (kind === 'move' || kind === 'registration' ? null : (x as Offer).patch) as Record<string, unknown> | null, cur = x as unknown as Record<string, unknown>, next = { ...cur, ...(patch ?? {}) } as unknown as Offer & Product & Store, fl = (f?: string) => n(floors.find((y) => y.id === f)?.name);
   const show = (k: string, v: unknown): string => (v && typeof v === 'object' && 'ar' in v ? n(v as Txt) : k === 'start' || k === 'end' ? when(Number(v)) : k === 'productId' ? n(db.products.find((p) => p.id === v)?.name) : ['image', 'logo', 'cover'].includes(k) ? (v ? t('صورة', 'Image') : '-') : k === 'color' ? '■' : String(v ?? '-'));
   const fn: Record<string, string> = { title: t('الاسم', 'Title'), name: t('الاسم', 'Name'), price: t('السعر', 'Price'), value: t('قيمة العرض', 'Offer value'), before: t('السعر قبل', 'Price before'), type: t('النوع', 'Type'), start: t('يبدأ', 'Starts'), end: t('ينتهي', 'Ends'), terms: t('الشروط', 'Terms'), image: t('الصورة', 'Image'), desc: t('الوصف', 'Description'), color: t('اللون', 'Colour'), logo: t('الشعار', 'Logo'), cover: t('الغلاف', 'Cover'), productId: t('المنتج', 'Product'), keywords: t('الكلمات', 'Keywords') };

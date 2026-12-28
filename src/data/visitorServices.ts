@@ -56,6 +56,13 @@ function enterZone(mallId: ID, zone: string) {
   });
   if (session.mallId !== mallId) setSession({ mallId });
 }
+// A tab can switch or delete a conversation while a reply is in flight.
+function conversationFor(t:Tx, messageId?:ID) {
+  const session = getSession();
+  return t.db.convs.find(c => c.mallId === session.mallId && c.visitorId === session.visitorId &&
+    (messageId ? c.msgs.some(m => m.me && m.id === messageId) : c.id === visitorOf().convId));
+}
+
 export const visitor = {
   scan(zoneOrId: string) { enterZone(getSession().mallId, zoneOrId); },
   enter: enterZone,
@@ -74,16 +81,21 @@ export const visitor = {
     return tx((t) => {
       const v = vis(t), s = getSession();
       let c = t.db.convs.find((x) => x.id === v.convId);
-      if (!c) { c = t.add('convs', { id: t.id('cv'), mallId: v.mallId, visitorId: s.visitorId, at: t.at, catId: null, qrId: v.qrId, lang: s.lang, msgs: [] }); t.set('visitors', v.id, { convId: c.id, spent: 0 }); }
+      if (!c) { c = t.add('convs', { id: t.id('cv'), mallId: v.mallId, visitorId: s.visitorId, at: t.at, catId: null, qrId: v.qrId, loc: v.loc, lang: s.lang, msgs: [] }); t.set('visitors', v.id, { convId: c.id, spent: 0 }); }
       const id = retry ?? t.id('ms');
       t.set('convs', c.id, { msgs: retry ? c.msgs.map((m) => (m.id === retry ? { ...m, failed: false } : m)) : [...c.msgs, { id, me: true, text, at: t.at, cards: [], steps: [], chips: [], cost: 0 }] });
       return id;
     });
   },
-  failMsg(id: ID) { tx((t) => { const c = t.get('convs', vis(t).convId!); t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true } : m)) }); }); },
-  reply(text: string) {
+  failMsg(id: ID) { tx((t) => { const c = conversationFor(t,id); if (!c) return; t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true } : m)) }); }); },
+  reply(text: string, messageId?: ID) {
     tx((t) => {
-      const v = vis(t), s = getSession(), c = t.get('convs', v.convId!), mall = t.get('malls', v.mallId), cfg = t.db.ai.find((a) => a.mallId === v.mallId)!, first = !c.msgs.some(m => !m.me && m.cost > 0);
+      const c = conversationFor(t,messageId);
+      if (!c) return;
+      const v = vis(t), s = getSession(), active = c.id === v.convId;
+      const spent = active ? v.spent : c.msgs.reduce((total,m)=>total+m.cost,0);
+      const location = active ? v.loc : c.loc ?? null;
+      const mall = t.get('malls', v.mallId), cfg = t.db.ai.find((a) => a.mallId === v.mallId)!, first = !c.msgs.some(m => !m.me && m.cost > 0);
       const en = s.lang === 'en', p = t.db.platform, rates = ratesFor(t.db);
       const say = (m: Partial<Msg>) => t.set('convs', c.id, { msgs: [...t.get('convs', c.id).msgs, { id: t.id('ms'), me: false, text: '', at: t.at, cards: [], steps: [], chips: [], cost: 0, ...m }] });
       const log = (status: 'ok' | 'fallback' | 'blocked' | 'failed', model = '', inTok = 0, outTok = 0, cost = 0) => {
@@ -97,13 +109,13 @@ export const visitor = {
       const resting = () => plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
       if (!cfg.enabled) return resting();
       if (!rates) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }
-      const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: v.loc, ctx: c.ctx, seen: c.msgs.flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
+      const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: location, ctx: c.ctx, seen: c.msgs.flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
       // The simulator knows the entire token count before delivery. Reserve the exact
       // quote in this synchronous transaction, before logging or showing any cards.
       const inTok = baseTokens.input + text.length * 2 + a.cards.length * 40;
       const outTok = baseTokens.output + a.text.length;
       const reservation = price(rates, inTok, outTok);
-      const b = budgetOf(t.db, mall, cfg, t.at, v.spent, reservation.cost);
+      const b = budgetOf(t.db, mall, cfg, t.at, spent, reservation.cost);
       if (b.state === 'blocked') {
         log('blocked', rates.id);
         if (b.why !== 'session') t.notify('admin', v.mallId, 'budget', { ar: 'توقف المساعد: وصل الصرف إلى الحد. الدليل والبحث شغالان.', en: 'Assistant paused: spending limit reached. Directory and search still work.' }, 'admin-ai', `bud-stop-${v.mallId}-${b.why}-${dayKey(t.at)}`);
@@ -111,9 +123,9 @@ export const visitor = {
       }
       const cost = dollars(units(reservation.inputCost) + units(reservation.outputCost));
       log(rates.id === p.primary ? 'ok' : 'fallback', rates.id, inTok, outTok, cost);
-      t.set('visitors', v.id, { spent: dollars(units(v.spent) + units(cost)), ...(a.loc ? { loc: a.loc } : {}) });
+      if (active) t.set('visitors', v.id, { spent: dollars(units(v.spent) + units(cost)), ...(a.loc ? { loc: a.loc } : {}) });
       say({ text: a.text, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
-      t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? v.loc, ...(a.catId ? { catId: a.catId } : {}) });
+      t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? location, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);
       for (const id of a.eligibleStores ?? []) {
         t.stat(v.mallId,'eligible',id);

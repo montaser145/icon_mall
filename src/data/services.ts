@@ -167,6 +167,14 @@ const issueInvoice = (t: Tx, sub: Subscription, plan: Plan, desc: string) => {
   const no = `INV-${1000 + t.db.invoices.length + 31}`;
   return t.add('invoices', { id: t.id('inv'), no, mallId: sub.mallId, storeId: sub.storeId, subId: sub.id, desc, amount: plan.price, issued: t.at, due: t.at + 7 * DAY, void: false });
 };
+function setStoreStatus(t:Tx,id:ID,status:Store['status'],reason:string) {
+  const s = t.get('stores', id);
+  owned(t, 'stores', s);
+  t.set('stores', id, { status });
+  t.audit(status, 'store', id, s.status, status, reason);
+  if (s.ownerId) t.notify(s.ownerId, s.mallId, 'store', { ar: status === 'active' ? 'محلك ظاهر للزوار' : `الإدارة أخفت محلك${reason ? `: ${reason}` : ''}`, en: status === 'active' ? 'Your store is visible to visitors' : `Management hid your store${reason ? `: ${reason}` : ''}` }, 'shop-home');
+}
+
 function setHold(t:Tx,kind:Kind,id:ID,on:boolean,reason:string) {
   const x = t.get(kind, id) as Product | Offer;
   owned(t, 'content', x);
@@ -188,7 +196,21 @@ export const admin = {
       t.audit('create', 'store', s.id, '', d.name.ar); return s.id;
     });
   },
-  storeStatus(id: ID, status: Store['status'], reason = '') { tx((t) => { const s = t.get('stores', id); owned(t, 'stores', s); t.set('stores', id, { status }); t.audit(status, 'store', id, s.status, status, reason); if (s.ownerId) t.notify(s.ownerId, s.mallId, 'store', { ar: status === 'active' ? 'محلك ظاهر للزوار' : `الإدارة أخفت محلك${reason ? `: ${reason}` : ''}`, en: status === 'active' ? 'Your store is visible to visitors' : `Management hid your store${reason ? `: ${reason}` : ''}` }, 'shop-home'); }); },
+  storeStatus(id: ID, status: Store['status'], reason = '') {
+    tx(t=>setStoreStatus(t,id,status,reason));
+  },
+  changeStores(rows:Store[],status:'active'|'suspended',reason:string) {
+    tx(t=>{
+      if(!rows.length || new Set(rows.map(s=>s.id)).size!==rows.length || reason.trim().length<3)
+        fail('اختر المحلات واكتب السبب','Select stores and give a reason');
+      for(const item of rows) {
+        const store=t.get('stores',item.id);
+        if(!same(store,item)||store.status!==(status==='active'?'suspended':'active'))
+          fail('تغيّرت القائمة. أعد الاختيار.','The list changed. Select again.');
+        setStoreStatus(t,item.id,status,reason.trim());
+      }
+    });
+  },
   owner(storeId: ID, d: { userId?: ID; name: string; phone: string }) {
     tx((t) => {
       const s = t.get('stores', storeId); owned(t, 'stores', s);
@@ -213,6 +235,8 @@ export const admin = {
         if (s.ownerId) t.notify(s.ownerId, x.mallId, ok ? 'approved' : 'rejected', { ar: ok ? `تمت الموافقة على ${kind === 'offers' ? 'عرضك' : 'منتجك'}: ${name.ar}` : `رُفض ${kind === 'offers' ? 'عرضك' : 'منتجك'}: ${name.ar}. ${reason}`, en: ok ? `Approved: ${name.en || name.ar}` : `Rejected: ${name.en || name.ar}. ${reason}` }, LINK[kind]);
       } else {
         const s = t.get('stores', id); owned(t, 'moderation', s);
+        if (!queueOf(t.db,s.mallId).some(r=>r.kind===kind && r.id===id))
+          fail('تمت مراجعة هذا الطلب أو سحبه', 'Request already reviewed or withdrawn');
         if (kind === 'profile') t.set('stores', id, ok ? { ...s.patch, patch: null } : { patch: null });
         if (kind === 'move') { if (ok && s.move) { checkUnit(t, s.move.floorId, s.move.unit, id); t.set('stores', id, { floorId: s.move.floorId, unit: s.move.unit, move: null }); } else t.set('stores', id, { move: null }); }
         if (kind === 'registration') { if (ok) checkUnit(t, s.floorId, s.unit, id); t.set('stores', id, { status: ok ? 'active' : 'archived' }); }

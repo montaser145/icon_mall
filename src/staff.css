@@ -322,7 +322,43 @@
   .shell .fast-register .register form{gap:6px}
   .shell .fast-register .register .pad{gap:4px}
   .shell .fast-register .register .pad.abc button{min-height:44px}
-  .shell .fast-register .register #rc{height:54px}
   .shell .fast-register .register label{font-size:.9rem}
-  .shell .fast-register .register-actions{position:static}
+  .shell .fast-register .register-actions{position:sticky;bottom:0}
+  .shell .fast-register .register-tools{margin-bottom:2px;padding-bottom:2px}
+  .shell .fast-register{padding:6px 8px calc(8px + env(safe-area-inset-bottom))}
+  .shell .fast-register .register #rc{height:46px}
+  .shell .fast-register .register-tools .pick{padding-inline:5px}
+  .shell .fast-register .pad.abc{grid-template-columns:repeat(6,minmax(0,1fr))}
+  .shell .fast-register .pad button{scroll-margin-block:60px}
 }
+
+.due-offers:empty{display:none}
+.due-offers button{width:100%;min-height:48px;padding:8px 14px;background:var(--yellow);color:var(--ink);text-align:start;border-bottom:1px solid var(--wine)}
+.register .check-result .price{font-size:clamp(46px,10vw,68px);line-height:1.12}
+.check-result .saving{color:var(--yellow);font-size:1.1rem}
+.check-result[data-result=expired] .result-message{background:var(--peach,#ffc79c);color:var(--ink)}
+.check-result[data-result=used] .result-message{background:var(--pink);color:var(--ink)}
+.check-result[data-result=done] .result-message{background:var(--mint);color:var(--ink)}
+.phone-shot{max-width:340px;margin-inline:auto;overflow-wrap:anywhere}
+.phone-shot .price{font-variant-numeric:tabular-nums}
+
+.store-batch{gap:12px}
+.store-batch .lines{max-height:40dvh;overflow:auto}
+.store-batch .chk{display:flex;min-height:46px;align-items:center;gap:12px}
+.month-budget{background:var(--wine);color:white;padding:16px 20px;border-radius:16px}
+.month-budget button{background:var(--paper);color:var(--wine);border-radius:8px;min-height:44px;padding-inline:14px;font-weight:700}
+.month-budget[data-warn=true] button{background:var(--yellow)}
+.budget-values{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-block:12px}
+.budget-values>div{display:flex;flex-direction:column;justify-content:space-between}
+.budget-values bdi{display:block;color:var(--yellow);font-size:clamp(1.15rem,3vw,2rem);font-weight:800;overflow-wrap:anywhere}
+@media(max-width:600px){
+ .month-budget{padding:10px 12px}
+ .budget-values{gap:8px;font-size:.875rem}
+ .budget-values bdi{font-size:1.1rem}
+ .report-controls .tabs,.shell main:has(.month-budget) .tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:6px}
+ .report-controls .tabs button,.shell main:has(.month-budget) .tabs button{min-width:0;min-height:44px;white-space:normal;padding-inline:5px}
+ .shell main:has(.month-budget) .tabs button:last-child:nth-child(odd){grid-column:1/-1}
+ .report-controls{gap:8px}
+}
+.deal-saving{background:var(--yellow);color:var(--ink);padding:8px 12px;border-radius:8px;font-weight:700}
+.trend-key{font-size:.95rem;margin-block:8px 12px}

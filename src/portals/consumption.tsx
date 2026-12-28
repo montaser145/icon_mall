@@ -34,12 +34,37 @@ export function usageIn(db: DB, from: number, to: number, mallId = '') {
 }
 const per = (a: number, b: number) => (b ? a / b : 0);
 type T = 'sum' | 'sim' | 'limits' | 'malls' | 'logs';
+function MonthBudget({mall,open}:{mall:string;open:()=>void}){
+  const {db,now}=useApp();
+  const selected=db.malls.find(m=>m.id===mall),config=db.ai.find(a=>a.mallId===mall);
+  const local=selected&&config?budgetOf(db,selected,config,now):undefined;
+  const all=spentSince(db,startOfMonth(now));
+  const cap=local?.mallCap??db.platform.ceiling,spent=local?.spent??all;
+  const left=Math.max(0,Math.min(cap-spent,db.platform.ceiling-all));
+  const today=new Date(now),days=new Date(today.getFullYear(),today.getMonth()+1,0).getDate();
+  const forecast=spent*days/today.getDate(),ratio=cap?spent/cap:1;
+  const blocked=local?local.state==='blocked':left<=0;
+  const warning=blocked||local?.state==='warn'||ratio>=.8||forecast>=cap;
+  return <section className="month-budget" data-warn={warning}>
+    <div className="row between"><b>{t('هذا الشهر','This month')} · {selected?n(selected.name):t('كل المولات','All malls')}</b>
+      <button type="button" onClick={open}>{blocked?t('بلغت الحد','Limit reached'):warning?t('راجع الحدود','Check limits'):t('الحدود','Limits')}</button></div>
+    <div className="budget-values">
+      <div>{t('المصروف','Spent')}<bdi>{usd(spent)}</bdi></div>
+      <div>{t('المتاح شهريًا','Monthly balance')}<bdi>{usd(left)}</bdi></div>
+      <div>{t('توقع نهاية الشهر','Projected month end')}<bdi>{usd(forecast)}</bdi></div>
+    </div>
+    <Meter ratio={ratio} mark={config?.warnAt??80}/>
+    <small>{num(ratio*100,1)}% · {t('توقع حسب المتوسط اليومي قبل تطبيق السقف','Daily average projection before limits')}</small>
+    {local&&<p>{t('المتاح اليوم','Available today')} · {usd(Math.max(0,Math.min(left,local.daily-local.today)))}</p>}
+  </section>;
+}
+
 export function Consumption() {
   const [tab, setTab] = useKept<T>('tab', 'sum');
   const {db,now}=useApp(), p=usePeriod(now,'month'), [mall,setMall]=useKept('mall','');
   const scope={p,mall};
   const report=tab==='sum'||tab==='malls'||tab==='logs';
-  return <Page title={t('كم يكلفك الذكاء؟', 'AI usage and cost')} sub={<span className="row"><Sim />{t('أرقام تجريبية ثابتة. لا يوجد مزود حقيقي موصول.', 'Deterministic sample figures. No real provider is connected.')}</span>}><Tabs label={t('الاستهلاك', 'Usage')} value={tab} set={setTab} items={[['sum', t('الخلاصة', 'Summary')], ['sim', t('محاكي التكلفة', 'Cost simulator')], ['limits', t('الحدود والتنبيهات', 'Limits & alerts')], ['malls', t('كل مول', 'By mall')], ['logs', t('سجل الطلبات', 'Request log')]]} />{report&&<div className="row"><Period p={p} /><div className="f" style={{ width: 200 }}><label htmlFor="cm" className="vh">{t('المول', 'Mall')}</label><select id="cm" className="inp" value={mall} onChange={(e) => setMall(e.target.value)}><option value="">{t('كل المولات', 'All malls')}</option>{db.malls.map((m) => <option key={m.id} value={m.id}>{n(m.name)}</option>)}</select></div></div>}{report&&!p.valid?null:tab === 'sum' ? <Summary {...scope} /> : tab === 'sim' ? <Simulator /> : tab === 'limits' ? <Limits /> : tab === 'malls' ? <ByMall {...scope} /> : <Logs {...scope} />}</Page>;
+  return <Page title={t('كم يكلفك الذكاء؟', 'AI usage and cost')} sub={<span className="row"><Sim />{t('أرقام تجريبية ثابتة. لا يوجد مزود حقيقي موصول.', 'Deterministic sample figures. No real provider is connected.')}</span>}>{tab==='sum'&&<MonthBudget mall={mall} open={()=>setTab('limits')}/>}<Tabs label={t('الاستهلاك', 'Usage')} value={tab} set={setTab} items={[['sum', t('الخلاصة', 'Summary')], ['sim', t('محاكي التكلفة', 'Cost simulator')], ['limits', t('الحدود والتنبيهات', 'Limits & alerts')], ['malls', t('كل مول', 'By mall')], ['logs', t('سجل الطلبات', 'Request log')]]} />{report&&<div className="row"><Period p={p} /><div className="f" style={{ width: 200 }}><label htmlFor="cm" className="vh">{t('المول', 'Mall')}</label><select id="cm" className="inp" value={mall} onChange={(e) => setMall(e.target.value)}><option value="">{t('كل المولات', 'All malls')}</option>{db.malls.map((m) => <option key={m.id} value={m.id}>{n(m.name)}</option>)}</select></div></div>}{report&&!p.valid?null:tab === 'sum' ? <Summary {...scope} /> : tab === 'sim' ? <Simulator /> : tab === 'limits' ? <Limits /> : tab === 'malls' ? <ByMall {...scope} /> : <Logs {...scope} />}</Page>;
 }
 type Scope={p:ReturnType<typeof usePeriod>;mall:string};
 function Summary({p,mall}:Scope) {
@@ -89,7 +114,7 @@ function Simulator() {
   return <div className="two"><div className="card col" style={{ gap: 18 }}><h2>{t('كم زائرًا يسأل في اليوم؟', 'Visitors asking per day')}</h2><div className="picks" role="group" aria-label={t('عدد الزوار', 'Visitors')}>{['20', '100', '1000'].map((x) => <button key={x} type="button" className="pick" aria-pressed={pick === x} onClick={() => setPick(x)}>{num(Number(x))}</button>)}<button type="button" className="pick" aria-pressed={pick === 'own'} onClick={() => setPick('own')}>{t('رقم آخر', 'Custom')}</button></div>{pick === 'own' && inp('sv', t('عدد الزوار', 'Visitors'), own, setOwn)}{inp('sq', t('أسئلة كل زائر', 'Questions per visitor'), q, setQ)}{inp('so', t('طول الجواب بالرموز', 'Answer length in tokens'), out, setOut)}<div className="f"><label htmlFor="sm">{t('النموذج', 'Model')}</label><select id="sm" className="inp" value={model} onChange={(e) => setModel(e.target.value)}>{db.models.map((x) => <option key={x.id} value={x.id}>{d(x.name)}</option>)}</select></div></div>
     {(invalid(q)||invalid(out)||(pick==='own'&&invalid(own)))?<p role="alert" className="err">{t('استخدم أعدادًا صحيحة غير سالبة.','Enter non-negative whole numbers.')}</p>:
     <div className="col" style={{ gap: 22 }}><div className="panel on-wine" role="status"><Sim /><p className="price n" style={{ color: 'var(--yellow)', fontSize: 72, margin: '14px 0 4px' }}>{num(month, 2)}<small>{t('دولار في الشهر', 'dollars a month')}</small></p><p className="mute">{t(`${num(day, 3)} دولار في اليوم، و${num(v * (Number(q) || 0))} سؤالًا يوميًا`, `$${num(day, 3)} a day for ${num(v * (Number(q) || 0))} questions`)}</p><div style={{ margin: '14px 0 8px' }}><Meter ratio={cap ? month / cap : 1} /></div><p>{month > cap ? t(`يتجاوز سقف المنصة (${num(cap)} دولارًا). يتوقف المساعد بعد نحو ${Math.max(1, Math.floor(cap / (day || 1)))} يومًا.`, `Over the $${num(cap)} platform ceiling. The assistant would stop after about ${Math.max(1, Math.floor(cap / (day || 1)))} days.`) : t(`${cap ? Math.round((month / cap) * 100) : 0}% من سقف المنصة`, `${cap ? Math.round((month / cap) * 100) : 0}% of the platform ceiling`)}</p></div><section className="projection"><h2>{t('التكلفة التراكمية المتوقعة','Projected cumulative cost')}</h2>
-      <Days label={t('التكلفة المتوقعة بالدولار قبل السقف','Projected USD before cap')} data={Array.from({length:30},(_,i)=>[t('يوم ','Day ')+(i+1),Number((day*(i+1)).toFixed(4))])}/>
+      <Days cumulative label={t('التكلفة المتوقعة بالدولار قبل السقف','Projected USD before cap')} data={Array.from({length:30},(_,i)=>[t('يوم ','Day ')+(i+1),Number((day*(i+1)).toFixed(4))])}/>
     </section><section><h2 style={{ marginBottom: 8 }}>{t('نفس الاستخدام بكل نموذج، شهريًا', 'Same usage on each model, monthly')}</h2><Bars rows={db.models.map((x) => { const c = estimate(v, Number(q) || 0, 900, Number(out) || 0, x) * 30; return [d(x.name), c, usd(c)]; })} /></section></div>}</div>;
 }
 function Limits() {
@@ -106,7 +131,9 @@ function ByMall({p,mall}:Scope) {
   return <>
     <h2>{t('مقارنة تكلفة الفترة','Period cost comparison')}</h2>
     <p className="mute"><bdi>{p.from} – {p.to}</bdi> · {t('حالة الحد تخص الشهر الحالي','Limit status is current')}</p>
-    <Bars rows={rows.map(m=>[n(m.name),of(m).cost,usd(of(m).cost)])}/>
+    <Bars rows={[...rows].sort((a,b)=>of(b).cost-of(a).cost).map(m=>[n(m.name),of(m).cost,usd(of(m).cost)])}/>
+    {rows.filter(m=>st(m)!=='ok').map(m=><button className="li tint" type="button" key={m.id} onClick={()=>go('platform-mall-'+m.id)}>
+      {n(m.name)} · {st(m)==='blocked'?t('بلغ حد الصرف','Limit reached'):t('اقترب من حد الصرف','Approaching limit')} · {t('التفاصيل','Details')}</button>)}
     <Grid search={false} rows={rows} empty={null} file="ai-usage" cols={[{ k: 'n', label: t('المول', 'Mall'), val: (m) => n(m.name) }, { k: 'q', label: t('الأسئلة', 'Questions'), val: (m) => of(m).n }, { k: 'i', label: t('رموز الإدخال', 'Input tokens'), val: (m) => of(m).inTok, cell: (m) => <span className="n">{num(of(m).inTok)}</span> }, { k: 'o', label: t('رموز الإخراج', 'Output tokens'), val: (m) => of(m).outTok, cell: (m) => <span className="n">{num(of(m).outTok)}</span> }, { k: 'c', label: t('التكلفة', 'Cost'), val: (m) => Number(of(m).cost.toFixed(3)), cell: (m) => <span>{usd(of(m).cost)}</span> }, { k: 'v', label: t('لكل زائر', 'Per visitor'), val: (m) => per(of(m).cost, of(m).visitors), cell: (m) => <span>{cents(per(of(m).cost, of(m).visitors))}</span> }, { k: 'b', label: t('منعها الحد', 'Blocked'), val: (m) => of(m).blocked }, { k: 's', label: t('الحالة', 'Status'), val: st, cell: (m) => <Badge tone={{ ok: 'good', warn: 'warn', blocked: 'bad' }[st(m)] as 'good'}>{{ ok: t('ضمن الحد', 'Within limit'), warn: t('قريب من الحد', 'Near limit'), blocked: t('توقف', 'Stopped') }[st(m)]}</Badge> }]} actions={(m) => <Btn sm onClick={() => go(`platform-mall-${m.id}`)}>{t('غيّر السقف', 'Change cap')}</Btn>} /></>;
 }
 function Logs({p,mall}:Scope) {

@@ -348,3 +348,31 @@ body:has(.offer-sheet[open]){overflow:hidden}
   @keyframes raiseSheet{from{opacity:0;transform:translateY(24px)}}
 }
 .toast .undo{pointer-events:auto;text-decoration:underline;font-weight:700;padding:6px 14px;min-height:44px}
+
+.form-fields{border:0;min-inline-size:0;padding:0;margin:0}
+.form-fields[disabled]{opacity:.75;pointer-events:none}
+.chat .ask{display:grid;grid-template-columns:minmax(0,1fr);align-items:center}
+.chat .ask:has(.jump-last){grid-template-columns:minmax(0,1fr) auto;column-gap:8px}
+.chat .ask .chips{grid-column:1/-1;grid-row:1}
+.chat .ask .say{grid-column:1;grid-row:2;min-width:0}
+.chat .ask .say input{min-width:0}
+
+.jump-last{grid-column:2;grid-row:2;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--wine);color:white;font-size:24px;border:2px solid var(--paper)}
+.chat .log>.bot{flex:none}
+@media(max-width:600px){
+ .chat>.row:has(+.log .me){padding:3px 10px!important;gap:4px 10px}
+ .chat>.row:has(+.log .me) h2{display:none}
+ .chat>.row:has(+.log .me) .grow{flex:1 0 auto}
+ .chat>.row:has(+.log .me) button{font-size:.875rem;padding-inline:3px}
+ .chat .log{padding-block:10px 20px}
+}
+
+.compare-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.compare-item{min-width:0;display:grid;grid-row:span 11;grid-template-rows:subgrid;overflow-wrap:anywhere;align-items:start}
+.compare-item label,.compare-item .inp{min-width:0;width:100%;text-overflow:ellipsis}
+.compare-art{overflow:hidden;background:var(--pink);aspect-ratio:1.5;display:grid;place-items:center}
+.compare-art :is(img,svg){width:100%;height:100%;object-fit:contain;min-height:0}
+.compare-price{font:800 clamp(21px,4vw,32px)/1.25 var(--disp)}
+.compare-item .btn{align-self:end;width:100%;white-space:normal;padding-inline:5px}
+.offer-visual img,.phone-shot img{object-fit:contain;display:block;margin:auto}
+@media(max-width:480px){.compare-pair{gap:9px}.compare-item h3{font-size:1.05rem}}

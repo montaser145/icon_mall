@@ -6,7 +6,7 @@ import { checkCoupon, can, balanceOf, couponState, DAY, dayKey, entitled, invSta
 import { visibleOffers } from '../domain/selectors';
 import type { Offer, OfferType, Product, RedeemResult, Role, Store, StoreProfile } from '../domain/types';
 import { inboxOf, shop, type OfferInput, type ProductInput } from '../data/services';
-import { useApp } from '../data/store';
+import { getDB, getSession, me as currentUser, useApp } from '../data/store';
 import { d, date, ils, left, n, num, t, when } from '../i18n';
 import { Art, ShopFront } from '../ui/art';
 import { act, ask, Badge, Bars, bi, blank, Btn, Days, Empty, Form, fromLocal, go, Grid, opts, Page, Stat, toLocal, Trend, ui, useMall, type Field, type V } from '../ui/kit';
@@ -29,7 +29,7 @@ export function ShopHome() {
   const vs = (k: Parameters<typeof sumStat>[1], ids: string[]): [number, number] => [sumStat(db.stats, k, ids, from, to), sumStat(db.stats, k, ids, pf, pt)];
   const report = can(me, 'm.analytics') && entitled(db, s.id, 'analytics', now) ? () => go('shop-reports', { period: days }) : undefined;
   const trend = daily(db.stats, 'view', mine, from, to);
-  const views = total('view', mine);
+  const views = sumStat(db.stats,'view',mine,from,to);
   const act2 = inboxOf(me).slice(0, 5), live = visibleOffers(db, s.mallId, now).filter((o) => o.storeId === s.id);
   return <Page title={t('كيف محلك اليوم؟', 'How is your store today?')} sub={n(s.name)} actions={<><Btn kind="main" disabled={!pro} why={noPro()} onClick={() => quick(prods, now)}>{t('انشر عرضًا بدقيقة', 'Quick offer')}</Btn><Btn onClick={() => go('shop-redeem')}>{t('أكّد كوبونًا', 'Redeem a coupon')}</Btn></>}>
     {s.status !== 'active' && <p className="err">{t('الإدارة أخفت محلك عن الزوار. تواصل معها من صفحة الدعم.', 'Management hid your store. Contact them from Support.')}</p>}<ProGate what={t('العروض والمنتجات', 'Offers and products')} />
@@ -40,6 +40,11 @@ export function ShopHome() {
         label={pro ? t('يومًا باقيًا في اشتراكك', 'days left in your plan') : t('اشتراكك غير فعّال', 'Subscription inactive')}
         to="shop-billing" />}
     </div>
+    {pro && can(me,'m.offers') && <div className="due-offers">
+      {offers.filter(o=>o.pub!=='archived' && (o.mod==='rejected'||(o.reason&&!o.hold)|| (live.includes(o)&&o.end-now<2*DAY)))
+        .sort((a,b)=>a.end-b.end).slice(0,3).map(o=><button key={o.id} type="button" className="row between" onClick={()=>go('shop-offer-'+o.id)}>
+          <b>{n(o.title)}</b><span>{o.reason||o.mod==='rejected'?t('راجع سبب الرفض','Review feedback'):left(o.end,now)} ←</span></button>)}
+    </div>}
     {report && <section className="offer-performance">
       <div className="row between">
         <h2>{t('تفاعل الزوار', 'Visitor activity')}</h2>
@@ -55,10 +60,11 @@ export function ShopHome() {
           <div className="row between">
             <div aria-live="polite">
               <span>{t('مشاهدات العروض', 'Offer views')}</span>
-              <b className="views-total n">{views}</b><Trend vs={vs('view', mine)} />
+              <b className="views-total n">{num(views)}</b><Trend vs={vs('view', mine)} />
             </div>
             <Btn sm onClick={report}>{t('التقرير المفصّل', 'Full report')}</Btn>
           </div>
+          {views>0&&<p className="trend-key">{t('متوسط المشاهدات اليومي','Average daily views')} · <bdi>{num(views/days,1)}</bdi></p>}
           <Days data={trend} prev={daily(db.stats, 'view', mine, pf, pt)} label={t(`مشاهدات العروض في آخر ${days} أيام`, `Daily offer views over ${days} days`)} />
         </div>
         <div className="stats">
@@ -119,6 +125,31 @@ function syncQuota(v: V, previous: V) {
   return { ...v, terms, lastQuota: limit };
 }
 
+type OfferMode = 'quick'|'full'|'season'|'daily';
+function offerKey(mode:OfferMode, id?:string) {
+  const u=currentUser();
+  return JSON.stringify(['merchant-offer',getSession().ro?.back,u?.mallId,u?.storeId,u?.id,mode,id]);
+}
+function DraftCentre(){
+  const {offers,prods,now}=useShop();
+  const modes:Record<OfferMode,string>={quick:t('عرض بدقيقة','Quick offer'),full:t('عرض مفصّل','Detailed offer'),
+    season:t('موسمي','Seasonal'),daily:t('خصم اليوم','Today')};
+  const entries = (Object.keys(modes) as OfferMode[]).flatMap(mode=>{
+    const value=draft.get(offerKey(mode));
+    return value?[{mode,value}]:[];
+  });
+  const saved=offers.filter(o=>o.pub!=='archived' && (o.mod==='draft'||draft.get(offerKey('full',o.id))));
+  if(!entries.length&&!saved.length)return <p>{t('ما عندك مسودات بعد.','No drafts yet.')}</p>;
+  return <div className="lines">
+    {entries.map(({mode,value})=><div key={mode}>
+      <div className="grow"><b>{n(value.title as Offer['title'])||modes[mode]}</b><p>{modes[mode]} · {t('في هذا التبويب','In this tab')}</p></div>
+      <Btn sm onClick={()=>{ui.closeAll();offerForm(prods,now,undefined,mode==='quick',mode==='daily'||mode==='season'?mode:undefined);}}>{t('كمّل','Resume')}</Btn>
+    </div>)}
+    {saved.map(o=><div key={o.id}><b className="grow">{n(o.title)}</b>
+      <Btn sm onClick={()=>{ui.closeAll();offerForm(prods,now,o);}}>{t('كمّل','Resume')}</Btn></div>)}
+  </div>;
+}
+
 const offerForm = (prods: Product[], now: number, o?: Offer, fast = false, template?: 'daily'|'season') => {
   const list = prods.filter((p) => p.pub !== 'archived' && p.mod === 'approved'), src = o ? { ...o, ...(o.patch ?? {}) } as Offer : null, live = o?.mod === 'approved';
   const init: V = src ? { ...src, start: toLocal(src.start), end: toLocal(src.end), productId: src.productId ?? '' } : { title: blank, productId: '', type: 'price', value: '', before: '', start: toLocal(now), end: toLocal(now + 3 * DAY), qty: 50, perVisitor: 1, terms: quotaTerms(1), image: 'gift' };
@@ -134,7 +165,7 @@ const offerForm = (prods: Product[], now: number, o?: Offer, fast = false, templ
     const inputs:Field[]=fast ? [base[0], base[1], ...price, end, img] : [...base, { k: 'type', label: t('نوع العرض', 'Offer type'), type: 'select', req: true, options: offerTypes() }, ...price, { k: 'start', label: t('يبدأ', 'Starts'), type: 'datetime', req: true, half: true }, end, { k: 'qty', integer: true, label: t('عدد الكوبونات', 'Coupon quantity'), type: 'number', min: 1, req: true, half: true }, { k: 'perVisitor', integer: true, label: t('لكل زائر', 'Per visitor'), type: 'number', min: 1, req: true, half: true }, ...bi('terms', 'الشروط', 'Terms', false, true), img];
     return inputs.map(f=>suggested===f.k?{...f,hint:t('ملاحظة المراجع · ','Reviewer note · ')+d(reason??'')}:f);
   };
-  ui.form({ id: o?.id??template, advancedFrom:fast?undefined:'qty', title: o ? t('عدّل العرض', 'Edit offer') : fast ? t('عرض بدقيقة', 'Quick offer') : t('عرض جديد', 'New offer'), wide: !fast, initial: init, fields, note: o?.reason ? <p className="err">{suggested?t('راجع ملاحظة الإدارة بجانب الحقل','See the reviewer note beside the field'):d(o.reason)} <button type="button" className="jump-field" onClick={e=>{
+  ui.form({ draftKey:offerKey(fast?'quick':template??'full',o?.id), id: o?.id??template, advancedFrom:fast?undefined:'qty', title: o ? t('عدّل العرض', 'Edit offer') : fast ? t('عرض بدقيقة', 'Quick offer') : t('عرض جديد', 'New offer'), wide: !fast, initial: init, fields, note: o?.reason ? <p className="err">{suggested?t('راجع ملاحظة الإدارة بجانب الحقل','See the reviewer note beside the field'):d(o.reason)} <button type="button" className="jump-field" onClick={e=>{
         const field=/صور|image|photo/i.test(o.reason)?'.shot, input[type=file]':/سعر|price/i.test(o.reason)?'input[type=number]':/شرط|شروط|terms/i.test(o.reason)?'textarea':'input[type=text], input:not([type])';
         const target=e.currentTarget.closest('form')?.querySelector<HTMLElement>(field);
         const details=target?.closest('details'); if(details) details.open=true;
@@ -151,6 +182,7 @@ const offerForm = (prods: Product[], now: number, o?: Offer, fast = false, templ
       return { ...v, title, before: selected?.price ?? '', image: selected?.image ?? 'gift' };
     },
     aside: (v) => { const b = Number(v.before) || 0, x = d_(v), after = offerPrice(x.type, b, x.value); return <div className="tint"><p className="mute" style={{ marginBottom: 8 }}>{t('هيك يظهر للزائر، ويتغير وأنت تكتب', 'Live preview for visitors')}</p><div className="phone-shot"><LiveTile o={{ ...x, after }} />
+      {b>0&&after>0&&after<b&&<p className="deal-saving">{t('التوفير','Savings')} · {ils(b-after)} · {Math.round(100*(b-after)/b)}%</p>}
       {Number.isFinite(x.end)&&<p>{t('ينتهي','Ends')} · {when(x.end)}</p>}
       <p>{t('الكوبونات','Coupons')} · {x.qty} · {n(x.terms)}</p></div></div>; },
     submit: t('أرسل للموافقة', 'Submit for approval'), done: t('أُرسل للموافقة', 'Submitted for approval'), run: (v) => shop.offer(o?.id ?? null, d_(v), true), also: live ? undefined : { partial:true, label: t('احفظ مسودة', 'Save draft'), done: t('حُفظت المسودة', 'Draft saved'), run: (v) => shop.offer(o?.id ?? null, d_(v), false) } });
@@ -183,11 +215,16 @@ export function ShopProductPage({ id }: { id: string }) {
 }
 function OfferActions({ o, sm }: { o: Offer; sm?: boolean }) {
   const { now, prods } = useShop(), x = lifecycle(o, now), pub = (p: 'active' | 'paused' | 'ended' | 'archived', m: string) => act(() => shop.publication('offers', o.id, p), m);
-  return <>{x !== 'archived' && x !== 'expired' && <Btn sm={sm} onClick={() => offerForm(prods, now, o)}>{o.reason && !o.hold ? t('أصلح وأرسل', 'Fix and resubmit') : t('عدّل', 'Edit')}</Btn>}{(o.patch || o.mod === 'pending') && <Btn sm={sm} onClick={() => act(() => shop.withdraw('offers', o.id), t('سُحب الطلب', 'Withdrawn'))}>{t('اسحب', 'Withdraw')}</Btn>}{(x === 'active' || x === 'scheduled') && <Btn sm={sm} onClick={() => pub('paused', t('توقف العرض', 'Offer paused'))}>{t('أوقف', 'Pause')}</Btn>}{x === 'paused' && <Btn sm={sm} disabled={o.hold} why={t('الإدارة أوقفته. تواصل معها من صفحة الدعم.', 'Management suspended it. Contact them from Support.')} onClick={() => pub('active', t('عاد العرض', 'Offer resumed'))}>{t('شغّل', 'Resume')}</Btn>}{(x === 'active' || x === 'paused') && <Btn sm={sm} onClick={() => ask({ title: t('تنهي العرض الآن؟', 'End this offer now?'), body: t('لا يعود. الكوبونات التي أخذها الزبائن تبقى صالحة حتى موعدها.', 'This cannot be undone. Claimed coupons stay valid until their date.'), yes: t('أنهِه', 'End it') }, () => shop.publication('offers', o.id, 'ended'), t('انتهى العرض', 'Offer ended'))}>{t('أنهِ', 'End')}</Btn>}<Btn sm={sm} onClick={() => act(() => shop.duplicate('offers', o.id), t('نُسخ كمسودة', 'Copied as draft'))}>{t('كرّر العرض', 'Duplicate offer')}</Btn>{['draft', 'rejected', 'expired'].includes(x) && <Btn sm={sm} onClick={() => pub('archived', t('أُرشف العرض', 'Archived'))}>{t('أرشف', 'Archive')}</Btn>}</>;
+  return <>{x !== 'archived' && x !== 'expired' && <Btn sm={sm} onClick={() => offerForm(prods, now, o)}>{o.reason && !o.hold ? t('أصلح وأرسل', 'Fix and resubmit') : t('عدّل', 'Edit')}</Btn>}{(o.patch || o.mod === 'pending') && <Btn sm={sm} onClick={() => act(() => shop.withdraw('offers', o.id), t('سُحب الطلب', 'Withdrawn'))}>{t('اسحب', 'Withdraw')}</Btn>}{(x === 'active' || x === 'scheduled') && <Btn sm={sm} onClick={() => pub('paused', t('توقف العرض', 'Offer paused'))}>{t('أوقف', 'Pause')}</Btn>}{x === 'paused' && <Btn sm={sm} disabled={o.hold} why={t('الإدارة أوقفته. تواصل معها من صفحة الدعم.', 'Management suspended it. Contact them from Support.')} onClick={() => pub('active', t('عاد العرض', 'Offer resumed'))}>{t('شغّل', 'Resume')}</Btn>}{(x === 'active' || x === 'paused') && <Btn sm={sm} onClick={() => ask({ title: t('تنهي العرض الآن؟', 'End this offer now?'), body: t('لا يعود. الكوبونات التي أخذها الزبائن تبقى صالحة حتى موعدها.', 'This cannot be undone. Claimed coupons stay valid until their date.'), yes: t('أنهِه', 'End it') }, () => shop.publication('offers', o.id, 'ended'), t('انتهى العرض', 'Offer ended'))}>{t('أنهِ', 'End')}</Btn>}<Btn sm={sm} onClick={async()=>{
+    const id=await act(()=>shop.duplicate('offers',o.id),t('نُسخ كمسودة','Copied as draft'));
+    const copy=getDB().offers.find(row=>row.id===id);
+    if(copy) offerForm(prods,now,copy);
+  }}>{t('كرّر العرض', 'Duplicate offer')}</Btn>{['draft', 'rejected', 'expired'].includes(x) && <Btn sm={sm} onClick={() => pub('archived', t('أُرشف العرض', 'Archived'))}>{t('أرشف', 'Archive')}</Btn>}</>;
 }
 export function ShopOffers({ id }: { id: string }) {
   const { db, now, offers, prods, pro } = useShop(), st = (o: Offer) => lifecycle(o, now);
-  return <Page title={t('شو عرضك اليوم؟', 'Your offers')} actions={<><Btn kind="main" disabled={!pro} why={noPro()} onClick={() => quick(prods, now)}>{t('عرض بدقيقة', 'Quick offer')}</Btn><Btn disabled={!pro} why={noPro()} onClick={() => offerForm(prods, now)}>{t('عرض مفصّل', 'Detailed offer')}</Btn></>}><ProGate what={t('العروض', 'Offers')} />
+  return <Page title={t('شو عرضك اليوم؟', 'Your offers')} actions={<><Btn kind="main" disabled={!pro} why={noPro()} onClick={() => quick(prods, now)}>{t('عرض بدقيقة', 'Quick offer')}</Btn><Btn disabled={!pro} why={noPro()} onClick={() => offerForm(prods, now)}>{t('عرض مفصّل', 'Detailed offer')}</Btn>
+      {pro&&<Btn sm onClick={()=>ui.show(t('مسودات العروض','Offer drafts'),<DraftCentre/>)}>{t('المسودات','Drafts')}</Btn>}</>}><ProGate what={t('العروض', 'Offers')} />
     {pro&&<button type="button" className="float-offer" aria-label={t('أنشئ عرضًا سريعًا','Create quick offer')} onClick={()=>quick(prods,now)}>+</button>}
     {pro && <div className="row templates"><b>{t('ابدأ بقالب قابل للتعديل','Editable templates')}</b>
       <Btn sm onClick={()=>offerForm(prods,now,undefined,false,'daily')}>{t('خصم اليوم 15%','Today 15% off')}</Btn>
@@ -239,7 +276,12 @@ export function Redeem() {
   const locked=useRef(false);
   const result=useRef<HTMLDivElement>(null);
   useEffect(()=>{
-    if(checked)result.current?.focus({preventScroll:true});
+    if(checked){
+      result.current?.focus({preventScroll:true});
+      const panel=result.current?.closest('.fast-register');
+      if(panel) panel.scrollTop=0;
+      else result.current?.scrollIntoView({block:'nearest'});
+    }
   },[checked]);
   const focus=()=>requestAnimationFrame(()=>document.getElementById('rc')?.focus());
   const used=coupons.filter(c=>c.redeemedBy===me?.id&&c.status==='redeemed'&&c.redeemedAt!>=shift&&c.redeemedAt!<=now);
@@ -306,6 +348,7 @@ export function Redeem() {
     }finally{locked.current=false;}
   };
   const next=()=>{setRes(null);setCode('');setAbc(null);focus();};
+  const nextScan=()=>{setRes(null);setCode('');setAbc(null);scan();};
   const paste=async()=>{
     try{
       const text=clean(await navigator.clipboard.readText());
@@ -338,7 +381,11 @@ export function Redeem() {
       <div className="row between"><div className="picks" role="group" aria-label={t('نوع اللوحة', 'Keypad type')}><button type="button" className="pick" aria-pressed={letters} onClick={() => setAbc(true)}>{t('أحرف', 'Letters')}</button><button type="button" className="pick" aria-pressed={!letters} onClick={() => setAbc(false)}>{t('أرقام', 'Digits')}</button></div><div className="row"><Btn sm label={t('احذف آخر خانة', 'Backspace')} disabled={!code} onClick={() => { setCode(code.slice(0, -1)); setAbc(null); }}>⌫</Btn><Btn sm disabled={!code} onClick={next}>{t('امسح', 'Clear')}</Btn></div></div>
       <div className={`pad ${letters ? 'abc' : ''}`} dir="ltr">{(letters ? LETTERS : ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']).map((k) => <button key={k} type="button" onClick={() => key(k)}>{k}</button>)}</div>
       <div className="row register-actions"><span className="grow" style={{ display: 'grid' }}><Btn type="submit" kind="main" disabled={!ready} why={code ? t('أكمل الرقم: حرف ثم 5 أرقام', 'Complete the code: one letter then 5 digits') : t('اكتب رقم الكوبون أولًا', 'Enter a coupon code first')}>{t('تحقق', 'Check')}</Btn></span><Btn onClick={scan}><StaffIcon name="redeem" />{t('امسح QR', 'Scan QR')}</Btn></div></form>
-    : <div className="col check-result" tabIndex={-1} ref={result} data-result={res.done ? 'done' : res.r} role="status"><div className="result-message">{res.done && <span className="stamp hit" aria-hidden="true">{t('استُخدم', 'USED')}</span>}<span className="outcome" aria-hidden="true">{res.r==='valid'?(res.done?'✓':'◉'):'!'}</span><h1>{res.done ? t('تم. صحتين!', 'Done!') : m![0]}</h1><p style={{ marginTop: 8, fontWeight: 600 }}>{res.done ? t('استُخدم الكوبون ولا يعمل مرة ثانية.', 'The coupon is redeemed and cannot be used again.') : m![1]}</p>{res.r === 'used' && cp?.redeemedAt && <p>{t('استُخدم ', 'Used ')}{when(cp.redeemedAt)}</p>}{res.r === 'expired' && cp && <p>{t('انتهى ', 'Expired ')}{when(cp.expiresAt)}</p>}</div>{cp && o && <div className="row between"><div><h2>{n(o.title)}</h2><span className="mute ltr">{res.code}</span></div><span className="price n">{num(cp.price, 2)} <small>{t('شيكل', 'ILS')}</small></span></div>}{quota && o && <p className="mute">{t(`هذا الزبون أخذ ${quota.taken} من ${quota.limit} مسموحة${quota.left ? `، ويقدر يأخذ ${quota.left}` : '، ولا يقدر يأخذ غيرها'}. بقي من العرض ${remaining(db, o)} كوبون.`, `This customer claimed ${quota.taken} of ${quota.limit} allowed${quota.left ? `, ${quota.left} more available` : ', no more available'}. ${remaining(db, o)} coupons left in the offer.`)}</p>}<div className="row result-actions">{res.r === 'valid' && !res.done && <Btn kind="main" onClick={confirm}>{t('أكّد الاستخدام', 'Confirm redemption')}</Btn>}<Btn onClick={next}>{res.r === 'valid' && !res.done ? t('إلغاء', 'Cancel') : t('الزبون التالي', 'Next customer')}</Btn></div></div>}</div>
+    : <div className="col check-result" tabIndex={-1} ref={result} data-result={res.done ? 'done' : res.r} role="status"><div className="result-message">{res.done && <span className="stamp hit" aria-hidden="true">{t('استُخدم', 'USED')}</span>}<span className="outcome" aria-hidden="true">{res.r==='valid'?(res.done?'✓':'◉'):'!'}</span><h1>{res.done ? t('تم. صحتين!', 'Done!') : m![0]}</h1><p style={{ marginTop: 8, fontWeight: 600 }}>{res.done ? t('استُخدم الكوبون ولا يعمل مرة ثانية.', 'The coupon is redeemed and cannot be used again.') : m![1]}</p>{res.r === 'used' && cp?.redeemedAt && <p>{t('استُخدم ', 'Used ')}{when(cp.redeemedAt)}</p>}{res.r === 'expired' && cp && <p>{t('انتهى ', 'Expired ')}{when(cp.expiresAt)}</p>}</div>{cp && o && <div className="row between"><div><h2>{n(o.title)}</h2><span className="mute ltr">{res.code}</span></div><span className="price n">{num(cp.price, 2)} <small>{t('شيكل', 'ILS')}</small></span></div>}
+    {cp && o && res.r==='valid' && o.before>cp.price && <b className="saving">{t('التوفير','Savings')} · {ils(o.before-cp.price)}</b>}
+    {quota && o && <p className="mute">{t(`هذا الزبون أخذ ${quota.taken} من ${quota.limit} مسموحة${quota.left ? `، ويقدر يأخذ ${quota.left}` : '، ولا يقدر يأخذ غيرها'}. بقي من العرض ${remaining(db, o)} كوبون.`, `This customer claimed ${quota.taken} of ${quota.limit} allowed${quota.left ? `, ${quota.left} more available` : ', no more available'}. ${remaining(db, o)} coupons left in the offer.`)}</p>}<div className="row result-actions">
+    {fast && (res.done||res.r!=='valid') && <Btn kind="main" onClick={nextScan}>{t('امسح التالي','Scan next')}</Btn>}
+    {res.r === 'valid' && !res.done && <Btn kind="main" onClick={confirm}>{t('أكّد الاستخدام', 'Confirm redemption')}</Btn>}<Btn onClick={next}>{res.r === 'valid' && !res.done ? t('إلغاء', 'Cancel') : t('الزبون التالي', 'Next customer')}</Btn></div></div>}</div>
     <div className="attempt-log"><section className="shift-summary">
       <b>{t('استخدمت خلال ورديتك','Your redemptions')} · {used.length}</b>
       <p>{t('منذ','Since')} {when(shift)}</p>

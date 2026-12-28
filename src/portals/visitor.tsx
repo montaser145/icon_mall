@@ -161,16 +161,28 @@ function Chat() {
     if (!text.trim() || busy) return;
     setBusy(true);
     const id = visitor.push(text.trim(), retry);
-    try { await wait(220); await call(() => visitor.reply(text.trim())); } catch { visitor.failMsg(id); } finally { setBusy(false); }
+    try { await wait(220); await call(() => visitor.reply(text.trim(), id)); } catch { visitor.failMsg(id); } finally { setBusy(false); }
   };
   const scope = JSON.stringify(['chat', session.userId, v.id, v.convId]);
   const run = useRef(send); run.current = send;
   useEffect(() => { if (!once.current && pending) { once.current = true; const p = pending; pending = ''; void run.current(p); } }, []);
-  useEffect(() => { box.current?.scrollTo({ top: msgs.length ? box.current.scrollHeight : 0 }); }, [msgs.length, busy]);
+  const [above,setAbove] = useState(false);
+  const toEnd = () => {
+    const log=box.current;
+    if(log){log.scrollTop=log.scrollHeight;log.focus({preventScroll:true});}
+  };
+  useEffect(() => {
+    const log = box.current;
+    if (!log) return;
+    const reply = log.querySelector<HTMLElement>(':scope > .bot:last-child');
+    const start = reply ? reply.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop - 10 : log.scrollHeight;
+    log.scrollTop = msgs.length ? start : 0;
+    setAbove(log.scrollHeight-log.clientHeight-log.scrollTop>45);
+  }, [conv?.id, msgs.length, busy]);
   const last = msgs.filter((m) => !m.me).at(-1), chips = last?.chips ?? [];
   const suggestions = chips.length > 0 && <div className="chips">{chips.map((c) => <button key={c} type="button" onClick={() => send(c)}>{c}</button>)}</div>;
   return <div className="chat"><div className="row between" style={{ background: 'var(--yellow)', padding: '4px 20px 10px' }}><span className="grow"><h2>{msgs.length ? t('كمّل معي', 'Keep going') : t('اسألني', 'Ask me')}</h2>{cfg.enabled ? <Here /> : <span className="mute">{t('المساعد متوقف، والبحث شغال', 'Assistant is off, search works')}</span>}</span><Btn sm kind="text" onClick={() => go('v-history')}>{t('محادثاتي', 'My chats')}</Btn>{msgs.length > 0 && <><Btn sm kind="text" disabled={busy} onClick={() => act(() => visitor.newChat())}>{t('محادثة جديدة', 'New chat')}</Btn><Btn sm kind="text" disabled={busy} onClick={() => ask({ title: t('تحذف هذه المحادثة؟', 'Delete this chat?'), body: t('لن تستطيع إرجاعها.', 'This cannot be undone.'), yes: t('احذف', 'Delete'), danger: true }, () => visitor.clearChat(), t('حُذفت المحادثة', 'Chat deleted'))}>{t('احذفها', 'Delete')}</Btn></>}</div>
-    <div className="log" ref={box} role="log" aria-label={t('المحادثة', 'Conversation')} tabIndex={0}>{!msgs.length && <div className="chat-intro">
+    <div className="log" ref={box} onScroll={({currentTarget:el})=>setAbove(el.scrollHeight-el.clientHeight-el.scrollTop>45)} role="log" aria-label={t('المحادثة', 'Conversation')} tabIndex={0}>{!msgs.length && <div className="chat-intro">
       <span className="intro-mark"><Logo s={32} eye="var(--yellow)" /></span>
       <p className="bot">{t('احكيلي شو بدك وكم معك، وأنا أقترح عليك من محلات المول.', 'Ask about stores or offers. I will suggest from the stores in this mall.')}</p>
       <Suggestions onChoose={send} />
@@ -179,5 +191,5 @@ function Chat() {
         : <div key={m.id} className={`bot ${now - m.at < 2000 ? 'fresh' : ''}`}><p dir="auto">{m.text}</p>{m.cards.length>1 && <small className="swipe-note">{t('اسحب لعرض بقية الخيارات','Swipe for more options')} · {m.cards.length}</small>}{m.steps.length > 0 && <ol className="steps" style={{ marginTop: 10, fontSize: 16 }}>{m.steps.map((s) => <li key={s}>{s}</li>)}</ol>}{m.cards.length > 0 && <div className="rail">{m.cards.map((c) => <CardView key={c.id} c={c} db={db} />)}</div>}{m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now) === 'ok' && <div style={{ marginTop: 10 }}><ClaimBtn id={m.cards[0].id} /></div>}{(m.browse || m.needLoc) && <div className="row" style={{ marginTop: 10 }}>{m.needLoc && !v.loc && <Btn sm kind="main" onClick={() => locate(() => void send(t('الأقرب لي', 'Nearest to me')))}>{t('حدد مكاني', 'Set my location')}</Btn>}{m.browse && m.directoryCategory && offersInCategory(db,mall.id,m.directoryCategory,now) && <Btn sm onClick={()=>go('v-offers',{cat:m.directoryCategory})}>{t('استكشف عروض الفئة','Explore category offers')}</Btn>}{m.browse && <Btn sm kind={m.needLoc ? '' : 'dark'} onClick={() => go(m.directoryCategory ? 'v-stores-cat-' + m.directoryCategory : 'v-stores',
           m.directoryCategory && msgs[index - 1]?.me ? { q: searchTerms(msgs[index - 1].text).join(' ') } : {})}>{t('تصفّح الدليل', 'Browse directory')}</Btn>}</div>}<div className="tools2"><button type="button" onClick={() => copy(m.text)}>{t('انسخ', 'Copy')}</button>{m.reported ? <span className="mute" style={{ paddingTop: 5 }}>{t('وصل بلاغك للإدارة', 'Reported to management')}</span> : <button type="button" onClick={() => ui.form({ title: t('شو الغلط بالجواب؟', 'What is wrong with this answer?'), fields: [{ k: 'note', label: t('احكيلنا باختصار', 'Tell us briefly'), type: 'area', req: true }], submit: t('أرسل البلاغ', 'Send report'), done: t('شكرًا، وصل للإدارة', 'Thank you, sent to management'), run: (x) => visitor.report(m.id, String(x.note)) })}>{t('الجواب غلط؟', 'Wrong answer?')}</button>}</div></div>)}
       {busy && <div className="typing" role="status" aria-label={t('المساعد يكتب', 'The assistant is typing')}><i /><i /><i /></div>}{compact && suggestions}</div>
-    <div className="ask">{!compact && suggestions}<ChatInput key={scope} scope={scope} busy={busy} offline={session.offline} send={send} /></div></div>;
+    <div className="ask">{above && msgs.length>0 && <button type="button" className="jump-last" onClick={toEnd} aria-label={t('انتقل إلى آخر رسالة','Jump to latest message')}>↓</button>}{!compact && suggestions}<ChatInput key={scope} scope={scope} busy={busy} offline={session.offline} send={send} /></div></div>;
 }
