@@ -3,6 +3,31 @@ import assert from 'node:assert/strict';
 const server = await serve(), browser = await launch(), failed = [];
 let count = 0;
 try {
+  // Simulate a first visit without the pre-seeded ID used by the other scenarios.
+  const guest = await browser.newPage({
+    viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce',
+  });
+  try {
+    guest.setDefaultTimeout(5500);
+    await guest.route(/fonts\.(googleapis|gstatic)/, r => r.abort());
+    await guest.goto(URL0 + '#v-chat');
+    const field = guest.locator('#cq');
+    await field.fill('عروض بيتزا بحدود ٨٠ شيكل');
+    await field.press('Enter');
+    const memory = guest.locator('.agent-memory');
+    await memory.waitFor();
+    await guest.reload();
+    await memory.waitFor();
+    assert.match(await memory.innerText(), /80/);
+    await field.fill('ميزانيتي ٥٠');
+    await field.press('Enter');
+    assert.match(await guest.locator('.agent-minimum').innerText(), /69/);
+    assert.match(await memory.innerText(), /50/);
+    count++;
+    console.log('ok new guest retains context after reload');
+  } finally {
+    await guest.context().close();
+  }
   for (const lang of ['ar', 'en']) {
     const ar = lang === 'ar', t = (a, b) => ar ? a : b;
     async function check(name, run, path = 'v-chat', userId = null) {

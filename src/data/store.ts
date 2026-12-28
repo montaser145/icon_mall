@@ -12,9 +12,12 @@ const saved = repository?.load() ?? null;
 let db: DB = saved ?? seed();
 if (!saved && repository?.recovery == null) repository?.save(db);
 const read = (k: string, s: Storage) => { try { return JSON.parse(s.getItem(k) ?? '{}') as Partial<Session>; } catch { return {}; } };
+const initialSession = inBrowser
+  ? { ...read('icon-ai.device', localStorage), ...read('icon-ai.session', sessionStorage) }
+  : {};
 let session: Session = {
   userId: null, visitorId: `v${Math.random().toString(36).slice(2, 8)}`, mallId: 'm1', lang: 'ar', offline: false, slow: false, expired: false, next: '', demo: false, ro: null,
-  ...(inBrowser ? { ...read('icon-ai.device', localStorage), ...read('icon-ai.session', sessionStorage) } : {}),
+  ...initialSession,
 };
 setLangValue(session.lang);
 let version = 0;
@@ -36,6 +39,10 @@ export const setSession = (p: Partial<Session>) => {
   } catch { /* لا يلزم */ }
   emit();
 };
+// First-time visitors can start chatting without ever changing a setting.
+// Save the anonymous ID before their first reload, using the existing device allowlist.
+if (inBrowser && !initialSession.visitorId) setSession({});
+
 export const commit = (next: DB) => { db = next; repository?.save(db); emit(); };
 export const resetDB = () => { repository?.clear(); commit(seed()); setSession({ expired: false, offline: false, slow: false }); };
 export const useApp = () => {
