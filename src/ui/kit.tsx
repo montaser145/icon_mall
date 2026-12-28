@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import { getSession, useApp } from '../data/store';
 import { AppError, call } from '../data/tx';
 import type { Txt } from '../domain/types';
-import { norm, t } from '../i18n';
+import { norm, t, day, getLang } from '../i18n';
 import { Art, ART_KEYS, Icon, isPhoto } from './art';
 
 export { back, go, route, useKept, useRoute } from './nav';
@@ -141,9 +141,31 @@ export function Load({ children }: { children: ReactNode }) {
   useEffect(() => { if (!ready) { const x = setTimeout(() => set(true), 1100); return () => clearTimeout(x); } }, [ready]);
   return ready ? <>{children}</> : <div className="body" role="status" aria-label={t('جارٍ التحميل', 'Loading')}><div className="sk" style={{ height: 104 }} />{[1, 2, 3, 4].map((i) => <div key={i} className="sk" style={{ height: 46, width: `${100 - i * 9}%` }} />)}</div>;
 }
-export const Stat = ({ v, label, to, hot, small }: { v: ReactNode; label: string; to?: string; hot?: boolean; small?: string }) => { const c = <><b className="n">{v}</b><span>{label}{small && <><br /><small>{small}</small></>}</span></>; return to ? <button type="button" className={`stat ${hot ? 'hot' : ''}`} onClick={() => go(to)}>{c}</button> : <div className={`stat ${hot ? 'hot' : ''}`}>{c}</div>; };
+/** المقارنة بكلام مفهوم: نسبة للأرقام الكبيرة، وفرق للصغيرة لأن "100%" من 2 إلى 4 تضلّل */
+export const trend = (a: number, b: number): { dir: 'up' | 'down' | 'same'; text: string } | null => {
+  if (!a && !b) return null;
+  if (a === b) return { dir: 'same', text: t('مثل الفترة السابقة', 'Same as before') };
+  const up = a > b, gap = Math.abs(a - b);
+  if (!b) return { dir: 'up', text: t('لا شيء في الفترة السابقة', 'Nothing in the period before') };
+  const v = Math.max(a, b) < 20 ? gap.toLocaleString('en-US', { maximumFractionDigits: 1 }) : `${Math.max(1, Math.round((gap / b) * 100)).toLocaleString('en-US')}%`;
+  return { dir: up ? 'up' : 'down', text: t(`${up ? 'أكثر' : 'أقل'} بـ${v} من قبل`, `${v} ${up ? 'more' : 'less'} than before`) };
+};
+export const Trend = ({ vs }: { vs: [number, number] }) => { const x = trend(...vs); return x && <small className="trend" data-dir={x.dir}>{x.dir !== 'same' && <svg width="10" height="9" viewBox="0 0 10 9" aria-hidden="true"><path d={x.dir === 'up' ? 'M5 0l5 9H0z' : 'M5 9L0 0h10z'} fill="currentColor" /></svg>}{x.text}</small>; };
+export const Stat = ({ v, label, to, hot, small, vs }: { v: ReactNode; label: string; to?: string; hot?: boolean; small?: string; /** هذه الفترة، والتي قبلها */ vs?: [number, number] }) => { const c = <><b className="n">{v}</b><span>{label}{small && <><br /><small>{small}</small></>}{vs && <Trend vs={vs} />}</span></>; return to ? <button type="button" className={`stat ${hot ? 'hot' : ''}`} onClick={() => go(to)}>{c}</button> : <div className={`stat ${hot ? 'hot' : ''}`}>{c}</div>; };
 export const Bars = ({ rows, empty }: { rows: [string, number, string?][]; empty?: string }) => { const m = Math.max(1, ...rows.map((r) => r[1])); return rows.length ? <div>{rows.map(([l, x, s]) => <div className="bar" key={l}><span>{l}</span><i style={{ width: `${Math.max(1, (x / m) * 100)}%` }} /><b className="n">{s ?? x.toLocaleString('en-US')}</b></div>)}</div> : <p className="mute">{empty ?? t('لا بيانات في هذه الفترة', 'No data in this period')}</p>; };
-export const Days = ({ data, label }: { data: [string, number][]; label: string }) => { const m = Math.max(1, ...data.map((d) => d[1])), top = data.findIndex((d) => d[1] === m); return <figure><div className="days" role="img" aria-label={label}>{data.map((d, i) => <i key={d[0]} title={`${d[0]}: ${d[1]}`} className={i === top ? 'hi' : ''} style={{ height: `${(d[1] / m) * 100}%` }} />)}</div><figcaption className="row between mute ltr" style={{ marginTop: 6 }}><span>{data[0]?.[0]}</span><span>{data.at(-1)?.[0]}</span></figcaption></figure>; };
+/** رسم يومي: الأقدم أول القراءة، والمس أي يوم لترى رقمه. الخط هو الفترة السابقة */
+export function Days({ data, label, prev }: { data: [string, number][]; label: string; prev?: [string, number][] }) {
+  const [at, setAt] = useState(-1), k = data.length, old = prev?.some((x) => x[1] > 0) ? prev.slice(0, k) : undefined, m = Math.max(...data.map((x) => x[1]), ...(old ?? []).map((x) => x[1])) || 1, best = Math.max(...data.map((x) => x[1])), top = best > 0 ? data.findIndex((x) => x[1] === best) : -1;
+  const num_ = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 3 }), dy = (s: string) => day(fromLocal(s)), i = Math.min(at, k - 1), sum = (l: [string, number][]) => num_(l.reduce((a, x) => a + x[1], 0));
+  const pick = (e: React.PointerEvent<HTMLElement>) => { const b = e.currentTarget.getBoundingClientRect(), x = (e.clientX - b.left) / b.width, f = getComputedStyle(e.currentTarget).direction === 'rtl' ? 1 - x : x; setAt(Math.max(0, Math.min(k - 1, Math.floor(f * k)))); };
+  const key = (e: React.KeyboardEvent) => { const rtl = getLang() === 'ar', step = { ArrowRight: rtl ? -1 : 1, ArrowLeft: rtl ? 1 : -1 }[e.key]; if (step) { e.preventDefault(); setAt(Math.max(0, Math.min(k - 1, i < 0 ? k - 1 : i + step))); } if (e.key === 'Escape' && i >= 0) { e.stopPropagation(); setAt(-1); } };
+  if (!k) return null;
+  return <figure><div className="days" role="img" tabIndex={0} aria-label={`${label}${t('، المجموع ', ', total ')}${sum(data)}${top >= 0 ? t(`، الأعلى ${dy(data[top][0])} وفيه ${num_(best)}`, `, highest ${dy(data[top][0])} with ${num_(best)}`) : ''}${old ? t(`، والفترة السابقة ${sum(old)}`, `, period before ${sum(old)}`) : ''}`} onPointerMove={pick} onPointerDown={pick} onPointerLeave={(e) => e.pointerType === 'mouse' && setAt(-1)} onKeyDown={key} onBlur={() => setAt(-1)}>
+    {data.map((x, j) => <i key={x[0]} title={`${dy(x[0])}: ${x[1]}`} className={`${j === top ? 'hi' : ''} ${j === i ? 'on' : ''}`} style={{ height: `${(x[1] / m) * 100}%`, animationDelay: `${Math.min(j, 30) * 8}ms` }} />)}
+    {old && k > 1 && <svg viewBox={`0 0 ${k} 100`} preserveAspectRatio="none" aria-hidden="true"><polyline points={old.map((x, j) => `${j + 0.5},${100 - (x[1] / m) * 100}`).join(' ')} /></svg>}</div>
+    <figcaption className="days-foot mute"><span>{dy(data[0][0])}</span><b role="status">{i >= 0 && <>{dy(data[i][0])}{t(': ', ': ')}<bdi className="n">{num_(data[i][1])}</bdi>{old?.[i] && <span>{t('، وقبلها ', ', before ')}<bdi className="n">{num_(old[i][1])}</bdi></span>}</>}</b><span>{k > 1 && dy(data[k - 1][0])}</span></figcaption>
+    {old && <p className="days-key mute"><svg width="26" height="8" aria-hidden="true"><path d="M0 4h26" /></svg>{t('الخط: الفترة السابقة', 'Line: the period before')}</p>}</figure>;
+}
 export const Meter = ({ ratio, mark }: { ratio: number; mark?: number }) => <div className="meter" role="meter" aria-label={t('نسبة الصرف من الحد', 'Share of limit spent')} aria-valuenow={Math.round(ratio * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${Math.min(100, ratio * 100)}%` }} />{mark !== undefined && <u style={{ insetInlineStart: `${mark}%` }} />}</div>;
 
 /* ---------- الجدول ---------- */

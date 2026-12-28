@@ -6,6 +6,7 @@ import { admin, queueOf, type ReviewKind, type StoreInput } from '../data/servic
 import { useApp } from '../data/store';
 import { d, date, ils, left, n, num, t, when } from '../i18n';
 import { Art, ART_KEYS, litOf, MallModel, ShopFront } from '../ui/art';
+import { moving } from '../ui/nav';
 import { act, artName, ask, Badge, Bars, bi, blank, Btn, Days, Empty, go, Grid, Meter, opts, Page, Stat, Tabs, ui, useMall, type V } from '../ui/kit';
 import { Life, lifeName, LIFES, offerTag, StoreBadge, storeStName, SubBadge, subName } from '../ui/labels';
 import { actName, AuditList, entName } from './audit';
@@ -23,7 +24,7 @@ export const sName = (db: ReturnType<typeof useApp>['db'], id: string) => n(db.s
 
 export function AdminHome() {
   const { db, mall, stores, q, now, budget, in_, cats, floors, can } = useM();
-  const shown = stores.filter((s) => s.status === 'active'), pro = shown.filter((s) => isPro(db, s.id, now)), offers = visibleOffers(db, mall.id, now), from = dayKey(now - 6 * DAY), to = dayKey(now), kept = stores.filter((s) => s.status !== 'archived').length;
+  const shown = stores.filter((s) => s.status === 'active'), pro = shown.filter((s) => isPro(db, s.id, now)), offers = visibleOffers(db, mall.id, now), from = dayKey(now - 6 * DAY), to = dayKey(now), pf = dayKey(now - 13 * DAY), pt = dayKey(now - 7 * DAY), asked = (a: number, b: number) => in_(db.usage).filter((u) => u.at > now - a * DAY && u.at <= now - b * DAY).reduce((x, u) => x + u.n, 0), paid = (a: number, b: number) => in_(db.payments).filter((p) => p.at > now - a * DAY && p.at <= now - b * DAY).reduce((x, p) => x + p.amount, 0), kept = stores.filter((s) => s.status !== 'archived').length;
   const soon = pro.filter((s) => subOf(db, s.id)!.end - now < 10 * DAY), due = in_(db.invoices).reduce((a, i) => a + dueOf(db, i), 0), month = in_(db.payments).filter((p) => p.at > now - 30 * DAY).reduce((a, p) => a + p.amount, 0), qr = in_(db.qrs).map((x) => x.id), lvl = (id: string) => floors.find((f) => f.id === id)?.level ?? 0;
   const [selection, setSelection] = useState('');
   const index = Math.max(0, q.findIndex(item => `${item.kind}:${item.id}` === selection));
@@ -62,10 +63,10 @@ export function AdminHome() {
         <Stat v={pro.length} label={t('مشتركًا', 'subscribed')} small={t(`${shown.length - pro.length} مجاني`, `${shown.length - pro.length} free`)} to={L('stores', 'admin-stores-is-pro')} />
         <Stat hot={soon.length > 0} v={soon.length} label={t('ينتهي اشتراكهم قريبًا', 'expiring soon')} to={L('subs', 'admin-subs-is-soon')} />
         <Stat hot={due > 0} v={num(due)} label={t('شيكل غير مدفوعة', 'ILS outstanding')} to={L('finance', 'admin-finance-is-due')} />
-        <Stat v={num(month)} label={t('شيكل قبضناها، 30 يومًا', 'ILS collected, 30 days')} to={L('finance', 'admin-finance-payments')} />
+        <Stat v={num(month)} vs={[month, paid(60, 30)]} label={t('شيكل قبضناها، 30 يومًا', 'ILS collected, 30 days')} to={L('finance', 'admin-finance-payments')} />
         <Stat v={offers.length} label={t('عرضًا يراه الزوار', 'offers visitors can see')} to={L('content', 'admin-content-is-visible')} />
-        <Stat v={num(sumStat(db.stats, 'scan', qr, from, to))} label={t('مسحة رمز، 7 أيام', 'QR scans, 7 days')} to={L('structure', 'admin-structure-qrs')} />
-        <Stat v={num(in_(db.usage).filter((u) => u.at > now - 7 * DAY).reduce((a, u) => a + u.n, 0))} label={t('سؤالًا للمساعد، 7 أيام', 'assistant questions, 7 days')} to={L('convs', 'admin-convs')} />
+        <Stat vs={[sumStat(db.stats, 'scan', qr, from, to), sumStat(db.stats, 'scan', qr, pf, pt)]} v={num(sumStat(db.stats, 'scan', qr, from, to))} label={t('مسحة رمز، 7 أيام', 'QR scans, 7 days')} to={L('structure', 'admin-structure-qrs')} />
+        <Stat vs={[asked(7, 0), asked(14, 7)]} v={num(asked(7, 0))} label={t('سؤالًا للمساعد، 7 أيام', 'assistant questions, 7 days')} to={L('convs', 'admin-convs')} />
       </div></div>
       <section className="mall-figure">
         <h2>{t('المحلات في المول', 'Stores in the mall')}</h2>
@@ -105,7 +106,7 @@ export function AdminStore({ id }: { id: string }) {
   const m = useM(), { db, now, floors, plans, can } = m, s = m.stores.find((x) => x.id === id), [tab, setTab] = useState<'main' | 'money' | 'perf' | 'log'>('main'), crumbs: [string, string][] = [['admin-stores', t('المحلات', 'Stores')]];
   if (!s) return <Page title={t('المحل غير موجود', 'Store not found')} crumbs={crumbs}><Empty title={t('قد يكون من مول آخر', 'It may belong to another mall')} action={<Btn onClick={() => go('admin-stores')}>{t('كل المحلات', 'All stores')}</Btn>} /></Page>;
   const sub = subOf(db, id), st = subState(sub, now), pro = isPro(db, id, now), own = db.users.find((u) => u.id === s.ownerId), offers = db.offers.filter((o) => o.storeId === id), prods = db.products.filter((p) => p.storeId === id), ids = offers.map((o) => o.id), from = dayKey(now - 29 * DAY), to = dayKey(now), floor = n(floors.find((f) => f.id === s.floorId)?.name);
-  const ent = new Set([id, sub?.id, ...ids, ...prods.map((p) => p.id), ...db.invoices.filter((i) => i.storeId === id).map((i) => i.id)]), S = (k: Parameters<typeof sumStat>[1], r: string[], l: string) => <Stat v={num(sumStat(db.stats, k, r, from, to))} label={l} />;
+  const ent = new Set([id, sub?.id, ...ids, ...prods.map((p) => p.id), ...db.invoices.filter((i) => i.storeId === id).map((i) => i.id)]), S = (k: Parameters<typeof sumStat>[1], r: string[], l: string) => <Stat v={num(sumStat(db.stats, k, r, from, to))} vs={[sumStat(db.stats, k, r, from, to), sumStat(db.stats, k, r, dayKey(now - 59 * DAY), dayKey(now - 30 * DAY))]} label={l} />;
   return <Page title={n(s.name)} crumbs={crumbs} sub={<span className="row"><StoreBadge s={s.status} /><SubBadge s={st} />{floor}{t('، محل ', ', unit ')}{s.unit}</span>} actions={<><Btn disabled={s.status !== 'active'} why={t('المحل غير ظاهر للزوار الآن', 'This store is not visible to visitors now')} onClick={() => ui.show(t('كما يراه الزائر', 'As visitors see it'), <StorePeek id={id} />, { wide: true })}>{t('شاهد كزائر', 'View as visitor')}</Btn><Btn onClick={() => storeForm(m, s)}>{t('عدّل', 'Edit')}</Btn>{s.status === 'pending' ? <Btn kind="main" onClick={() => review('registration', id)}>{t('راجع الطلب', 'Review')}</Btn> : s.status === 'active' ? <><Btn onClick={() => setStatus(s, 'suspended')}>{t('أخفِه', 'Hide')}</Btn><Btn onClick={() => setStatus(s, 'archived')}>{t('أرشفه', 'Archive')}</Btn></> : <Btn kind="main" onClick={() => setStatus(s, 'active')}>{t('أظهره', 'Make visible')}</Btn>}</>}>
     <Tabs label={t('أقسام المحل', 'Store sections')} value={tab} set={setTab} items={[['main', t('البيانات', 'Details')], ['money', t('الاشتراك والمال', 'Subscription & money')], ['perf', t('الأداء', 'Performance')], ['log', t('السجل', 'History')]]} />
     {tab === 'main' && <div className="two"><div className="cols">
@@ -114,7 +115,7 @@ export function AdminStore({ id }: { id: string }) {
       <div className="card col"><h2>{t('المحتوى', 'Content')}</h2><p>{t(`${prods.length} منتجات، ${offers.length} عروض`, `${prods.length} products, ${offers.length} offers`)}</p><p className="mute">{n(s.desc) || t('بلا وصف', 'No description')}</p></div></div>
       <div className="tint"><p className="mute">{t('كما يراه الزائر الآن', 'As visitors see it now')}</p><h2>{n(s.name)}</h2>{pro ? <><p>{n(s.desc)}</p><ShopFront name={n(s.name)} color={s.color} items={prods.map((p) => p.image)} /></> : <p>{floor}. {t('الاسم والموقع فقط.', 'Name and location only.')}</p>}</div></div>}
     {tab === 'money' && <><SubPanel storeId={id} /><section><div className="row between" style={{ marginBottom: 12 }}><h2>{t('الفواتير', 'Invoices')}</h2><Btn sm onClick={() => ui.show(t('كشف الحساب', 'Statement'), <Statement storeId={id} />, { wide: true })}>{t('كشف الحساب', 'Account statement')}</Btn></div><Invoices storeId={id} /></section></>}
-    {tab === 'perf' && <><div className="stats">{S('visit', [id], t('زيارة للصفحة، 30 يومًا', 'profile visits, 30 days'))}{S('ai', [id], t('اقتراحًا من المساعد', 'AI recommendations'))}{S('claim', ids, t('كوبونًا أُخذ', 'claimed'))}{S('redeem', ids, t('كوبونًا استُخدم', 'redeemed'))}</div><Days label={t('زيارات المحل', 'Store visits')} data={daily(db.stats, 'visit', [id], from, to)} /></>}
+    {tab === 'perf' && <><div className="stats">{S('visit', [id], t('زيارة للصفحة، 30 يومًا', 'profile visits, 30 days'))}{S('ai', [id], t('اقتراحًا من المساعد', 'AI recommendations'))}{S('claim', ids, t('كوبونًا أُخذ', 'claimed'))}{S('redeem', ids, t('كوبونًا استُخدم', 'redeemed'))}</div><Days label={t('زيارات المحل', 'Store visits')} data={daily(db.stats, 'visit', [id], from, to)} prev={daily(db.stats, 'visit', [id], dayKey(now - 59 * DAY), dayKey(now - 30 * DAY))} /></>}
     {tab === 'log' && <AuditList rows={db.audit.filter((a) => ent.has(a.entityId))} />}</Page>;
 }
 
@@ -147,7 +148,7 @@ function Review({ kind, id }: { kind: ReviewKind; id: string }) {
             : kind === 'registration' ? <dl className="kv"><dt>{t('الهاتف', 'Phone')}</dt><dd className="ltr">{store.phone}</dd><dt>{t('الموقع', 'Location')}</dt><dd>{fl(store.floorId)} {store.unit}</dd><dt>{t('الوصف', 'Description')}</dt><dd>{n(store.desc)}</dd></dl> : null}
       {prod && prod.price !== next.before && <p className="err">{t(`انتبه: سعر المنتج في القائمة ${ils(prod.price)}، والمكتوب ${ils(next.before)}`, `Note: the menu price is ${ils(prod.price)}, but the offer says ${ils(next.before)}`)}</p>}{kind === 'offers' && next.end < now && <p className="err">{t('انتهى موعد هذا العرض.', 'This offer already ended.')}</p>}
       {hist.length > 0 && <details><summary style={{ minHeight: 44 }}>{t('المراجعات السابقة', 'Previous reviews')}</summary>{hist.map((h) => <div key={h.at} className="mute" style={{ marginBottom: 8 }}>{when(h.at)}{t('، ', ', ')}{d(h.by)}: {h.note === 'approved' ? t('موافقة', 'Approved') : d(h.note)}<br />{Object.entries(h.data).map(([k, v]) => `${fn[k] ?? k}: ${show(k, v)}`).join(' · ')}</div>)}</details>}</div></div>
-    <div className="row"><Btn kind="main" onClick={async () => { if (await act(() => { admin.review(kind, id, true); return true; }, t('تمت الموافقة، ووصل التاجر إشعار', 'Approved. The merchant was notified.'))) close(); }}>{t('وافق وانشر', 'Approve and publish')}</Btn>
+    <div className="row"><Btn kind="main" onClick={() => moving(async () => { if (await act(() => { admin.review(kind, id, true); return true; }, t('تمت الموافقة، ووصل التاجر إشعار', 'Approved. The merchant was notified.'))) close(); })}>{t('وافق وانشر', 'Approve and publish')}</Btn>
       <Btn onClick={() => ui.form({ title: t('اطلب تعديلًا', 'Request changes'), initial: { pick: '' }, fields: [{ k: 'pick', label: t('سبب جاهز', 'Common reason'), type: 'select', options: reasons.map((r) => [r, r]) }, { k: 'r', label: t('شو لازم يصلح؟', 'What should be fixed?'), type: 'area', req: true }], onChange: (v, k) => (k === 'pick' && v.pick ? { ...v, r: v.pick } : v), submit: t('أرجعه للتاجر', 'Return to merchant'), done: t('رجع للتاجر مع السبب', 'Returned with your reason'), run: (v) => { admin.review(kind, id, false, String(v.r)); setTimeout(close, 0); } })}>{t('اطلب تعديلًا', 'Request changes')}</Btn>
       <Btn onClick={async () => { if (await ask({ title: t('ترفضه؟', 'Reject?'), reason: t('السبب، يصل للتاجر كما تكتبه', 'Reason, sent to the merchant as written'), yes: t('ارفض', 'Reject') }, (r) => { admin.review(kind, id, false, r); return true; }, t('رُفض، ووصل السبب للتاجر', 'Rejected with your reason'))) close(); }}>{t('ارفض', 'Reject')}</Btn></div></div>;
 }
