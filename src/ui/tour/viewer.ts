@@ -17,6 +17,24 @@ export function createViewer(
   const gallery = m.gallery;
   const section = [new T.Plane(new T.Vector3(0, 0, -1), 8.71)];
   let approach = 1;
+  const pan = new T.Vector2(),
+    basePan = new T.Vector2(),
+    midpoint = new T.Vector2();
+  const cores = navigator.hardwareConcurrency || 4;
+  let ratio = Math.min(devicePixelRatio || 1, cores <= 4 ? 1.55 : 2.25);
+  let visible = true;
+  let slow = 0,
+    frames = 0,
+    last = 0;
+  const ratios = new Map<string, number>();
+  const measure = document.createElement('canvas').getContext('2d');
+  if (measure) measure.font = '600 12px Arial';
+  function radius(text: string) {
+    if (!ratios.has(text))
+      ratios.set(text, Math.min(69, Math.max(23, 17 + (measure?.measureText(text).width ?? text.length * 7) / 2)));
+    return ratios.get(text)!;
+  }
+
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const ray = new T.Raycaster();
   let view: View = { inside: false, level: -1, place: '' },
@@ -35,20 +53,20 @@ export function createViewer(
       h = canvas.clientHeight;
     const used: number[][] = [];
     for (const node of labels.querySelectorAll('button')) {
-      const v = gallery.anchors.get(view.level + ':' + node.textContent)?.clone();
+      const v = gallery.anchors.get(view.level + ':' + node.dataset.key)?.clone();
       node.hidden = true;
       if (!v) continue;
       v.y += view.level * gallery.spacing;
       v.project(iso);
       const x = ((v.x + 1) * w) / 2,
         y = ((1 - v.y) * h) / 2;
-      const width = Math.min(66, 12 + node.textContent.length * 3.3);
+      const width = radius(node.textContent || '');
       if (
         x < width ||
         x > w - width ||
-        y < 16 ||
+        y < 23 ||
         y > h - 77 ||
-        used.some(([cx, cy, r]) => Math.abs(y - cy) < 34 && Math.abs(x - cx) < width + r + 4)
+        used.some(([cx, cy, r]) => Math.abs(y - cy) < 46 && Math.abs(x - cx) < width + r + 4)
       )
         continue;
       used.push([x, y, width]);
@@ -58,7 +76,7 @@ export function createViewer(
     }
   }
   function draw() {
-    if (!active) return;
+    if (!active || !visible || document.hidden || !canvas.clientHeight || !canvas.clientWidth) return;
     const { inside, level, place } = view,
       aspect = canvas.clientWidth / Math.max(canvas.clientHeight, 1),
       all = level < 0;
@@ -117,7 +135,7 @@ export function createViewer(
         if (focus) at.lerp(focus.clone().add(new T.Vector3(0, level * gallery.spacing, 0)), approach);
       }
       const half = (Math.max(width / aspect, (height * h) / (h - 61)) * 0.535) / zoom;
-      iso.setViewOffset(w, h, 0, 26, w, h);
+      iso.setViewOffset(w, h, -pan.x, 26 - pan.y, w, h);
       iso.left = -half * aspect;
       iso.right = half * aspect;
       iso.top = half;
@@ -128,6 +146,12 @@ export function createViewer(
       gl.setClearColor(0, 0);
       gl.render(m.scene, iso);
       if (!all && !place) layoutLabels();
+      const pin = labels.parentElement?.querySelector<HTMLElement>('.tour-pin');
+      if (pin && focus) {
+        const xy = m.marker.position.clone().project(iso);
+        pin.style.left = clamp(((xy.x + 1) * w) / 2, pin.offsetWidth / 2, w - pin.offsetWidth / 2) + 'px';
+        pin.style.bottom = clamp(((1 + xy.y) * h) / 2 + 34, 57, h - 47) + 'px';
+      }
     }
     canvas.dataset.rendered = inside ? 'hall' : view.exterior ? 'exterior' : 'model';
   }
@@ -135,13 +159,15 @@ export function createViewer(
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
     if (!w || !h) return;
-    gl.setPixelRatio(Math.min(Math.max(devicePixelRatio, 1.35), 2.5, Math.sqrt(2100000 / (w * h))));
+    gl.setPixelRatio(Math.min(ratio, Math.sqrt(1800000 / (w * h))));
+    pan.set(0, 0);
     gl.setSize(w, h, false);
     draw();
   }
   function update(next: View) {
     cancelAnimationFrame(raf);
     cancel();
+    pan.set(0, 0);
     const from = eye,
       animate = view.inside && next.inside && view.level >= 0 && next.level >= 0 && !motion.matches;
     const travel = !!next.place && !next.inside && view.place !== next.place && !motion.matches;
@@ -196,6 +222,13 @@ export function createViewer(
   }
   function act(action: string) {
     stopApproach();
+    if (action === 'top' && !view.inside) {
+      pitch = Math.PI / 2 - 0.001;
+      yaw = 0;
+      pan.set(0, 0);
+      draw();
+      return;
+    }
     if (action === 'reset') {
       update(view);
       return;
@@ -213,27 +246,64 @@ export function createViewer(
     const [a, b] = fingers.values();
     return Math.max(1, a.distanceTo(b));
   }
+  function center() {
+    const [a, b] = fingers.values();
+    const r = canvas.getBoundingClientRect();
+    return a
+      .clone()
+      .lerp(b, 0.5)
+      .sub(new T.Vector2(r.left + r.width / 2, r.top + r.height / 2 - 26));
+  }
   function down(e: PointerEvent) {
     stopApproach();
     canvas.setPointerCapture(e.pointerId);
     fingers.set(e.pointerId, new T.Vector2(e.clientX, e.clientY));
     if (fingers.size > 1) {
       distance = gap();
+      midpoint.copy(center());
+      basePan.copy(pan);
+      clearTimeout(tapTimer);
+      lastTap = 0;
       initial = zoom;
       drag = null;
       return;
     }
     drag = { x: e.clientX, y: e.clientY, start: yaw, pitch };
   }
+  function redraw() {
+    if (!paint)
+      paint = requestAnimationFrame((time) => {
+        paint = 0;
+        if (last && time - last < 200) {
+          frames++;
+          if (time - last > 34) slow++;
+          if (frames === 12) {
+            if (slow > 6 && ratio > 1) {
+              ratio = Math.max(1, ratio * 0.78);
+              gl.setPixelRatio(ratio);
+            }
+            frames = slow = 0;
+          }
+        }
+        last = time;
+        draw();
+      });
+  }
   function move(e: PointerEvent) {
+    if (!fingers.has(e.pointerId)) return;
     fingers.get(e.pointerId)?.set(e.clientX, e.clientY);
     if (fingers.size === 2) {
       zoom = clamp((initial * gap()) / distance, 0.75, view.inside ? 2 : 4);
-      if (!paint)
-        paint = requestAnimationFrame(() => {
-          paint = 0;
-          draw();
-        });
+      if (!view.inside) {
+        pan
+          .copy(basePan)
+          .sub(midpoint)
+          .multiplyScalar(zoom / initial)
+          .add(center());
+        pan.x = clamp(pan.x, -canvas.clientWidth * 0.45, canvas.clientWidth * 0.45);
+        pan.y = clamp(pan.y, -canvas.clientHeight * 0.4, canvas.clientHeight * 0.4);
+      }
+      redraw();
       return;
     }
     if (!drag || !e.isPrimary) return;
@@ -246,20 +316,45 @@ export function createViewer(
       yaw = clamp(yaw, -0.48, 0.48);
       pitch = clamp(pitch, -0.26, 0.34);
     }
-    if (!paint)
-      paint = requestAnimationFrame(() => {
-        paint = 0;
-        draw();
-      });
+    redraw();
   }
+  let lastTap = 0,
+    tapTimer = 0;
+  const tapPos = new T.Vector2();
   function up(e: PointerEvent) {
     fingers.delete(e.pointerId);
     if (!drag || !e.isPrimary) return;
     const click = Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5;
     drag = null;
-    if (!click || view.inside) return;
+    if (!click) return;
+    if (e.pointerType === 'touch') {
+      const time = performance.now(),
+        pos = new T.Vector2(e.clientX, e.clientY);
+      clearTimeout(tapTimer);
+      if (lastTap && time - lastTap < 270 && tapPos.distanceTo(pos) < 28) {
+        lastTap = 0;
+        zoom = zoom >= (view.inside ? 1.9 : 3.9) ? 1 : Math.min(zoom * 1.65, view.inside ? 2 : 4);
+        pan.set(0, 0);
+        draw();
+        return;
+      }
+      lastTap = time;
+      tapPos.copy(pos);
+      tapTimer = window.setTimeout(() => {
+        lastTap = 0;
+        pickPoint(e);
+      }, 275);
+      return;
+    }
+    pickPoint(e);
+  }
+  function pickPoint(e: PointerEvent) {
+    if (view.inside || !active || !canvas.clientWidth) return;
     const r = canvas.getBoundingClientRect();
-    ray.setFromCamera(new T.Vector2((2 * (e.clientX - r.left)) / r.width - 1, 1 - (2 * (e.clientY - r.top)) / r.height), iso);
+    ray.setFromCamera(
+      new T.Vector2((2 * (e.clientX - r.left)) / r.width - 1, 1 - (2 * (e.clientY - r.top)) / r.height),
+      iso,
+    );
     if (view.level === -1) {
       if (!view.exterior) {
         const hit = ray.intersectObjects([...gallery.levels, gallery.penthouse], true)[0];
@@ -282,6 +377,8 @@ export function createViewer(
   function cancel() {
     drag = null;
     fingers.clear();
+    clearTimeout(tapTimer);
+    lastTap = 0;
   }
   function lost(e: Event) {
     e.preventDefault();
@@ -289,6 +386,15 @@ export function createViewer(
     cancelAnimationFrame(raf);
     failed();
   }
+  const refresh = () => {
+    if (!document.hidden) draw();
+  };
+  const visibility = new IntersectionObserver(([e]) => {
+    visible = e.isIntersecting;
+    if (visible) draw();
+  });
+  visibility.observe(canvas);
+  document.addEventListener('visibilitychange', refresh);
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   canvas.addEventListener('pointerdown', down);
@@ -304,6 +410,9 @@ export function createViewer(
       active = false;
       cancelAnimationFrame(paint);
       cancelAnimationFrame(raf);
+      cancel();
+      visibility.disconnect();
+      document.removeEventListener('visibilitychange', refresh);
       observer.disconnect();
       canvas.removeEventListener('pointerdown', down);
       canvas.removeEventListener('pointermove', move);

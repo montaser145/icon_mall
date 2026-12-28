@@ -1,3 +1,5 @@
+import {slotFor} from '../ui/tour/tenants';
+import { TourCover } from '../ui/TourCover';
 import { Qr } from '../ui/Qr';
 import { lazy, useContext, useEffect, useRef, useState } from 'react';
 import { matchesText, searchStores, searchTerms } from '../domain/assistant';
@@ -26,11 +28,11 @@ function Directory({ id, startAsk }: { id: string; startAsk: Ask }) {
     <div style={{ margin: '8px 0' }}><Tabs label={t('الطوابق', 'Floors')} value={fl} set={setFl} items={[['', t('كل الطوابق', 'All floors')], ...floors.map((f) => [f.id, n(f.name)] as [string, string])]} /></div>
     <div className="picks" style={{ marginBottom: 14 }}>{cats.filter((c) => !c.parentId).map((c) => <button key={c.id} type="button" className="pick" aria-pressed={cat === c.id} onClick={() => setCat(cat === c.id ? '' : c.id)}>{n(c.name)}</button>)}<button type="button" className="pick" aria-pressed={open} onClick={() => setOpen(!open)}>{t('مفتوح الآن', 'Open now')}</button>{any && <Btn sm kind="text" onClick={() => { setQ(''); setCat(''); setFl(''); setOpen(false); }}>{t('امسح التصفية', 'Clear filters')}</Btn>}</div>
     {list.length ? <><p className="mute" role="status">{t(`عدد المحلات: ${list.length}`, `${list.length} stores`)}</p><div className="lines">{list.map((s) => <StoreLine key={s.id} s={s} />)}</div></> : <Empty title={t('ما لقينا محلًا بهذا الوصف', 'No matching stores')} body={t('جرّب كلمة أقصر، أو اسأل المساعد.', 'Try a shorter word, or ask the assistant.')} action={<Btn kind="dark" onClick={() => startAsk(q)}>{t('اسأل المساعد', 'Ask the assistant')}</Btn>} />}</div>
-    <div style={{ maxWidth: 480, justifySelf: 'center', width: '100%' }}><MallModel lit={any ? litOf(list, lvl) : []} floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1} /></div></div></div>;
+    <div style={{ maxWidth: 480, justifySelf: 'center', width: '100%' }}>{mall.id==='m1'?<TourCover floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1}/>: <MallModel lit={any ? litOf(list, lvl) : []} floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1} />}</div></div></div>;
 }
 function Way({ s }: { s: Store }) {
   const { v, db, mall } = useV(), peek = useContext(Peek), spot = visitorSpot(db, v), from = spot ?? defaultSpot(db, mall.id);
-  return <div className="col"><ol className="steps">{from && legsTo(db, from, !!spot, s).map((l) => <li key={l.text}>{l.text}</li>)}</ol>{!peek && <div className="row"><Btn sm onClick={() => go(`v-way-${s.id}`)}>{t('شوف الطريق على المخطط', 'See the route on the plan')}</Btn><Here /></div>}</div>;
+  return <div className="col">{!peek && slotFor(s) && <Btn sm onClick={()=>go("v-tour-"+s.id)}>{t("شاهد الموقع على المجسّم","Show in 3D")}</Btn>}<ol className="steps">{from && legsTo(db, from, !!spot, s).map((l) => <li key={l.text}>{l.text}</li>)}</ol>{!peek && <div className="row"><Btn sm onClick={() => go(`v-way-${s.id}`)}>{t('شوف الطريق على المخطط', 'See the route on the plan')}</Btn><Here /></div>}</div>;
 }
 function StorePage({ id }: { id: string }) {
   const peek = useContext(Peek);
@@ -276,7 +278,7 @@ const Tour = lazy(() => import('../ui/tour/MallTour'));
 const pages = { offers: Offers, offer: OfferPage, stores: Directory, store: StorePage, coupons: Coupons, saved: Saved, info: Info, product: ProductPage, event: EventPage, way: WayPage, history: History, settings: Settings };
 export default function VisitorPages({ page, id, startAsk, fallback }: { page: string; id: string; startAsk: Ask; fallback: React.ReactNode }) {
   const { mall } = useV();
-  if (page === 'tour' && mall.id === 'm1') return <div className="vw"><Tour exit={() => back('v-stores')} /></div>;
+  if (page === 'tour' && mall.id === 'm1') return <div className="vw"><Tour id={id} exit={() => back('v-stores')} /></div>;
   if (!Object.hasOwn(pages, page)) return fallback;
   const Page = pages[page as keyof typeof pages];
   return <Page id={id} startAsk={startAsk} />;

@@ -24,7 +24,8 @@ export const bannerX = 408 * 8;
 export function banner(w: number, h: number) {
   const g = new PlaneGeometry(w, h),
     uv = g.attributes.uv;
-  for (let j = 0; j < 4; j++) uv.setXY(j, (bannerX + 2 + uv.getX(j) * 508) / 4096, 1 - (1920 + (1 - uv.getY(j)) * 110) / 2048);
+  for (let j = 0; j < 4; j++)
+    uv.setXY(j, (bannerX + 2 + uv.getX(j) * 508) / 4096, 1 - (1920 + (1 - uv.getY(j)) * 110) / 2048);
   return g;
 }
 // Pack signs, merchandise and glass into a single atlas, shared across floors.
@@ -102,7 +103,13 @@ export function storefronts() {
       }
       for (let j = 0; j < 4; j++) {
         const x = 4 + 100 * j;
-        rect(x, 48, 99, 150, '#45637542');
+        const reflection = c.createLinearGradient(x, 48, x + 95, 183);
+        reflection.addColorStop(0, '#a4e1ed72');
+        reflection.addColorStop(0.48, '#4f789d33');
+        reflection.addColorStop(0.51, '#fcf4d745');
+        reflection.addColorStop(0.94, '#24466357');
+        rect(x, 48, 99, 150, reflection);
+        rect(x + 4, 49, 2, 147, '#fff4bd88');
         c.fillStyle = '#e2faff3d';
         c.beginPath();
         c.moveTo(x, 48);

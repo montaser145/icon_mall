@@ -376,3 +376,14 @@ body:has(.offer-sheet[open]){overflow:hidden}
 .compare-item .btn{align-self:end;width:100%;white-space:normal;padding-inline:5px}
 .offer-visual img,.phone-shot img{object-fit:contain;display:block;margin:auto}
 @media(max-width:480px){.compare-pair{gap:9px}.compare-item h3{font-size:1.05rem}}
+
+.tour-cover{display:grid;justify-items:center;align-content:center;width:100%;padding:0;border-radius:24px;gap:3px}
+.tour-cover svg{width:100%;display:block;max-height:400px}
+.tour-cover span{font-size:clamp(12px,3.5vw,17px);font-weight:700;line-height:1.45;background:var(--wine);color:#fff6e9;border-radius:30px;padding:5px 10px}
+.tour-cover bdi{color:var(--yellow)}
+@media(prefers-reduced-motion:no-preference){
+ .tour-lift{animation:tour-ride 5s ease-in-out 2}
+ @keyframes tour-ride{0%,100%{transform:translateY(0)}35%{transform:translateY(calc(98px - var(--cab)))}70%{transform:translateY(calc(311px - var(--cab)))}}
+ .tour-cover svg{transition:transform .3s}
+ .tour-cover:hover svg{transform:translateY(-4px)}
+}

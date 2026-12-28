@@ -1,3 +1,4 @@
+import { askedPlace, tourLink } from '../ui/tour/search';
 /** محاكاة المساعد: يقرأ البيانات المشتركة فقط، ولا يخترع سعرًا ولا محلًا */
 import { both, norm } from '../i18n';
 import { dayKey, isOpen, entitled, remaining } from './rules';
@@ -93,6 +94,12 @@ export function answer(db: DB, a: Ask, now: number): Answer {
   // معرفة راجعتها الإدارة ونشرتها
   const know = db.knowledge.filter((k) => k.mallId === mallId && k.status === 'published').map((k) => ({ k, s: words(k.keywords).filter((w) => q.includes(w)).length + (norm(k.q) === q ? 9 : 0) })).sort((x, y) => y.s - x.s)[0];
   if (know && know.s >= 2) return out({ text: N(know.k.a), source: know.k.id });
+  const directPlan = mallId==='m1' && !at && !stores.some(s=>q.includes(norm(s.name.ar)) || q.includes(norm(s.name.en))) ? askedPlace(a.q) : undefined;
+  if(directPlan){
+    const {level,place}=directPlan;
+    const floor=L(['الأرضي','الأول','الثاني','الثالث','الرابع','الخامس'][level],['Ground','First','Second','Third','Fourth','Fifth'][level]);
+    return out({source:tourLink(level,place), text:L(place+' في الطابق '+floor+' حسب المخطط التجريبي.', place+' · '+floor+' floor on the demo plan.')});
+  }
   const fac = FAC.find(([, w]) => has(q, w));
   if (fac) {
     const list = db.facilities.filter((f) => f.mallId === mallId && f.type === fac[0] && f.active).sort((x, y) => (from ? distance(db, from, { floorId: x.floorId, unit: 0 }) - distance(db, from, { floorId: y.floorId, unit: 0 }) : 0));

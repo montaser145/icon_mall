@@ -1,3 +1,4 @@
+import { unitKey } from './tenants';
 import * as T from 'three';
 import { outlines } from './outlines';
 import { banner, labels } from './textures';
@@ -143,12 +144,13 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
           : u.name === 'KOTON'
             ? '#32202d'
             : colors[(5 * i + 4 * k + Math.floor(i / 3)) % colors.length];
-      if (u.name) {
+      const key = unitKey(k, i, u.name);
+      if (key) {
         const hit = new T.Mesh(volume(p, h + 0.22), hitMat);
-        hit.userData = { name: u.name, level: k };
+        hit.userData = { name: key, level: k };
         level.add(hit);
         picks.push(hit);
-        anchors.set(k + ':' + u.name, new T.Vector3(c.x, h + 0.43, c.y));
+        anchors.set(k + ':' + key, new T.Vector3(c.x, h + 0.43, c.y));
       }
       if (u.kind === 3) {
         slab(p, 0, 0.62, '#d69f71');
@@ -161,12 +163,15 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
               block(c.x - 4.68 + j * 0.55, 0.76 + j * 0.12, z, 0.55, 0.34, 1.78, j % 2 ? '#384551' : '#506069');
             for (const v of [z - 0.86, z + 0.86]) {
               quad([c.x - 5, 0.76, v], [c.x - 5, 1.66, v], [c.x + 5, 3.82, v], [c.x + 5, 2.92, v], '#87b9c3');
+              rod([c.x - 5, 1.52, v], [c.x + 5, 3.68, v], 0.047, '#fff0b4', 'light');
               rod([c.x - 5, 1.66, v], [c.x + 5, 3.82, v], 0.12, wine);
             }
           }
         }
         continue;
       }
+      const box = new T.Box2().setFromPoints(p);
+      shadow(c.x, c.y, (box.max.x - box.min.x) * 1.75, (box.max.y - box.min.y) * 1.65);
       slab(p, 0, h, color);
       p.forEach((a, j) => {
         const b = p[(j + 1) % p.length],
@@ -189,8 +194,22 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
             const l = (len * v) / n,
               r = (len * (v + 1)) / n,
               col = v % 2 ? white : color;
-            quad(pos(l, h - 1.14, 0.04), pos(r, h - 1.14, 0.04), pos(r, h - 1.64, 0.83), pos(l, h - 1.64, 0.83), col, 'light');
-            quad(pos(l, h - 1.64, 0.83), pos(r, h - 1.64, 0.83), pos(r, h - 1.97, 0.83), pos(l, h - 1.97, 0.83), col, 'stone');
+            quad(
+              pos(l, h - 1.14, 0.04),
+              pos(r, h - 1.14, 0.04),
+              pos(r, h - 1.64, 0.83),
+              pos(l, h - 1.64, 0.83),
+              col,
+              'light',
+            );
+            quad(
+              pos(l, h - 1.64, 0.83),
+              pos(r, h - 1.64, 0.83),
+              pos(r, h - 1.97, 0.83),
+              pos(l, h - 1.97, 0.83),
+              col,
+              'stone',
+            );
           }
         }
       });
@@ -216,10 +235,25 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
             [-0.85, 0],
             [0, 0.85],
             [0, -0.85],
-          ].some(([dx, dz]) => !contains(base, v.x + dx, v.y + dz) || footprints.some((p) => contains(p, v.x + dx, v.y + dz)))
+          ].some(
+            ([dx, dz]) => !contains(base, v.x + dx, v.y + dz) || footprints.some((p) => contains(p, v.x + dx, v.y + dz)),
+          )
         )
           continue;
-        plant(v.x, v.y, 1.52 + 0.27 * Math.cos(x + y));
+        if (trees.length % 5 === 1) {
+          shadow(v.x, v.y, 2.9, 1.4);
+          for (const d of [-0.72, 0.72]) block(v.x + d, 0.28, v.y, 0.16, 0.56, 0.62, wine);
+          for (const d of [-0.24, 0, 0.24]) block(v.x, 0.59, v.y + d, 1.95, 0.14, 0.2, '#c58553');
+        } else if (trees.length % 4 === 2) {
+          shadow(v.x, v.y, 1.55, 1);
+          for (const d of [-1, 1]) {
+            rod([v.x + d * 0.1, 0.76, v.y], [v.x + d * 0.16, 0.06, v.y + d * 0.09], 0.084, wine);
+            rod([v.x + d * 0.19, 1.17, v.y], [v.x + d * 0.3, 0.8, v.y], 0.074, '#b5714d');
+          }
+          add(new T.CylinderGeometry(0.2, 0.25, 0.64, 7).translate(v.x, 1, v.y), k % 2 ? '#297b74' : '#a92b40');
+          add(new T.IcosahedronGeometry(0.19, 1).translate(v.x, 1.54, v.y), '#bb7750');
+          add(new T.SphereGeometry(0.2, 8, 4, 0, Math.PI * 2, 0, 1.45).translate(v.x, 1.57, v.y), '#472433');
+        } else plant(v.x, v.y, 1.52 + 0.27 * Math.cos(x + y));
         trees.push(v);
       }
     finish();

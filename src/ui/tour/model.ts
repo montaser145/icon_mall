@@ -147,7 +147,10 @@ export function buildMall() {
       h = kiosk ? 2.52 : 4.16,
       w = width - 0.17,
       d = depth - 0.14;
-    const pos = (u: number, v: number) => [x + u * Math.cos(yaw) + v * Math.sin(yaw), z - u * Math.sin(yaw) + v * Math.cos(yaw)];
+    const pos = (u: number, v: number) => [
+      x + u * Math.cos(yaw) + v * Math.sin(yaw),
+      z - u * Math.sin(yaw) + v * Math.cos(yaw),
+    ];
     const slab = (y: number, sw: number, sh: number, sd: number, color: string) =>
       block(x, y, z, sw, sh, sd, color, 'stone', yaw);
     shadow(x, z, Math.abs(Math.cos(yaw)) > 0.5 ? w * 1.42 : d * 1.6, Math.abs(Math.cos(yaw)) > 0.5 ? d * 1.65 : w * 1.4);
@@ -286,6 +289,7 @@ export function buildMall() {
     for (const x of [-1.85, 0, 1.85]) {
       block(x, 1.55, -7.67, 1.63, 3, 0.15, '#99bac1');
       block(x, 1.55, -7.56, 0.05, 3, 0.08, '#344659');
+      for (const s of [-1, 1]) block(x + s * 0.76, 1.55, -7.56, 0.045, 3, 0.03, '#ffe7aa', 'light');
       block(x, 3.16, -7.54, 1.62, 0.07, 0.08, '#ffd472', 'light');
     }
     // A shared landing spans the incoming and outgoing flights on each side.
@@ -340,7 +344,13 @@ export function buildMall() {
       );
       for (const sign of [-1, 1]) {
         const X = x + sign;
-        quad([X, y, -6.75 * dir], [X, y + 0.97, -6.75 * dir], [X, y + H + 0.97, 6.75 * dir], [X, y + H, 6.75 * dir], '#82bfce');
+        quad(
+          [X, y, -6.75 * dir],
+          [X, y + 0.97, -6.75 * dir],
+          [X, y + H + 0.97, 6.75 * dir],
+          [X, y + H, 6.75 * dir],
+          '#82bfce',
+        );
         quad(
           [X, y - 0.6, -6.75 * dir],
           [X, y, -6.75 * dir],
@@ -506,7 +516,14 @@ export function buildMall() {
       const h = k * 3 + 0.12;
       if (curve(x1) <= h) continue;
       const glass = ['#698592', '#536f82', '#425f72', '#395365'][Math.min(3, Math.floor(k * 0.34 + (j % 7) * 0.24))];
-      quad(ribbon(x1, 16.95, h + 2.85), ribbon(x2, 16.95, h + 2.85), ribbon(x2, 16.95, h), ribbon(x1, 16.95, h), glass, 'stone');
+      quad(
+        ribbon(x1, 16.95, h + 2.85),
+        ribbon(x2, 16.95, h + 2.85),
+        ribbon(x2, 16.95, h),
+        ribbon(x1, 16.95, h),
+        glass,
+        'stone',
+      );
     }
   }
   // Recessed entrance and the canopy.
