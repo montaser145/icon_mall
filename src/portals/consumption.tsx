@@ -1,3 +1,4 @@
+import { dollars, historicalPrice, units } from '../domain/pricing';
 
 import { addMonths, budgetOf, DAY, dayKey, isPro, mallLive, spentSince, startOfMonth } from '../domain/rules';
 import { sponsorSlotOn, visibleOffers } from '../domain/selectors';
@@ -11,7 +12,26 @@ import { Period, usePeriod } from './shared';
 export const Sim = () => <span className="sim">{t('تكلفة محاكاة', 'Simulated cost')}</span>;
 const cents = (v: number) => t(`${num(v, 4)} دولار`, `$${num(v, 4)}`);
 /** جمع استهلاك فترة. كل أرقام الصفحة من هنا */
-export const usageIn = (db: DB, from: number, to: number, mallId = '') => db.usage.filter((u) => u.at >= from && u.at < to && (!mallId || u.mallId === mallId)).reduce((a, u) => ({ n: a.n + u.n, inTok: a.inTok + u.inTok, outTok: a.outTok + u.outTok, cost: a.cost + u.cost, convs: a.convs + u.convs, visitors: a.visitors + u.visitors, blocked: a.blocked + u.blocked }), { n: 0, inTok: 0, outTok: 0, cost: 0, convs: 0, visitors: 0, blocked: 0 });
+export function usageIn(db: DB, from: number, to: number, mallId = '') {
+  const people = new Set<string>(), chats = new Set<string>();
+  let n = 0, inTok = 0, outTok = 0, cost = 0, blocked = 0, visitors = 0, convs = 0;
+  let input = 0, output = 0, unknown = 0;
+  for (const u of db.usage) {
+    if (u.at < from || u.at >= to || (mallId && u.mallId !== mallId)) continue;
+    blocked += u.blocked;
+    if (!u.n) continue;
+    n += u.n; inTok += u.inTok; outTok += u.outTok; cost += units(u.cost);
+    // Historical daily aggregates have no individual IDs.
+    if (u.visitorId) people.add(JSON.stringify([u.mallId, u.visitorId]));
+    else visitors += u.visitors;
+    if (u.conversationId) chats.add(JSON.stringify([u.mallId, u.conversationId]));
+    else convs += u.convs;
+    const charges = historicalPrice(db, u);
+    input += units(charges.inputCost); output += units(charges.outputCost); unknown += units(charges.unknownCost);
+  }
+  return { n, inTok, outTok, blocked, cost: dollars(cost), convs: convs + chats.size, visitors: visitors + people.size,
+    inputCost: dollars(input), outputCost: dollars(output), unknownCost: dollars(unknown) };
+}
 const per = (a: number, b: number) => (b ? a / b : 0);
 type T = 'sum' | 'sim' | 'limits' | 'malls' | 'logs';
 export function Consumption() {
@@ -24,7 +44,8 @@ function Summary() {
   return <><div className="row"><Period p={p} /><div className="f" style={{ width: 200 }}><label htmlFor="cm" className="vh">{t('المول', 'Mall')}</label><select id="cm" className="inp" value={mall} onChange={(e) => setMall(e.target.value)}><option value="">{t('كل المولات', 'All malls')}</option>{db.malls.map((m) => <option key={m.id} value={m.id}>{n(m.name)}</option>)}</select></div></div>
     <div className="stats"><Stat v={num(x.cost, 2)} label={t('دولار، التكلفة', 'US dollars, cost')} /><Stat v={num(x.n)} label={t('سؤالًا', 'questions')} /><Stat v={num(x.inTok / 1000)} label={t('ألف رمز إدخال', 'thousand input tokens')} /><Stat v={num(x.outTok / 1000)} label={t('ألف رمز إخراج', 'thousand output tokens')} /></div>
     <div className="cols"><section><h2 style={{ marginBottom: 12 }}>{t('كم يكلفك الواحد؟', 'Unit cost')}</h2><dl className="kv" style={{ fontSize: 18 }}><dt>{t('السؤال', 'Per question')}</dt><dd>{cents(per(x.cost, x.n))}</dd><dt>{t('المحادثة', 'Per conversation')}</dt><dd>{cents(per(x.cost, x.convs))}</dd><dt>{t('الزائر', 'Per visitor')}</dt><dd>{cents(per(x.cost, x.visitors))}</dd><dt>{t('أسئلة في المحادثة', 'Questions per conversation')}</dt><dd className="n">{num(per(x.n, x.convs), 1)}</dd></dl></section>
-      <section><h2 style={{ marginBottom: 12 }}>{t('أين يذهب المال؟', 'Where the money goes')}</h2>{(() => { const m = db.models.find((y) => y.id === 'fast-a')!, i = (x.inTok * m.inPrice) / 1e6; return <Bars rows={[[t('كتابة الجواب', 'Output'), Math.max(0, x.cost - i), usd(Math.max(0, x.cost - i))], [t('قراءة السؤال والسياق', 'Input'), Math.min(i, x.cost), usd(Math.min(i, x.cost))]]} />; })()}<p className="mute">{t('الجواب الأقصر يوفّر أكثر من السؤال الأقصر.', 'Shorter answers save more than shorter questions.')}</p></section></div>
+      <section><h2 style={{ marginBottom: 12 }}>{t('أين يذهب المال؟', 'Where the money goes')}</h2><Bars rows={[[t('كتابة الجواب', 'Output'), x.outputCost, usd(x.outputCost)], [t('قراءة السؤال والسياق', 'Input'), x.inputCost, usd(x.inputCost)]]} />
+      {x.unknownCost > 0 && <p>{t('تكلفة بلا تسعير محفوظ', 'Unallocated historical cost')} {usd(x.unknownCost)}</p>}<p className="mute">{t('الجواب الأقصر يوفّر أكثر من السؤال الأقصر.', 'Shorter answers save more than shorter questions.')}</p></section></div>
     <section><div className="row between" style={{ marginBottom: 12 }}><h2>{by === 'day' ? t('التكلفة كل يوم', 'Cost per day') : t('التكلفة كل شهر', 'Cost per month')}</h2><div className="picks"><button type="button" className="pick" aria-pressed={by === 'day'} onClick={() => setBy('day')}>{t('يومي', 'Daily')}</button><button type="button" className="pick" aria-pressed={by === 'month'} onClick={() => setBy('month')}>{t('شهري', 'Monthly')}</button></div></div>{by === 'day' ? <Days label={t('دولار كل يوم', 'Dollars per day')} data={data} /> : <Bars rows={data.map(([a, b]) => [a, b, usd(b)])} />}{by === 'month' && <p className="mute">{t('البيانات التجريبية تغطي آخر 60 يومًا، فأقدم شهر قد يكون ناقصًا.', 'Sample data covers the last 60 days, so the oldest month may be partial.')}</p>}</section></>;
 }
 export const estimate = (visitors: number, q: number, inTok: number, outTok: number, m: { inPrice: number; outPrice: number }) => (visitors * q * (inTok * m.inPrice + outTok * m.outPrice)) / 1e6;

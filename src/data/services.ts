@@ -1,3 +1,4 @@
+import { baseTokens, dollars, price, ratesFor, units } from '../domain/pricing';
 /** كل عمليات النظام. الشاشات تستدعي هذه الدوال فقط ولا تلمس البيانات مباشرة. */
 import { answer, searchStores } from '../domain/assistant';
 import { campaignState, sponsorSlotOn, visibleOffers as visible } from '../domain/selectors';
@@ -39,10 +40,26 @@ export const auth = {
 const emptyVisitor = (id: ID, mallId: ID): VisitorState => ({ id, mallId, favStores: [], favProducts: [], favOffers: [], recent: [], convId: null, qrId: null, loc: null, spent: 0 });
 export const visitorOf = () => { const s = getSession(); return getDB().visitors.find((v) => v.id === `${s.visitorId}.${s.mallId}`) ?? emptyVisitor(`${s.visitorId}.${s.mallId}`, s.mallId); };
 const vis = (t: Tx) => { const v = visitorOf(); if (!t.db.visitors.some((x) => x.id === v.id)) t.add('visitors', v); return t.get('visitors', v.id); };
+function enterZone(mallId: ID, zone: string) {
+  const session = getSession();
+  tx(t => {
+    const mall = t.db.malls.find(m => m.id === mallId);
+    if (!mall) return fail('هذا الرابط لمول غير موجود', 'This link points to an unknown mall');
+    if (!mallLive(mall, t.at)) return fail('هذا المول غير متاح', 'This mall is unavailable');
+    const qr = t.db.qrs.find(q => q.mallId === mallId && (q.id === zone || q.zone === zone));
+    if (!zone || !qr || !t.db.floors.some(f => f.id === qr.floorId && f.mallId === mallId))
+      return fail('هذا الرمز لا يخص هذا المول', 'This code does not belong to this mall');
+    if (!qr.enabled) return fail('هذا الرمز متوقف', 'This QR code is disabled');
+    const id = session.visitorId + '.' + mallId;
+    if (!t.db.visitors.some(v => v.id === id)) t.add('visitors', emptyVisitor(id, mallId));
+    t.set('visitors', id, { qrId: qr.id, loc: { kind: 'qr', id: qr.id } });
+    t.stat(mallId, 'scan', qr.id);
+  });
+  if (session.mallId !== mallId) setSession({ mallId });
+}
 export const visitor = {
-  scan(zoneOrId: string) { tx((t) => { const m = getSession().mallId, q = t.db.qrs.find((x) => x.mallId === m && (x.id === zoneOrId || x.zone === zoneOrId)); if (!q) return fail('هذا الرمز لا يخص هذا المول', 'This code does not belong to this mall'); if (!q.enabled) return fail('هذا الرمز متوقف', 'This QR code is disabled'); const v = vis(t); t.set('visitors', v.id, { qrId: q.id, loc: { kind: 'qr', id: q.id } }); t.stat(m, 'scan', q.id); }); },
-  /** رابط رمز QR: يختار المول أولًا، ثم المكان */
-  enter(mallId: ID, zone: string) { if (!getDB().malls.some((m) => m.id === mallId)) fail('هذا الرابط لمول غير موجود', 'This link points to an unknown mall'); setSession({ mallId }); visitor.scan(zone); },
+  scan(zoneOrId: string) { enterZone(getSession().mallId, zoneOrId); },
+  enter: enterZone,
   locate(loc: Loc | null) { tx((t) => { t.set('visitors', vis(t).id, { loc }); }); },
   open(kind: 'store' | 'offer', id: ID) { if (getSession().ro) return; tx((t) => { const v = vis(t); t.set('visitors', v.id, { recent: [{ kind, id }, ...v.recent.filter((r) => r.id !== id)].slice(0, 6) }); t.stat(v.mallId, kind === 'store' ? 'visit' : 'view', id); }); },
   favorite(kind: 'favStores' | 'favProducts' | 'favOffers', id: ID) { return tx((t) => { const v = vis(t), on = !v[kind].includes(id); t.set('visitors', v.id, { [kind]: on ? [id, ...v[kind]] : v[kind].filter((x) => x !== id) }); return on; }); },
@@ -61,28 +78,36 @@ export const visitor = {
   failMsg(id: ID) { tx((t) => { const c = t.get('convs', vis(t).convId!); t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true } : m)) }); }); },
   reply(text: string) {
     tx((t) => {
-      const v = vis(t), s = getSession(), c = t.get('convs', v.convId!), mall = t.get('malls', v.mallId), cfg = t.db.ai.find((a) => a.mallId === v.mallId)!, first = !c.msgs.some((m) => !m.me);
-      const b = budgetOf(t.db, mall, cfg, t.at, v.spent), en = s.lang === 'en', p = t.db.platform;
+      const v = vis(t), s = getSession(), c = t.get('convs', v.convId!), mall = t.get('malls', v.mallId), cfg = t.db.ai.find((a) => a.mallId === v.mallId)!, first = !c.msgs.some(m => !m.me && m.cost > 0);
+      const en = s.lang === 'en', p = t.db.platform, rates = ratesFor(t.db);
       const say = (m: Partial<Msg>) => t.set('convs', c.id, { msgs: [...t.get('convs', c.id).msgs, { id: t.id('ms'), me: false, text: '', at: t.at, cards: [], steps: [], chips: [], cost: 0, ...m }] });
       const log = (status: 'ok' | 'fallback' | 'blocked' | 'failed', model = '', inTok = 0, outTok = 0, cost = 0) => {
         const ok = status === 'ok' || status === 'fallback', n = ok ? 1 : 0;
         t.add('logs', { id: t.id('lg'), mallId: v.mallId, at: t.at, model, inTok, outTok, cost, ms: ok ? 420 + ((inTok + outTok) % 500) : 0, status });
-        t.add('usage', { id: t.id('us'), mallId: v.mallId, at: t.at, cost, n, blocked: status === 'blocked' ? 1 : 0, model, inTok, outTok, convs: ok && first ? 1 : 0, visitors: ok && first ? 1 : 0 });
+        t.add('usage', { id: t.id('us'), mallId: v.mallId, at: t.at, cost, n, blocked: status === 'blocked' ? 1 : 0, model, inTok, outTok, convs: ok && first ? 1 : 0,
+          visitors: ok && !t.db.usage.some(u => u.mallId === v.mallId && u.visitorId === s.visitorId) ? 1 : 0,
+          ...(ok && rates ? { visitorId: s.visitorId, conversationId: c.id, rates: { inPrice: rates.inPrice, outPrice: rates.outPrice } } : {}) });
       };
       const plain = (ar: string, eng: string) => { const f = searchStores(t.db, v.mallId, text).slice(0, 4); t.stat(v.mallId, 'search', 'all'); say({ source: 'search', browse: true, text: en ? eng : ar, cards: f.map((x) => ({ kind: 'store', id: x.id, sponsored: false })) }); };
-      if (!cfg.enabled || b.state === 'blocked') {
-        if (cfg.enabled) log('blocked');
-        if (cfg.enabled && b.why !== 'session') t.notify('admin', v.mallId, 'budget', { ar: 'توقف المساعد: وصل الصرف إلى الحد. الدليل والبحث شغالان.', en: 'Assistant paused: spending limit reached. Directory and search still work.' }, 'admin-ai', `bud-stop-${v.mallId}-${b.why}-${dayKey(t.at)}`);
-        return plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
-      }
-      const provider = (id: string) => t.db.providers.find((x) => x.id === t.db.models.find((m) => m.id === id)?.providerId), up = (id: string) => { const x = provider(id); return !!x?.enabled && x.simulate === 'ok'; };
-      const model = up(p.primary) ? p.primary : p.autoFallback && up(p.fallback) ? p.fallback : '';
-      if (!model) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }
+      const resting = () => plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
+      if (!cfg.enabled) return resting();
+      if (!rates) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }
       const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: v.loc, ctx: c.ctx, seen: c.msgs.flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
-      const m = t.db.models.find((x) => x.id === model)!, inTok = 780 + text.length * 2 + a.cards.length * 40, outTok = 470 + a.text.length, cost = (inTok * m.inPrice + outTok * m.outPrice) / 1e6;
-      log(model === p.primary ? 'ok' : 'fallback', model, inTok, outTok, cost);
-      t.set('visitors', v.id, { spent: v.spent + cost, ...(a.loc ? { loc: a.loc } : {}) });
-      say({ text: a.text, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, needLoc: a.needLoc });
+      // The simulator knows the entire token count before delivery. Reserve the exact
+      // quote in this synchronous transaction, before logging or showing any cards.
+      const inTok = baseTokens.input + text.length * 2 + a.cards.length * 40;
+      const outTok = baseTokens.output + a.text.length;
+      const reservation = price(rates, inTok, outTok);
+      const b = budgetOf(t.db, mall, cfg, t.at, v.spent, reservation.cost);
+      if (b.state === 'blocked') {
+        log('blocked', rates.id);
+        if (b.why !== 'session') t.notify('admin', v.mallId, 'budget', { ar: 'توقف المساعد: وصل الصرف إلى الحد. الدليل والبحث شغالان.', en: 'Assistant paused: spending limit reached. Directory and search still work.' }, 'admin-ai', `bud-stop-${v.mallId}-${b.why}-${dayKey(t.at)}`);
+        return resting();
+      }
+      const cost = dollars(units(reservation.inputCost) + units(reservation.outputCost));
+      log(rates.id === p.primary ? 'ok' : 'fallback', rates.id, inTok, outTok, cost);
+      t.set('visitors', v.id, { spent: dollars(units(v.spent) + units(cost)), ...(a.loc ? { loc: a.loc } : {}) });
+      say({ text: a.text, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
       t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? v.loc, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);
       if (a.campaignId) t.stat(v.mallId, 'spon', a.campaignId);

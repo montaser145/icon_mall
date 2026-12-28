@@ -78,7 +78,7 @@ textarea.inp{min-height:96px;resize:vertical;line-height:1.6}select.inp{appearan
 .dlg>header{display:flex;align-items:start;justify-content:space-between;gap:12px;padding:18px 20px 8px}.dlg>.in{padding:8px 20px 20px;overflow-y:auto}.dlg>footer{padding:14px 20px;background:var(--wine);display:flex;gap:10px;flex-wrap:wrap}.dlg>footer .main{flex:1}
 @media(max-width:600px){.veil{padding:0;align-items:end}.dlg,.dlg.wide,.dlg.mini{width:100%;max-height:92dvh}}
 .drawer{position:fixed;inset:0;z-index:50;background:rgba(30,3,9,.62)}.drawer .side{width:min(300px,86vw)}
-.toasts{position:fixed;z-index:70;bottom:88px;inset-inline:16px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}.toast{background:var(--wine);color:#fff;padding:12px 18px;font-weight:600;max-width:520px;pointer-events:auto;box-shadow:0 0 0 2px var(--yellow)}.toast.bad{background:var(--red);color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+.toasts{position:fixed;z-index:70;bottom:88px;inset-inline:16px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}.toast{background:var(--wine);color:#fff;padding:12px 18px;font-weight:600;max-width:520px;pointer-events:none;box-shadow:0 0 0 2px var(--yellow)}.toast.bad{background:var(--red);color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
 .empty{padding:36px 0;text-align:center;display:flex;flex-direction:column;align-items:center;gap:10px}
 .sk{background:#EBC3CB;animation:sk 1s ease-in-out infinite alternate}@keyframes sk{to{opacity:.45}}
 /* القوائم والرسوم */

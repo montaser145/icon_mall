@@ -61,7 +61,7 @@ export interface Payment { id: ID; mallId: ID; storeId: ID; invoiceId: ID; amoun
 /** سند ثابت: لا يعدّل ولا يحذف بعد إصداره */
 export interface Receipt { readonly id: ID; readonly no: string; readonly mallId: ID; readonly storeId: ID; readonly paymentId: ID; readonly invoiceNo: string; readonly amount: number; readonly method: 'cash' | 'bank'; readonly ref: string; readonly at: number; readonly by: string; readonly kind: 'receipt' | 'reversal' }
 export interface Card { kind: 'offer' | 'product' | 'store'; id: ID; sponsored: boolean }
-export interface Msg { id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
+export interface Msg { id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; directoryCategory?: ID; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
 export interface ChatCtx { q: string; catId: ID | null; budget: number }
 export interface Conversation { id: ID; mallId: ID; visitorId: ID; at: number; catId: ID | null; qrId: ID | null; lang: 'ar' | 'en'; msgs: Msg[]; ctx?: ChatCtx | null; loc?: Loc | null }
 export interface Report { id: ID; mallId: ID; convId: ID; question: string; answer: string; note: string; status: 'open' | 'resolved'; at: number; correction: string }
@@ -69,7 +69,7 @@ export interface Unanswered { id: ID; mallId: ID; q: string; count: number; stat
 export interface Knowledge { id: ID; mallId: ID; type: 'mall' | 'faq' | 'custom' | 'store' | 'facility' | 'event'; q: string; a: Txt; keywords: string; status: 'draft' | 'published'; versions: { at: number; by: string; a: Txt }[]; updatedAt: number }
 export interface MallEvent { id: ID; mallId: ID; floorId: ID; title: Txt; desc: Txt; start: number; end: number; active: boolean }
 /** تجميع يومي للماضي، وصف لكل سؤال جديد */
-export interface Usage { id: ID; mallId: ID; at: number; cost: number; n: number; blocked: number; model: string; inTok: number; outTok: number; convs: number; visitors: number }
+export interface Usage { visitorId?: ID; conversationId?: ID; rates?: Pick<Model, 'inPrice' | 'outPrice'>; id: ID; mallId: ID; at: number; cost: number; n: number; blocked: number; model: string; inTok: number; outTok: number; convs: number; visitors: number }
 export interface AiLog { id: ID; mallId: ID; at: number; model: string; inTok: number; outTok: number; cost: number; ms: number; status: 'ok' | 'fallback' | 'blocked' | 'failed' }
 export interface Campaign { id: ID; mallId: ID; storeId: ID; offerId: ID; start: number; end: number; mod: 'pending' | 'approved' | 'rejected'; paused: boolean; reason: string; note: string; by: string; createdAt: number }
 export type CampaignState = 'pending' | 'rejected' | 'scheduled' | 'active' | 'paused' | 'expired';
@@ -86,7 +86,7 @@ export interface SaasInvoice { id: ID; no: string; mallId: ID; amount: number; i
 export type Conn = 'untested' | 'ok' | 'failed' | 'unavailable';
 export interface Provider { id: ID; name: string; label: string; keyMask: string; conn: Conn; testedAt: number | null; enabled: boolean; simulate: 'ok' | 'failed' | 'unavailable' }
 export interface Model { id: string; providerId: ID; name: string; inPrice: number; outPrice: number; speed: number }
-export interface Platform { primary: string; fallback: string; ceiling: number; autoFallback: boolean; costPerAsk: number; services: { id: string; name: Txt; status: 'up' | 'slow' | 'down'; ms: number }[] }
+export interface Platform { primary: string; fallback: string; ceiling: number; autoFallback: boolean; services: { id: string; name: Txt; status: 'up' | 'slow' | 'down'; ms: number }[] }
 export interface DB {
   v: number; seq: number; offset: number; malls: Mall[]; ai: AiConfig[]; floors: Floor[]; zones: Zone[]; entrances: Entrance[]; facilities: Facility[]; qrs: QrSpot[];
   categories: Category[]; stores: Store[]; users: User[]; products: Product[]; offers: Offer[]; coupons: Coupon[]; attempts: Attempt[]; plans: Plan[]; subs: Subscription[];
