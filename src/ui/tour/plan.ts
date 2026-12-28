@@ -86,4 +86,4 @@ export const plans = [
   },
 ];
 export const places = plans.map((p) => [...p.west, ...p.rear, ...p.east, ...p.front, ...(p.kiosks ?? [])]);
-export type View = { inside: boolean; level: number; place: string };
+export type View = { inside: boolean; exterior?: boolean; level: number; place: string };

@@ -1,4 +1,4 @@
-import { CanvasTexture, SRGBColorSpace, RepeatWrapping } from 'three';
+import { PlaneGeometry, CanvasTexture, SRGBColorSpace, RepeatWrapping } from 'three';
 import { places } from './plan';
 
 function painted(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
@@ -18,6 +18,14 @@ export function tint(i: number) {
   if (labels[i] === 'KFC') return '#c32534';
   if (labels[i] === 'KOTON') return '#22222a';
   return colors[i % colors.length];
+}
+// Reserve the two rightmost cells in the last atlas row for the rooftop sign.
+export const bannerX = 408 * 8;
+export function banner(w: number, h: number) {
+  const g = new PlaneGeometry(w, h),
+    uv = g.attributes.uv;
+  for (let j = 0; j < 4; j++) uv.setXY(j, (bannerX + 2 + uv.getX(j) * 508) / 4096, 1 - (1920 + (1 - uv.getY(j)) * 110) / 2048);
+  return g;
 }
 // Pack signs, merchandise and glass into a single atlas, shared across floors.
 export function storefronts() {
@@ -116,6 +124,13 @@ export function storefronts() {
       c.fillText(name.toUpperCase(), 204, 35, 372);
       c.restore();
     });
+    // Unused bottom strip of the store atlas.
+    c.fillStyle = '#540f23';
+    c.fillRect(bannerX, 1912, 516, 127);
+    c.fillStyle = '#fff8e9';
+    c.font = 'bold 78px Arial';
+    c.textAlign = 'center';
+    c.fillText('ICON MALL', bannerX + 256, 2003, 460);
   });
 }
 

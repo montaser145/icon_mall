@@ -1,3 +1,4 @@
+import { FindPlace } from './FindPlace';
 import { useEffect, useRef, useState } from 'react';
 import { getLang, t } from '../../i18n';
 import { places, type View } from './plan';
@@ -14,7 +15,7 @@ export default function MallTour({ exit }: { exit?: () => void }) {
     api = useRef<ReturnType<typeof createViewer> | null>(null);
   const [view, setView] = useState<View>({ level: -1, inside: false, place: '' });
   const [error, setError] = useState(false);
-  const { level, inside, place } = view;
+  const { level, inside, place, exterior } = view;
   useEffect(() => {
     if (error || !canvas.current || !labels.current) return;
     try {
@@ -36,7 +37,7 @@ export default function MallTour({ exit }: { exit?: () => void }) {
     api.current?.update(view);
   }, [view, error]);
   const label = level === -1 ? t('كل الطوابق', 'All floors') : t('الطابق ' + floors[level], floors[level] + ' floor');
-  const mode = inside ? t('البهو', 'Atrium') : t('المجسّم', 'Model');
+  const mode = exterior ? t('الواجهة', 'Exterior') : inside ? t('البهو', 'Atrium') : t('المجسّم', 'Model');
   const tools = [
     ['left', '↶', t('تدوير لليسار', 'Rotate left')],
     ['out', '−', t('إبعاد', 'Zoom out')],
@@ -50,10 +51,21 @@ export default function MallTour({ exit }: { exit?: () => void }) {
         <h1 dir="ltr">ICON MALL</h1>
         {!error && (
           <div className="tour-modes">
-            <button type="button" aria-pressed={!inside} onClick={() => setView({ ...view, inside: false })}>
+            <button
+              type="button"
+              aria-pressed={!inside && !exterior}
+              onClick={() => setView({ ...view, inside: false, exterior: false })}
+            >
               {t('المجسّم', 'Model')}
             </button>
-            <button type="button" aria-pressed={inside} onClick={() => setView({ ...view, inside: true })}>
+            <button
+              type="button"
+              aria-pressed={!!exterior}
+              onClick={() => setView({ level: -1, inside: false, exterior: true, place: '' })}
+            >
+              {t('الواجهة', 'Exterior')}
+            </button>
+            <button type="button" aria-pressed={inside} onClick={() => setView({ ...view, inside: true, exterior: false })}>
               {t('داخل المول', 'Atrium')}
             </button>
           </div>
@@ -116,12 +128,15 @@ export default function MallTour({ exit }: { exit?: () => void }) {
         ))}
       </div>
       <div className="tour-choices" aria-live="polite">
+        {level < 0 && <FindPlace floors={floors} choose={(level, place) => setView({ level, place, inside: false })} />}
         {level >= 0 ? (
           <button type="button" onClick={() => setView({ inside, level: -1, place: '' })}>
             {t('كل الطوابق', 'All floors')}
           </button>
         ) : (
-          <span>{error ? t('اختر طابقًا', 'Select a floor') : t('اسحب لتغيير زاوية الرؤية', 'Drag to change the view')}</span>
+          <span className="tour-hint">
+            {error ? t('اختر طابقًا', 'Select a floor') : t('اسحب لتغيير زاوية الرؤية', 'Drag to change the view')}
+          </span>
         )}
         {level >= 0 && (!inside || error) && (
           <select

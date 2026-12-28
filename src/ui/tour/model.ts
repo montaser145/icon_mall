@@ -1,7 +1,8 @@
+import { buildGallery } from './gallery';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { plans } from './plan';
-import { labels, lightMap, marble, storefronts, tint } from './textures';
+import { banner, labels, lightMap, marble, storefronts, tint } from './textures';
 
 const H = 5.2,
   V = T.Vector3,
@@ -17,8 +18,6 @@ export function buildMall() {
     shared = new T.Group(),
     shell = new T.Group(),
     roof = new T.Group();
-  const anchors = new Map<string, T.Vector3>(),
-    picks: T.Mesh[] = [];
   const atlas = storefronts(),
     tile = marble(),
     soft = lightMap();
@@ -143,7 +142,7 @@ export function buildMall() {
       );
     add(g.rotateY(yaw).translate(x, height / 2, z), '#ffffff', 'window');
   }
-  function unit(k: number, name: string, x: number, z: number, width: number, depth: number, yaw: number, kiosk = false) {
+  function unit(name: string, x: number, z: number, width: number, depth: number, yaw: number, kiosk = false) {
     const idx = labels.indexOf(name),
       h = kiosk ? 2.52 : 4.16,
       w = width - 0.17,
@@ -167,13 +166,6 @@ export function buildMall() {
     slab(h + 0.06, w + 0.12, 0.12, d + 0.12, milk);
     slab(h + 0.16, w - 0.11, 0.095, d - 0.11, tint(idx));
     slab(h + 0.24, w - 0.44, 0.12, d - 0.44, '#ffdfb8');
-    const pick = new T.Mesh(new T.BoxGeometry(w, h + 0.36, d), hitMat);
-    pick.position.set(x, h / 2 + 0.15, z);
-    pick.rotation.y = yaw;
-    pick.userData = { level: k, name };
-    group.add(pick);
-    picks.push(pick);
-    if (name) anchors.set(k + ':' + name, new V(x, h + 0.4, z));
   }
   const well = new T.Shape();
   well.moveTo(-8, -9);
@@ -232,7 +224,8 @@ export function buildMall() {
         const p = a.clone().lerp(b, i / n),
           q = a.clone().lerp(b, (i + 1) / n);
         const midX = Math.abs((p.x + q.x) / 2);
-        if ((midX >= 6.4 && midX < 9.4 && Math.abs(p.y) > 7.25) || (p.y < 0 && midX < 2.95)) continue;
+        const landing = k % 2 === 0 ? 1 : -1;
+        if ((midX >= 6.4 && midX < (k === 5 ? 9.4 : 11.55) && p.y * landing > 7.16) || (p.y < 0 && midX < 2.95)) continue;
         quad([p.x, 0, p.y], [p.x, 1.1, p.y], [q.x, 1.1, q.y], [q.x, 0, q.y], '#70b7c4');
         rod([p.x, 0, p.y], [p.x, 1.1, p.y], 0.035, metal);
         rod([p.x, 1.1, p.y], [q.x, 1.1, q.y], 0.057, '#375861');
@@ -257,8 +250,8 @@ export function buildMall() {
         const size = span * weights[i],
           mid = start + size / 2;
         start += size;
-        if (Math.abs(yaw) === Math.PI / 2) unit(k, name, z, mid, size, depth, yaw);
-        else unit(k, name, mid, z, size, depth, yaw);
+        if (Math.abs(yaw) === Math.PI / 2) unit(name, z, mid, size, depth, yaw);
+        else unit(name, mid, z, size, depth, yaw);
       });
     }
     row(data.rear, -21, 26, -13.25, 4.36, 0);
@@ -266,11 +259,8 @@ export function buildMall() {
     row(data.west, -9.6, 13.6, -28, 11.3, Math.PI / 2);
     row(data.east, -16.6, 14, 30.5, 7.6, -Math.PI / 2);
     data.kiosks?.forEach((name, j) => {
-      if (name === 'Panorama Elevator') {
-        anchors.set(k + ':' + name, new V(0, 3.8, -8));
-        return;
-      }
-      unit(k, name, j === 2 ? 18 : -17, -4 + j * 5, 4, 3.25, 0, true);
+      if (name === 'Panorama Elevator') return;
+      unit(name, j === 2 ? 18 : -17, -4 + j * 5, 4, 3.25, 0, true);
     });
     if (k === 5) {
       for (const x of [16.6, 20.4, 24.2])
@@ -298,20 +288,19 @@ export function buildMall() {
       block(x, 1.55, -7.56, 0.05, 3, 0.08, '#344659');
       block(x, 3.16, -7.54, 1.62, 0.07, 0.08, '#ffd472', 'light');
     }
-    for (const x of [-7.9, 7.9])
-      for (const sign of [-1, 1]) {
-        if (k === 0 && x * sign > 0) continue;
-        if (k === 5 && x * sign < 0) {
-          quad([x - 1.48, 0, sign * 9], [x - 1.48, 1.1, sign * 9], [x + 1.48, 1.1, sign * 9], [x + 1.48, 0, sign * 9], '#70b7c4');
-          rod([x - 1.48, 1.1, sign * 9], [x + 1.48, 1.1, sign * 9], 0.057, '#375861');
-          continue;
-        }
-        block(x, -0.32, sign * 7.89, 2.4, 0.63, 2.36, milk);
-        for (const u of [-1.09, 1.09]) {
-          quad([x + u, 0, sign * 6.75], [x + u, 0.99, sign * 6.75], [x + u, 0.99, sign * 9], [x + u, 0, sign * 9], '#82bfce');
-          rod([x + u, 0.97, sign * 6.75], [x + u, 0.97, sign * 9], 0.056, metal);
-        }
+    // A shared landing spans the incoming and outgoing flights on each side.
+    for (const side of [-1, 1]) {
+      const sign = k % 2 === 0 ? 1 : -1;
+      const pair = k > 0 && k < 5;
+      const x = side * (pair ? 9 : 7.9),
+        half = pair ? 2.19 : 1.09;
+      block(x, -0.34, sign * 7.91, half * 2 + 0.18, 0.65, 2.4, milk);
+      block(x, -0.39, sign * 6.71, half * 2 + 0.18, 0.085, 0.08, '#ffe7b4', 'light');
+      for (const u of [-half, half]) {
+        quad([x + u, 0, sign * 6.75], [x + u, 0.99, sign * 6.75], [x + u, 0.99, sign * 9], [x + u, 0, sign * 9], '#82bfce');
+        rod([x + u, 0.97, sign * 6.75], [x + u, 0.97, sign * 9], 0.056, metal);
       }
+    }
     if (k === 0) {
       block(0, 0.04, -2, 11, 0.07, 6.9, '#a27554');
       for (const s of [-1, 1]) {
@@ -333,14 +322,22 @@ export function buildMall() {
   group = shared;
   scene.add(shared);
   const top = 6 * H;
-  // Separate up/down flights meet opposite ends of the same atrium.
+  // Alternating lanes avoid crossing the flight directly below.
   for (let k = 0; k < 5; k++)
     for (const side of [-1, 1]) {
-      const x = side * 7.9,
+      const x = side * (k % 2 === 0 ? 7.9 : 10.1),
         y = k * H,
-        dir = side;
+        dir = k % 2 === 0 ? -1 : 1;
       for (let i = 0; i < 32; i++)
         block(x, y + ((i + 0.5) * H) / 32 - 0.17, dir * (-6.75 + ((i + 0.5) * 13.5) / 32), 1.94, 0.35, 0.425, '#485160');
+      quad(
+        [x - 1, y - 0.55, -6.75 * dir],
+        [x + 1, y - 0.55, -6.75 * dir],
+        [x + 1, y + H - 0.55, 6.75 * dir],
+        [x - 1, y + H - 0.55, 6.75 * dir],
+        '#b6b7be',
+        'stone',
+      );
       for (const sign of [-1, 1]) {
         const X = x + sign;
         quad([X, y, -6.75 * dir], [X, y + 0.97, -6.75 * dir], [X, y + H + 0.97, 6.75 * dir], [X, y + H, 6.75 * dir], '#82bfce');
@@ -363,15 +360,36 @@ export function buildMall() {
     block(0, y + 4.95, -8.15, 5.89, 0.4, 1.6, '#304451');
     block(0, y + 4.77, -7.32, 5.89, 0.06, 0.09, '#ffda90', 'light');
   }
+  for (const [i, [x, z]] of [
+    [-3, 4],
+    [-2, 3.8],
+    [2.4, 4.7],
+    [5, 6],
+    [-4, 6.4],
+    [0.8, -2],
+    [0.35, -1.6],
+    [3, 6.8],
+  ].entries()) {
+    const y = z < 0 ? 0.07 : 0;
+    shadow(x, z, 1.2, 0.7, y + 0.025);
+    for (const s of [-1, 1]) {
+      rod([x + 0.1 * s, y + 0.79, z], [x + 0.15 * s, y + 0.08, z + s * 0.09], 0.075, '#292737');
+      rod([x + 0.17 * s, y + 1.29, z], [x + 0.26 * s, y + 0.84, z - 0.07 * s], 0.058, '#925d45');
+    }
+    add(
+      new T.CylinderGeometry(0.19, 0.23, 0.61, 8).translate(x, y + 1.09, z),
+      ['#823a36', '#285469', '#d89837', '#2e6251'][i % 4],
+    );
+    add(new T.SphereGeometry(0.16, 12, 8).translate(x, y + 1.55, z), '#b97d5b');
+    add(new T.SphereGeometry(0.167, 12, 8, 0, Math.PI * 2, 0, 1.33).translate(x, y + 1.58, z), '#33272e');
+  }
   const slate = '#25394b';
   function sign(x: number, y: number, z: number, w: number, h: number) {
-    const g = new T.PlaneGeometry(w, h),
-      uv = g.attributes.uv;
-    for (let j = 0; j < 4; j++) uv.setXY(j, (1 + uv.getX(j) * 405) / 4096, 1 - (1 + (1 - uv.getY(j)) * 181) / 2048);
-    block(x, y, z - 0.18, w + 0.08, h + 0.08, 0.3, slate);
+    const g = banner(w, h);
+    block(x, y, z - 0.18, w + 0.08, h + 0.08, 0.3, wine);
     add(g.translate(x, y, z), '#ffffff', 'window');
   }
-  sign(0, top - 1.72, -7.22, 5.96, 2.98);
+  sign(0, top - 1.72, -7.22, 6.22, 1.83);
 
   for (const [x, y, z, r] of [
     [-4.6, 22, 3, 0.58],
@@ -382,11 +400,15 @@ export function buildMall() {
     [5.9, 23, 0, 0.55],
     [3.8, 14.5, -0.8, 0.48],
     [-4.6, 12.5, -1, 0.34],
-    [1.2, 24.2, 2, 0.5],
+    [2.5, 23.8, 1.2, 0.5],
+    [-5.1, 13.8, -2, 0.59],
+    [4.4, 12.7, 1.2, 0.52],
+    [2.6, 27, -1, 0.59],
+    [-3.1, 27.2, 2, 0.65],
   ]) {
     rod([x, y, z], [x, top + 3.2 * Math.cos((x * Math.PI) / 24), z], 0.017, '#b69d74');
     add(new T.SphereGeometry(r, 16, 12).translate(x, y, z), '#fff7de', 'light');
-    for (let j = 0; j < 4; j++)
+    for (let j = 0; j < 10; j++)
       add(
         new T.TorusGeometry(r * 1.02, 0.018, 4, 28)
           .rotateX(j * 0.67)
@@ -513,11 +535,26 @@ export function buildMall() {
   for (let j = 0; j < 4; j++) uv.setXY(j, (1 + uv.getX(j) * 405) / 4096, 1 - (1 + (1 - uv.getY(j)) * 181) / 2048);
   add(brand.translate(25.5, 24.78, 17.05), '#ffffff', 'window');
   finish();
+  const gallery = buildGallery({
+    start(g) {
+      group = g;
+      scene.add(g);
+    },
+    finish,
+    add,
+    block,
+    rod,
+    quad,
+    front,
+    plant,
+    shadow,
+    hitMat,
+  });
   const marker = new T.Group();
   const tag = new T.MeshBasicMaterial({ color: '#ff481d' });
-  marker.add(new T.Mesh(new T.ConeGeometry(0.54, 1.25, 18).rotateX(Math.PI).translate(0, 0.67, 0), tag));
-  marker.add(new T.Mesh(new T.SphereGeometry(0.8, 22, 16).translate(0, 1.67, 0), tag));
-  marker.add(new T.Mesh(new T.TorusGeometry(1.4, 0.14, 10, 32).rotateX(Math.PI / 2).translate(0, 0.17, 0), tag));
+  marker.add(new T.Mesh(new T.ConeGeometry(0.29, 1.16, 18).rotateX(Math.PI).translate(0, 0.67, 0), tag));
+  marker.add(new T.Mesh(new T.SphereGeometry(0.48, 22, 16).translate(0, 1.67, 0), tag));
+  marker.add(new T.Mesh(new T.TorusGeometry(0.84, 0.085, 10, 32).rotateX(Math.PI / 2).translate(0, 0.17, 0), tag));
   scene.add(marker);
   const sun = new T.DirectionalLight('#fff5e4', 1.92);
   sun.position.set(-28, 43, 35);
@@ -528,8 +565,7 @@ export function buildMall() {
     roof,
     shared,
     shell,
-    picks,
-    anchors,
+    gallery,
     marker,
     H,
     dispose() {

@@ -23,6 +23,22 @@ try {
     const canvas = p.locator('.tour-stage canvas');
     await p.locator('[data-rendered=model]').waitFor();
     const original = await canvas.screenshot();
+    await p.locator('.tour-modes button').nth(1).click();
+    await p.locator('[data-rendered=exterior]').waitFor();
+    assert.ok(!original.equals(await canvas.screenshot()), 'exterior is a separate view');
+    await p.locator('.tour-modes button').first().click();
+    await p.locator('[data-rendered=model]').waitFor();
+    await p.locator('.tour-find').click();
+    const search = p.locator('.tour-search input');
+    await search.fill('zzzz');
+    assert.equal(await p.locator('.tour-search section button').count(), 0);
+    await search.fill(lang === 'ar' ? 'هايبر' : 'hyper');
+    assert.equal(await p.locator('.tour-search section button').count(), 2);
+    await search.fill(lang === 'ar' ? 'كنتاكي' : 'kfc');
+    await p.locator('.tour-search section button').click();
+    assert.equal(await p.locator('.tour-choices select').inputValue(), 'KFC');
+    assert.equal(await p.locator('.tour-levels button').last().getAttribute('aria-pressed'), 'true');
+    await p.locator('.tour-choices button').first().click();
     const box = await canvas.boundingBox();
     const x = box.x + box.width / 2,
       y = box.y + box.height / 2 - 26;
