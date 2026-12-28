@@ -1,0 +1,25 @@
+import type { Lifecycle, Offer, OfferType, Perm, RedeemResult, Role, StoreStatus } from '../domain/types';
+import type { InvState, SubState } from '../domain/rules';
+import { discountOf } from '../domain/rules';
+import { ils, t } from '../i18n';
+import { Badge } from './kit';
+
+export const roleName = (r: Role) => ({ super: t('صاحب المنصة', 'Platform owner'), admin: t('مدير المول', 'Mall administrator'), finance: t('موظف مالية', 'Finance officer'), moderator: t('مراجع محتوى', 'Content moderator'), owner: t('صاحب محل', 'Store owner'), employee: t('موظف محل', 'Store employee'), cashier: t('كاشير', 'Cashier'), visitor: t('زائر', 'Visitor') })[r];
+export const permName = (p: Perm) => (({ dashboard: t('اليوم', 'Dashboard'), stores: t('المحلات', 'Stores'), categories: t('التصنيفات', 'Categories'), moderation: t('الموافقات', 'Approvals'), content: t('المحتوى المنشور', 'Published content'), subs: t('الاشتراكات', 'Subscriptions'), finance: t('المالية', 'Finance'), ai: t('المساعد', 'Assistant'), knowledge: t('معرفة المساعد', 'Knowledge'), convs: t('المحادثات', 'Conversations'), structure: t('طوابق المول', 'Mall structure'), reports: t('التقارير', 'Reports'), staff: t('الموظفون', 'Staff'), audit: t('سجل التغييرات', 'Audit log'), settings: t('الإعدادات', 'Settings') }) as Record<string, string>)[p] ?? p;
+const LIFE: Record<Lifecycle, [string, string, '' | 'good' | 'warn' | 'bad' | 'dark']> = { draft: ['مسودة', 'Draft', ''], pending: ['بانتظار الموافقة', 'Pending approval', 'warn'], approved: ['منشور', 'Published', 'good'], rejected: ['مرفوض', 'Rejected', 'bad'], scheduled: ['مجدول', 'Scheduled', 'dark'], active: ['ظاهر الآن', 'Active', 'good'], paused: ['موقوف', 'Paused', ''], expired: ['انتهى', 'Expired', ''], archived: ['مؤرشف', 'Archived', ''] };
+export const lifeName = (l: Lifecycle) => t(LIFE[l][0], LIFE[l][1]);
+export const LIFES = Object.keys(LIFE) as Lifecycle[];
+export const Life = ({ l }: { l: Lifecycle }) => <Badge tone={LIFE[l][2]}>{lifeName(l)}</Badge>;
+const SUB: Record<SubState, [string, string, '' | 'good' | 'warn' | 'bad' | 'dark']> = { none: ['مجاني', 'Free', ''], active: ['مشترك', 'Subscribed', 'good'], trial: ['تجربة', 'Trial', 'warn'], suspended: ['موقوف', 'Suspended', 'bad'], cancelled: ['ملغى', 'Cancelled', ''], expired: ['انتهى', 'Expired', 'bad'], upcoming: ['يبدأ لاحقًا', 'Upcoming', 'dark'] };
+export const subName = (s: SubState) => t(SUB[s][0], SUB[s][1]);
+export const SubBadge = ({ s }: { s: SubState }) => <Badge tone={SUB[s][2]}>{subName(s)}</Badge>;
+const INV: Record<InvState, [string, string, '' | 'good' | 'warn' | 'bad']> = { paid: ['مدفوعة', 'Paid', 'good'], partial: ['مدفوعة جزئيًا', 'Partially paid', 'warn'], open: ['غير مدفوعة', 'Unpaid', 'warn'], overdue: ['متأخرة', 'Overdue', 'bad'], void: ['ملغاة', 'Void', ''] };
+export const invName = (s: InvState) => t(INV[s][0], INV[s][1]);
+export const InvBadge = ({ s }: { s: InvState }) => <Badge tone={INV[s][2]}>{invName(s)}</Badge>;
+const ST: Record<StoreStatus, [string, string, '' | 'good' | 'warn' | 'bad']> = { pending: ['طلب انضمام', 'Registration', 'warn'], active: ['ظاهر', 'Visible', 'good'], suspended: ['مخفي', 'Hidden', 'bad'], archived: ['مؤرشف', 'Archived', ''] };
+export const storeStName = (s: StoreStatus) => t(ST[s][0], ST[s][1]);
+export const StoreBadge = ({ s }: { s: StoreStatus }) => <Badge tone={ST[s][2]}>{storeStName(s)}</Badge>;
+export const offerTypes = (): [OfferType, string][] => [['price', t('سعر خاص', 'Special price')], ['percent', t('نسبة خصم', 'Percentage off')], ['amount', t('خصم مبلغ', 'Amount off')], ['bundle', t('حزمة', 'Bundle')], ['bogo', t('اشترِ واحدة وخذ الثانية', 'Buy one, get one')]];
+export const offerTag = (o: Offer) => (o.type === 'bogo' ? t('1+1 مجانًا', '1+1 free') : o.type === 'bundle' ? t('حزمة', 'Bundle') : t(`خصم ${discountOf(o)}%`, `${discountOf(o)}% off`));
+export const redeemMsg = (r: RedeemResult): [string, string] => ({ valid: [t('الكوبون صحيح', 'Coupon is valid'), t('خذ السعر المخفّض وأكّد الاستخدام.', 'Charge the offer price and confirm.')], invalid: [t('الرقم غير موجود', 'Code not found'), t('تأكد من الرقم مع الزبون.', 'Check the code with the customer.')], used: [t('مستخدم من قبل', 'Already used'), t('لا تقبله مرة ثانية.', 'Do not accept it again.')], expired: [t('انتهى الكوبون', 'Coupon expired'), t('انتهى موعد العرض.', 'The offer has ended.')], cancelled: [t('الكوبون ملغى', 'Coupon cancelled'), t('الزبون ألغاه.', 'The customer cancelled it.')], wrong: [t('ليس لمحلكم', 'Not for your store'), t('هذا الكوبون لمحل آخر.', 'This coupon belongs to another store.')], forbidden: [t('لا تملك الصلاحية', 'Not permitted'), t('ادخل بحساب كاشير لهذا المحل.', 'Sign in as a cashier of this store.')] } as Record<RedeemResult, [string, string]>)[r];
+export const Money = ({ v }: { v: number }) => <span className="n" style={{ whiteSpace: 'nowrap' }}>{ils(v)}</span>;

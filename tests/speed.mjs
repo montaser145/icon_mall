@@ -1,0 +1,3 @@
+import { launch, nav, open, serve } from './lib.mjs';
+const s = await serve(), b = await launch(), p = await open(b, { user: 'u-admin' }); for (const r of ['admin-home', 'admin-stores', 'admin-reports']) { await nav(p, 'admin-audit'); console.log(r, await p.evaluate((x) => new Promise((ok) => { const t = performance.now(); location.hash = x; const f = () => (document.querySelector('.head h1') && location.hash.slice(1) === x && !document.querySelector('.head h1').textContent.includes('غيّر') ? ok(Math.round(performance.now() - t)) : requestAnimationFrame(f)); f(); }), r), 'ms'); }
+console.log(await p.evaluate(() => Math.round(localStorage['icon-ai.db'] ? localStorage['icon-ai.db'].length / 1024 : 0)), 'KB'); await b.close(); s.close();

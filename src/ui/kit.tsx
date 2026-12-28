@@ -1,0 +1,189 @@
+import qrcode from 'qrcode-generator';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { getSession, useApp } from '../data/store';
+import { AppError, call } from '../data/tx';
+import type { Txt } from '../domain/types';
+import { norm, t } from '../i18n';
+import { Art, ART_KEYS, Icon, isPhoto } from './art';
+
+/* ---------- التنقل ---------- */
+let dirty = false;
+export const setDirty = (v: boolean) => { dirty = v; };
+export const route = () => location.hash.slice(1);
+export function go(to: string) {
+  const move = () => { if (route() === to) scrollTo(0, 0); else location.hash = to; };
+  if (!dirty) return move();
+  void ui.confirm({ title: t('عندك تعديلات لم تُحفظ', 'You have unsaved changes'), body: t('إذا خرجت الآن ستضيع.', 'Leaving now discards them.'), yes: t('اخرج بلا حفظ', 'Leave without saving'), danger: true }).then((ok) => { if (ok !== null) { dirty = false; move(); } });
+}
+export const useRoute = () => useSyncExternalStore((f) => { addEventListener('hashchange', f); return () => removeEventListener('hashchange', f); }, route);
+
+/* ---------- الإشعارات والنوافذ ---------- */
+export type V = Record<string, unknown>;
+export interface Field { k: string; label: string; type?: 'text' | 'area' | 'number' | 'select' | 'check' | 'checks' | 'date' | 'datetime' | 'time' | 'color' | 'image' | 'phone' | 'password' | 'email'; req?: boolean; options?: [string, string][]; hint?: string; ph?: string; min?: number; max?: number; half?: boolean; ltr?: boolean; show?: (v: V) => boolean; check?: (x: unknown, v: V) => string }
+export interface FormSpec { title: string; fields: Field[] | ((v: V) => Field[]); initial?: V; submit?: string; done?: string; run: (v: V) => unknown; also?: { label: string; done?: string; run: (v: V) => unknown }; note?: ReactNode; aside?: (v: V) => ReactNode; wide?: boolean; onChange?: (v: V, k: string) => V }
+interface Ask { title: string; body?: ReactNode; yes?: string; danger?: boolean; reason?: string }
+type Dlg = { id: number; kind: 'form'; spec: FormSpec } | { id: number; kind: 'ask'; spec: Ask; done: (r: string | null) => void } | { id: number; kind: 'show'; title: string; node: ReactNode; wide?: boolean; foot?: ReactNode };
+let dlgs: Dlg[] = [], toasts: { id: number; text: string; bad: boolean }[] = [], seq = 0, ver = 0;
+const ls = new Set<() => void>(), bump = () => { ver++; ls.forEach((f) => f()); };
+export const ui = {
+  toast(text: string, bad = false) { const id = ++seq; toasts = [...toasts.slice(-2), { id, text, bad }]; bump(); setTimeout(() => { toasts = toasts.filter((x) => x.id !== id); bump(); }, bad ? 5500 : 3200); },
+  form(spec: FormSpec) { dlgs = [...dlgs, { id: ++seq, kind: 'form', spec }]; bump(); },
+  confirm(spec: Ask) { return new Promise<string | null>((done) => { dlgs = [...dlgs, { id: ++seq, kind: 'ask', spec, done }]; bump(); }); },
+  show(title: string, node: ReactNode, o: { wide?: boolean; foot?: ReactNode } = {}) { dlgs = [...dlgs, { id: ++seq, kind: 'show', title, node, ...o }]; bump(); },
+  close(id?: number) { dlgs = id ? dlgs.filter((d) => d.id !== id) : dlgs.slice(0, -1); bump(); },
+  closeAll() { dlgs = []; bump(); },
+};
+export const errText = (e: unknown) => (e instanceof AppError ? e.msg : t('حدث خطأ غير متوقع. حاول مرة ثانية.', 'Something went wrong. Please retry.'));
+/** ينفّذ العملية ويظهر النجاح فقط بعد حدوثها فعلًا */
+export async function act<T>(fn: () => T, done = ''): Promise<T | undefined> { try { const r = await call(fn); if (done) ui.toast(done); return r; } catch (e) { if (!(e instanceof AppError)) console.error(e); ui.toast(errText(e), true); return undefined; } }
+export async function ask(spec: Ask, fn: (reason: string) => unknown, done = '') { const r = await ui.confirm(spec); if (r !== null) return act(() => fn(r), done); return undefined; }
+
+export function Btn({ children, onClick, kind = '', disabled, label, type = 'button', sm }: { children: ReactNode; onClick?: () => unknown; kind?: '' | 'main' | 'dark' | 'text'; disabled?: boolean; label?: string; type?: 'button' | 'submit'; sm?: boolean }) {
+  const [busy, set] = useState(false), alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  return <button type={type} aria-label={label} disabled={disabled || busy} className={`btn ${kind} ${sm ? 'sm' : ''} ${busy ? 'busy' : ''}`} onClick={async (e) => { e.stopPropagation(); if (!onClick) return; const r = onClick(); if (r instanceof Promise) { if (getSession().slow) set(true); try { await r; } finally { if (alive.current) set(false); } } }}>{busy ? t('لحظة...', 'Working...') : children}</button>;
+}
+const get = (o: unknown, k: string): unknown => k.split('.').reduce<unknown>((a, p) => (a as V | undefined)?.[p], o);
+const put = (o: V, k: string, v: unknown): V => { const [h, ...r] = k.split('.'); return { ...o, [h]: r.length ? put((o[h] ?? {}) as V, r.join('.'), v) : v }; };
+export const bi = (k: string, ar: string, en: string, req = true, area = false): Field[] => [{ k: `${k}.ar`, label: t(`${ar} بالعربي`, `${en} (Arabic)`), req, half: !area, type: area ? 'area' : 'text' }, { k: `${k}.en`, label: t(`${ar} بالإنجليزي`, `${en} (English)`), half: !area, type: area ? 'area' : 'text', ltr: true, hint: undefined }];
+const pad = (x: number) => String(x).padStart(2, '0');
+export const toLocal = (ts: number, withTime = true) => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}${withTime ? `T${pad(d.getHours())}:${pad(d.getMinutes())}` : ''}`; };
+export const fromLocal = (s: unknown) => { const x = String(s ?? ''); return x ? new Date(x.length === 10 ? `${x}T00:00` : x).getTime() : NaN; };
+const shrink = (f: File) => new Promise<string>((ok, no) => { const u = URL.createObjectURL(f), i = new Image(); i.onload = () => { const k = Math.min(1, 480 / Math.max(i.width, i.height)), c = document.createElement('canvas'); c.width = i.width * k; c.height = i.height * k; c.getContext('2d')!.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c.toDataURL('image/jpeg', 0.72)); }; i.onerror = () => { URL.revokeObjectURL(u); no(new Error('image')); }; i.src = u; });
+
+function Control({ f, v, set, id, bad }: { f: Field; v: unknown; set: (x: unknown) => void; id: string; bad: boolean }) {
+  const p = { id, className: 'inp', 'aria-invalid': bad || undefined, 'aria-describedby': `${id}-h`, placeholder: f.ph, dir: f.ltr ? 'ltr' as const : undefined };
+  const s = v === undefined || v === null ? '' : String(v);
+  if (f.type === 'area') return <textarea {...p} value={s} onChange={(e) => set(e.target.value)} />;
+  if (f.type === 'select') return <select {...p} value={s} onChange={(e) => set(e.target.value)}>{!f.req && !f.options?.some((o) => o[0] === '') && <option value="">{t('بلا', 'None')}</option>}{f.req && s === '' && <option value="">{t('اختر', 'Choose')}</option>}{f.options?.map(([a, b]) => <option key={a} value={a}>{b}</option>)}</select>;
+  if (f.type === 'checks') { const l = (v as string[] | undefined) ?? []; return <div className="picks" id={id} role="group" aria-label={f.label}>{f.options?.map(([a, b]) => <button key={a} type="button" className="pick" aria-pressed={l.includes(a)} onClick={() => set(l.includes(a) ? l.filter((x) => x !== a) : [...l, a])}>{b}</button>)}</div>; }
+  if (f.type === 'color') return <div className="picks" id={id} role="group" aria-label={f.label}>{[['#F0381B', t('أحمر', 'Red')], ['#1F6B57', t('أخضر', 'Green')], ['#8A2645', t('خمري', 'Wine')], ['#C9761C', t('برتقالي', 'Orange')], ['#275D8C', t('أزرق', 'Blue')], ['#5E4A55', t('رمادي', 'Grey')]].map(([c, l]) => <button key={c} type="button" className="sw" style={{ background: c }} aria-label={l} aria-pressed={s === c} onClick={() => set(c)} />)}</div>;
+  if (f.type === 'image') return <div className="col"><div className="row"><div style={{ width: 120, height: 88, background: 'var(--pink)', overflow: 'hidden', display: 'grid', placeItems: 'center' }}>{s ? <Art k={s} w={110} alt={t('الصورة المختارة', 'Selected image')} /> : <span className="mute">{t('بلا صورة', 'No image')}</span>}</div><label className="btn sm" htmlFor={id}>{t('ارفع صورة', 'Upload image')}</label><input id={id} type="file" accept="image/*" className="vh" onChange={async (e) => { const x = e.target.files?.[0]; if (!x) return; try { set(await shrink(x)); } catch { ui.toast(t('لم نستطع قراءة الصورة. جرّب JPG أو PNG.', 'Could not read that image. Try JPG or PNG.'), true); } }} />{s && <Btn sm kind="text" onClick={() => set('')}>{t('أزل', 'Remove')}</Btn>}</div>{f.options && <div className="picks" role="group" aria-label={t('رسمة جاهزة', 'Ready artwork')}>{ART_KEYS.map((a) => <button type="button" key={a} className="pick" style={{ padding: 2, width: 60 }} aria-label={a} aria-pressed={s === a} onClick={() => set(a)}><Art k={a} w={56} /></button>)}</div>}{isPhoto(s) && <small className="mute">{t('محفوظة على هذا الجهاز فقط', 'Stored on this device only')}</small>}</div>;
+  const type = ({ number: 'number', date: 'date', datetime: 'datetime-local', time: 'time', password: 'password', phone: 'tel', email: 'email' } as Record<string, string>)[f.type ?? ''] ?? 'text';
+  return <input {...p} type={type} dir={f.type === 'phone' || f.type === 'email' ? 'ltr' : p.dir} autoComplete="off" min={f.min} max={f.max} step={f.type === 'number' ? 'any' : undefined} inputMode={f.type === 'number' ? 'decimal' : undefined} value={s} onChange={(e) => set(f.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value)} />;
+}
+export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () => void; page?: boolean; wine?: boolean }) {
+  const [v, setV] = useState<V>(spec.initial ?? {}), [er, setEr] = useState<Record<string, string>>({}), [top, setTop] = useState(''), [busy, setBusy] = useState(false), [touched, setTouched] = useState(false), id = useId();
+  const all = typeof spec.fields === 'function' ? spec.fields(v) : spec.fields, fields = all.filter((f) => !f.show || f.show(v));
+  useEffect(() => { if (page) setDirty(touched); return () => { if (page) setDirty(false); }; }, [touched, page]);
+  const check = () => {
+    const e: Record<string, string> = {};
+    for (const f of fields) {
+      const x = get(v, f.k), blank = x === undefined || x === null || x === '' || (Array.isArray(x) && !x.length) || (typeof x === 'string' && !x.trim());
+      if (f.req && blank) e[f.k] = t('هذا الحقل مطلوب', 'This field is required');
+      else if (!blank && f.type === 'number' && (Number.isNaN(Number(x)) || (f.min !== undefined && Number(x) < f.min) || (f.max !== undefined && Number(x) > f.max))) e[f.k] = f.max !== undefined ? t(`الرقم بين ${f.min ?? 0} و${f.max}`, `Between ${f.min ?? 0} and ${f.max}`) : t(`الرقم ${f.min ?? 0} أو أكثر`, `${f.min ?? 0} or more`);
+      else if (!blank && f.type === 'phone' && !/^05\d{8}$/.test(norm(String(x)).replace(/\D/g, ''))) e[f.k] = t('10 أرقام ويبدأ بـ05', '10 digits starting with 05');
+      else if (!blank && f.type === 'email' && !/^\S+@\S+\.\S+$/.test(String(x))) e[f.k] = t('البريد غير صحيح', 'Invalid email');
+      else if (f.check) { const m = f.check(x, v); if (m) e[f.k] = m; }
+    }
+    setEr(e); return e;
+  };
+  const send = async (run: (v: V) => unknown, done?: string) => {
+    const e = check(), first = Object.keys(e)[0];
+    if (first) { setTop(t('راجع الحقول المعلّمة', 'Check the marked fields')); document.getElementById(`${id}-${first}`)?.focus(); return; }
+    setBusy(true); setTop('');
+    try { await call(() => run(v)); setTouched(false); if (page) setDirty(false); if (done !== '') ui.toast(done ?? t('تم الحفظ', 'Saved')); close?.(); }
+    catch (x) { if (!(x instanceof AppError)) console.error(x); setTop(errText(x)); } finally { setBusy(false); }
+  };
+  const leave = async () => { if (touched && (await ui.confirm({ title: t('تتجاهل ما كتبته؟', 'Discard your changes?'), yes: t('تجاهل', 'Discard'), danger: true })) === null) return; close?.(); };
+  const inner = <>
+    {spec.note && <div className="mute" style={{ marginBottom: 14 }}>{spec.note}</div>}
+    {top && <p className="err" role="alert" style={{ marginBottom: 14 }}>{top}</p>}
+    <div className="fs">{fields.map((f) => { const fid = `${id}-${f.k}`, set = (x: unknown) => { setTouched(true); setEr((e) => ({ ...e, [f.k]: '' })); setV((o) => { const nv = put(o, f.k, x); return spec.onChange ? spec.onChange(nv, f.k) : nv; }); };
+      if (f.type === 'check') return <div key={f.k} className={`f ${f.half ? 'half' : ''}`}><label className="chk"><input id={fid} type="checkbox" checked={!!get(v, f.k)} onChange={(e) => set(e.target.checked)} />{f.label}</label>{f.hint && <small>{f.hint}</small>}</div>;
+      return <div key={f.k} className={`f ${f.half ? 'half' : ''}`}><label htmlFor={fid} style={{ fontSize: 14, fontWeight: 500 }}>{f.label}{!f.req && !['checks', 'color'].includes(f.type ?? '') && <span className="mute"> {t('(اختياري)', '(optional)')}</span>}</label><Control f={f} v={get(v, f.k)} set={set} id={fid} bad={!!er[f.k]} /><small id={`${fid}-h`} className={er[f.k] ? 'er' : ''}>{er[f.k] || f.hint}</small></div>; })}</div>
+    {spec.aside && <div style={{ marginTop: 16 }}>{spec.aside(v)}</div>}</>;
+  const buttons = <><button type="submit" className={`btn main ${busy ? 'busy' : ''}`} disabled={busy || (page && !touched)}>{busy ? t('جارٍ الحفظ...', 'Saving...') : spec.submit ?? t('احفظ', 'Save')}</button>{spec.also && <Btn disabled={busy} onClick={() => send(spec.also!.run, spec.also!.done)}>{spec.also.label}</Btn>}</>;
+  const onSubmit = (e: React.FormEvent) => { e.preventDefault(); void send(spec.run, spec.done); };
+  if (page) return <form onSubmit={onSubmit} noValidate className={wine ? 'panel on-wine' : 'card'}>{spec.title && <h2 style={{ marginBottom: 14 }}>{spec.title}</h2>}{inner}<div className="row" style={{ marginTop: 18 }}>{buttons}</div></form>;
+  return <Shell title={spec.title} close={leave} wide={spec.wide} form={onSubmit} foot={<>{buttons}<Btn onClick={leave}>{t('إلغاء', 'Cancel')}</Btn></>}>{inner}</Shell>;
+}
+function Shell({ title, close, children, foot, wide, mini, form }: { title: string; close: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean; mini?: boolean; form?: (e: React.FormEvent) => void }) {
+  const ref = useRef<HTMLDivElement>(null), id = useId();
+  useEffect(() => {
+    const old = document.activeElement as HTMLElement | null, el = ref.current!;
+    (el.querySelector<HTMLElement>('.in input:not([type=file]):not([type=checkbox]),.in select,.in textarea') ?? el.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = ''; old?.focus?.({ preventScroll: true }); };
+  }, []);
+  const key = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key === 'Tab') { const l = [...ref.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,textarea,a[href]')].filter((x) => x.offsetParent), a = l[0], z = l.at(-1); if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z?.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a?.focus(); } }
+  };
+  const body = <><header><h2 id={id}>{title}</h2><button type="button" className="ib" aria-label={t('أغلق', 'Close')} onClick={close}><Icon k="x" /></button></header><div className="in">{children}</div>{foot && <footer className="on-wine">{foot}</footer>}</>;
+  const cls = `dlg ${wide ? 'wide' : ''} ${mini ? 'mini' : ''}`;
+  return <div className="veil" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }} onKeyDown={key}><div ref={ref} role="dialog" aria-modal="true" aria-labelledby={id} style={{ display: 'contents' }}>{form ? <form className={cls} onSubmit={form} noValidate>{body}</form> : <div className={cls}>{body}</div>}</div></div>;
+}
+function AskBox({ d }: { d: Extract<Dlg, { kind: 'ask' }> }) {
+  const [r, setR] = useState(''), [bad, setBad] = useState(false), id = useId(), s = d.spec, end = (x: string | null) => { ui.close(d.id); d.done(x); };
+  const yes = () => { if (s.reason && r.trim().length < 3) { setBad(true); return; } end(r.trim()); };
+  return <Shell title={s.title} close={() => end(null)} mini foot={<><Btn kind="main" onClick={yes}>{s.yes ?? t('نعم، أكّد', 'Yes, confirm')}</Btn><Btn onClick={() => end(null)}>{t('رجوع', 'Go back')}</Btn></>}>{s.body && <div>{s.body}</div>}{s.reason && <div className="f" style={{ marginTop: 12 }}><label htmlFor={id}>{s.reason}</label><textarea id={id} className="inp" aria-invalid={bad} value={r} onChange={(e) => { setR(e.target.value); setBad(false); }} />{bad && <small className="er" role="alert">{t('اكتب السبب أولًا', 'Give a reason first')}</small>}</div>}</Shell>;
+}
+export function Hosts() {
+  useSyncExternalStore((f) => { ls.add(f); return () => ls.delete(f); }, () => ver);
+  return <>{dlgs.map((d) => (d.kind === 'form' ? <Form key={d.id} spec={d.spec} close={() => ui.close(d.id)} /> : d.kind === 'ask' ? <AskBox key={d.id} d={d} /> : <Shell key={d.id} title={d.title} wide={d.wide} close={() => ui.close(d.id)} foot={d.foot}>{d.node}</Shell>))}<div className="toasts" role="status" aria-live="polite">{toasts.map((x) => <div key={x.id} className={`toast ${x.bad ? 'bad' : ''}`}>{x.text}</div>)}</div></>;
+}
+
+/* ---------- أجزاء مشتركة ---------- */
+export const Badge = ({ tone = '', children }: { tone?: '' | 'good' | 'warn' | 'bad' | 'dark'; children: ReactNode }) => <span className={`badge ${tone}`}>{children}</span>;
+export const Empty = ({ title, body, action }: { title: string; body?: string; action?: ReactNode }) => <div className="empty"><h3>{title}</h3>{body && <p className="mute" style={{ maxWidth: '46ch' }}>{body}</p>}{action}</div>;
+export const Tabs = <T extends string>({ value, set, items, label }: { value: T; set: (v: T) => void; items: [T, string][]; label: string }) => <div className="tabs" role="tablist" aria-label={label}>{items.map(([a, b]) => <button key={a} type="button" role="tab" aria-selected={a === value} onClick={() => set(a)}>{b}</button>)}</div>;
+export function Page({ title, sub, crumbs, actions, children, aside }: { title: string; sub?: ReactNode; crumbs?: [string, string][]; actions?: ReactNode; children: ReactNode; aside?: ReactNode }) {
+  return <><div className="head">{crumbs && <nav className="crumbs" aria-label={t('المسار', 'Breadcrumb')}>{crumbs.map(([to, l]) => <span key={to}><button type="button" onClick={() => go(to)}>{l}</button> ‹</span>)}<span aria-current="page">{title}</span></nav>}<div className="row between" style={{ alignItems: 'end' }}><div className="grow" style={{ flexBasis: 300 }}><h1>{title}</h1>{sub && <p className="sub">{sub}</p>}</div>{actions && <div className="row">{actions}</div>}</div>{aside}</div><Load><div className="body">{children}</div></Load></>;
+}
+export function Load({ children }: { children: ReactNode }) {
+  const [ready, set] = useState(!getSession().slow);
+  useEffect(() => { if (!ready) { const x = setTimeout(() => set(true), 1100); return () => clearTimeout(x); } }, [ready]);
+  return ready ? <>{children}</> : <div className="body" role="status" aria-label={t('جارٍ التحميل', 'Loading')}><div className="sk" style={{ height: 104 }} />{[1, 2, 3, 4].map((i) => <div key={i} className="sk" style={{ height: 46, width: `${100 - i * 9}%` }} />)}</div>;
+}
+export const Stat = ({ v, label, to, hot, small }: { v: ReactNode; label: string; to?: string; hot?: boolean; small?: string }) => { const c = <><b className="n">{v}</b><span>{label}{small && <><br /><small>{small}</small></>}</span></>; return to ? <button type="button" className={`stat ${hot ? 'hot' : ''}`} onClick={() => go(to)}>{c}</button> : <div className={`stat ${hot ? 'hot' : ''}`}>{c}</div>; };
+export const Bars = ({ rows, empty }: { rows: [string, number, string?][]; empty?: string }) => { const m = Math.max(1, ...rows.map((r) => r[1])); return rows.length ? <div>{rows.map(([l, x, s]) => <div className="bar" key={l}><span>{l}</span><i style={{ width: `${Math.max(1, (x / m) * 100)}%` }} /><b className="n">{s ?? x.toLocaleString('en-US')}</b></div>)}</div> : <p className="mute">{empty ?? t('لا بيانات في هذه الفترة', 'No data in this period')}</p>; };
+export const Days = ({ data, label }: { data: [string, number][]; label: string }) => { const m = Math.max(1, ...data.map((d) => d[1])), top = data.findIndex((d) => d[1] === m); return <figure><div className="days" role="img" aria-label={label}>{data.map((d, i) => <i key={d[0]} title={`${d[0]}: ${d[1]}`} className={i === top ? 'hi' : ''} style={{ height: `${(d[1] / m) * 100}%` }} />)}</div><figcaption className="row between mute ltr" style={{ marginTop: 6 }}><span>{data[0]?.[0]}</span><span>{data.at(-1)?.[0]}</span></figcaption></figure>; };
+export const Meter = ({ ratio, mark }: { ratio: number; mark?: number }) => <div className="meter" role="meter" aria-valuenow={Math.round(ratio * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${Math.min(100, ratio * 100)}%` }} />{mark !== undefined && <u style={{ insetInlineStart: `${mark}%` }} />}</div>;
+export const Qr = ({ text, size = 160 }: { text: string; size?: number }) => { const d = useMemo(() => { const q = qrcode(0, 'M'); q.addData(text); q.make(); const c = q.getModuleCount(); let p = ''; for (let y = 0; y < c; y++) for (let x = 0; x < c; x++) if (q.isDark(y, x)) p += `M${x} ${y}h1v1h-1z`; return { p, c }; }, [text]); return <svg width={size} height={size} viewBox={`-2 -2 ${d.c + 4} ${d.c + 4}`} shapeRendering="crispEdges" role="img" aria-label={`QR ${text}`} style={{ background: '#fff', display: 'block', maxWidth: '100%' }}><path d={d.p} fill="#1E0309" /></svg>; };
+
+/* ---------- الجدول ---------- */
+export interface Col<R> { k: string; label: string; val: (r: R) => string | number; cell?: (r: R) => ReactNode }
+export interface Filter<R> { k: string; label: string; options: [string, string][]; test: (r: R, v: string) => boolean }
+export function Grid<R extends { id: string }>({ rows, cols, filters = [], actions, onRow, empty, per = 10, file, start, search = true, sort: s0 }: { rows: R[]; cols: Col<R>[]; filters?: Filter<R>[]; actions?: (r: R) => ReactNode; onRow?: (r: R) => void; empty: ReactNode; per?: number; file?: string; start?: Record<string, string>; search?: boolean; sort?: [string, 1 | -1] }) {
+  const [q, setQ] = useState(''), [fv, setFv] = useState<Record<string, string>>(start ?? {}), [sort, setSort] = useState<[string, 1 | -1] | null>(s0 ?? null), [page, setPage] = useState(0), id = useId();
+  const k = JSON.stringify(start ?? {}); const [k0, setK0] = useState(k); if (k !== k0) { setK0(k); setFv(start ?? {}); setPage(0); }
+  const nq = norm(q);
+  let list = rows.filter((r) => (!nq || cols.some((c) => norm(String(c.val(r))).includes(nq))) && filters.every((f) => !fv[f.k] || f.test(r, fv[f.k])));
+  const sc = sort && cols.find((c) => c.k === sort[0]);
+  if (sc) list = [...list].sort((a, b) => { const x = sc.val(a), y = sc.val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'ar')) * sort[1]; });
+  const pages = Math.max(1, Math.ceil(list.length / per)), p = Math.min(page, pages - 1), view = list.slice(p * per, p * per + per), active = !!nq || Object.values(fv).some(Boolean);
+  const clear = () => { setQ(''); setFv({}); setPage(0); };
+  if (!rows.length) return <>{empty}</>;
+  return <section>
+    {(search || filters.length > 0 || file) && <div className="tools">
+      {search && <div className="f" style={{ flex: '1 1 220px', maxWidth: 380 }}><label className="vh" htmlFor={`${id}q`}>{t('ابحث', 'Search')}</label><input id={`${id}q`} className="inp" type="search" placeholder={t('ابحث', 'Search')} value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} /></div>}
+      {filters.map((f) => <div className="f" key={f.k} style={{ flex: '0 1 180px' }}><label htmlFor={`${id}${f.k}`} style={{ fontSize: 13 }}>{f.label}</label><select id={`${id}${f.k}`} className="inp" value={fv[f.k] ?? ''} onChange={(e) => { setFv({ ...fv, [f.k]: e.target.value }); setPage(0); }}><option value="">{t('الكل', 'All')}</option>{f.options.map(([a, b]) => <option key={a} value={a}>{b}</option>)}</select></div>)}
+      {active && <Btn kind="text" sm onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>}
+      {file && <span className="end"><Btn sm onClick={() => saveFile(`${file}.csv`, `\ufeff${[cols.map((c) => c.label), ...list.map((r) => cols.map((c) => c.val(r)))].map((r) => r.map((x) => `"${String(x).replace(/^([=+\-@])(?=\D)/, "'$1").replace(/"/g, '""')}"`).join(',')).join('\n')}`, 'text/csv')}>{t(`نزّل CSV (${list.length})`, `Export CSV (${list.length})`)}</Btn></span>}
+    </div>}
+    {!list.length ? <Empty title={t('لا نتائج', 'No results')} body={t('جرّب كلمة أقصر أو امسح التصفية.', 'Try a shorter word or clear the filters.')} action={<Btn onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>} /> : <div className="tw"><table className="grid"><thead><tr>{cols.map((c) => <th key={c.k} aria-sort={sort?.[0] === c.k ? (sort[1] === 1 ? 'ascending' : 'descending') : undefined}><button type="button" onClick={() => setSort(sort?.[0] === c.k ? [c.k, sort[1] === 1 ? -1 : 1] : [c.k, 1])}>{c.label}{sort?.[0] === c.k ? (sort[1] === 1 ? ' ↑' : ' ↓') : ''}</button></th>)}{actions && <th><span className="vh">{t('إجراءات', 'Actions')}</span></th>}</tr></thead>
+      <tbody>{view.map((r) => <tr key={r.id} className={onRow ? 'go' : ''} onClick={onRow ? () => onRow(r) : undefined}>{cols.map((c, i) => <td key={c.k} data-l={c.label}>{i === 0 ? (onRow ? <button type="button" className="t" onClick={(e) => { e.stopPropagation(); onRow(r); }}>{c.cell ? c.cell(r) : c.val(r)}</button> : <div className="t">{c.cell ? c.cell(r) : c.val(r)}</div>) : c.cell ? c.cell(r) : <span className="n">{c.val(r)}</span>}</td>)}{actions && <td className="x"><div className="acts">{actions(r)}</div></td>}</tr>)}</tbody></table></div>}
+    {pages > 1 && <div className="pager"><Btn sm disabled={p === 0} onClick={() => setPage(p - 1)}>{t('السابق', 'Previous')}</Btn><span className="n">{t(`صفحة ${p + 1} من ${pages}`, `Page ${p + 1} of ${pages}`)}</span><Btn sm disabled={p >= pages - 1} onClick={() => setPage(p + 1)}>{t('التالي', 'Next')}</Btn></div>}
+  </section>;
+}
+
+/* ---------- التنزيل والنسخ ---------- */
+interface Claude { use(n: 'downloads'): Promise<{ save(o: { filename: string; data: Blob }): Promise<unknown> } | null> }
+export async function saveFile(name: string, data: string, mime: string) {
+  const blob = new Blob([data], { type: `${mime};charset=utf-8` }), c = (window as unknown as { claude?: Claude }).claude;
+  try {
+    if (c?.use) { const d = await c.use('downloads'); if (!d) { ui.toast(t('التنزيل غير متاح في هذا العرض', 'Downloads are not available in this view'), true); return; } await d.save({ filename: name, data: blob }); ui.toast(t('حُفظ الملف', 'File saved')); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); ui.toast(t('بدأ التنزيل', 'Download started'));
+  } catch { ui.toast(t('لم يُحفظ الملف', 'The file was not saved'), true); }
+}
+export async function copy(text: string) { try { await navigator.clipboard.writeText(text); ui.toast(t('تم النسخ', 'Copied')); } catch { ui.show(t('انسخ النص', 'Copy the text'), <textarea className="inp" readOnly defaultValue={text} onFocus={(e) => e.target.select()} />); } }
+/** في المتصفح العادي نفتح الطباعة، وداخل Claude نحفظ نسخة جاهزة للطباعة */
+export function printDoc(title: string, el: HTMLElement | null) {
+  if (!el) return;
+  const html = `<!doctype html><html lang="${document.documentElement.lang}" dir="${document.documentElement.dir}"><meta charset="utf-8"><title>${title}</title><style>body{font:16px/1.6 'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#1E0309;max-width:720px;margin:32px auto;padding:0 20px}h1,h2,h3,p,dl,dd{margin:0 0 10px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #999;text-align:start}.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 20px}button{display:none}svg{max-width:100%}</style>${el.innerHTML}`;
+  if (!(window as unknown as { claude?: Claude }).claude && window.self === window.top) { const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0'; document.body.append(f); f.contentDocument!.write(html); f.contentDocument!.close(); setTimeout(() => { f.contentWindow!.print(); setTimeout(() => f.remove(), 1500); }, 200); } else void saveFile(`${title}.html`, html, 'text/html');
+}
+export const useMall = () => { const { db, me, session } = useApp(), id = me?.mallId ?? session.mallId; return db.malls.find((m) => m.id === id) ?? db.malls[0]; };
+export const opts = <T extends { id: string }>(l: T[], f: (x: T) => string): [string, string][] => l.map((x) => [x.id, f(x)]);
+export const blank: Txt = { ar: '', en: '' };
