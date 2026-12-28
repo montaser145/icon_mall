@@ -5,7 +5,7 @@ import { bestDiscount, blockerOf, defaultSpot, distance, listedStores, liveCampa
 import type { Card, ChatCtx, DB, FacilityType, ID, Loc, Store, Txt } from './types';
 
 export interface Ask { mallId: ID; q: string; lang: 'ar' | 'en'; loc: Loc | null; ctx?: ChatCtx | null; seen?: ID[] }
-export interface Answer { text: string; cards: Card[]; steps: string[]; chips: string[]; ctx: ChatCtx | null; miss: boolean; source: string; browse: boolean; needLoc: boolean; loc: Loc | null; campaignId: ID | null; catId: ID | null }
+export interface Answer { eligibleStores?: ID[]; text: string; cards: Card[]; steps: string[]; chips: string[]; ctx: ChatCtx | null; miss: boolean; source: string; browse: boolean; needLoc: boolean; loc: Loc | null; campaignId: ID | null; catId: ID | null }
 interface Hit { card: Card; price: number; store: Store; score: number; shown: number }
 
 const FAC: [FacilityType, string[]][] = [
@@ -148,7 +148,7 @@ export function answer(db: DB, a: Ask, now: number): Answer {
   if (cards.length) {
     const k = cards.length, best = bestDiscount(cards.map((c) => db.offers.find((o) => o.id === c.id)).filter((o) => !!o)), nAr = k === 1 ? 'خيارًا واحدًا' : k === 2 ? 'خيارين' : `${k} خيارات`, bAr = budget ? `، ضمن ${budget} شيكل` : '', bEn = budget ? ` within ₪${budget}` : '', tail = best ? L(` أعلى خصم أمامك ${best}%.`, ` Best discount here is ${best}%.`) : '';
     const place = near && from ? (known ? L(` رتبتها من الأقرب إلى ${N(from.label)}.`, ` Sorted by distance from ${N(from.label)}.`) : L(` حسبتها من ${N(from.label)}. حدد مكانك لترتيب أدق.`, ` Measured from ${N(from.label)}. Set your location for a better order.`)) : tail;
-    return out({ text: say(`لقيت لك ${nAr}${bAr}.${place}`, `وجدت ${nAr}${bAr}.${place}`, `${nAr}${bAr}.${near ? place : ''}`, `I found ${k} option${k > 1 ? 's' : ''}${bEn}.${place}`), cards, chips: [L('في أرخص؟', 'Anything cheaper?'), L('شو في غيره؟', 'What else?'), L('الأقرب لي', 'Nearest to me')], ctx, catId: cat?.id ?? hits[0].store.catId, needLoc: near && !known, campaignId: camp && cards[0].id === camp.offerId ? camp.id : null, source: 'recommendation' });
+    return out({ text: say(`لقيت لك ${nAr}${bAr}.${place}`, `وجدت ${nAr}${bAr}.${place}`, `${nAr}${bAr}.${near ? place : ''}`, `I found ${k} option${k > 1 ? 's' : ''}${bEn}.${place}`), eligibleStores:[...new Set(hits.map(h=>h.store.id))], cards, chips: [L('في أرخص؟', 'Anything cheaper?'), L('شو في غيره؟', 'What else?'), L('الأقرب لي', 'Nearest to me')], ctx, catId: cat?.id ?? hits[0].store.catId, needLoc: near && !known, campaignId: camp && cards[0].id === camp.offerId ? camp.id : null, source: 'recommendation' });
   }
   // لا نخترع: نقول الأرخص الموجود، أو نعرض الدليل بلا أسعار
   if (pool.length && budget) { const min = Math.min(...pool.map((h) => h.price)); if (min > budget) return out({ text: say(`ما في إشي ضمن ${budget} شيكل. الأرخص المتوفر بـ${min} شيكل.`, `لا يوجد خيار ضمن ${budget} شيكل. الأقل سعرًا ${min} شيكل.`, `الأرخص ${min} شيكل.`, `Nothing within ₪${budget}. The cheapest available is ₪${min}.`), chips: [L(`خيارات تحت ${min} شيكل`, `Options under ${min} ILS`)], ctx: { ...ctx, budget: 0 }, catId: cat?.id ?? null, miss: true, browse: true }); }

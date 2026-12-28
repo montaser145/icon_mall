@@ -3,7 +3,7 @@ import { system, visitor } from './data/visitorServices';
 import { getSession, setSession, useApp, watchAvailability } from './data/store';
 import { setDemoWords, t } from './i18n';
 import { Logo } from './ui/art';
-import { act, Hosts, route, useRoute } from './ui/kit';
+import { act, Hosts, ui, route, useRoute } from './ui/kit';
 import { demoEn } from './data/demo-en';
 import { VisitorApp } from './portals/visitor';
 import { Denied, DevBtn, homeOf } from './access';
@@ -20,6 +20,14 @@ const portals = {
 
 export function App() {
   const { session, me, db } = useApp(), r = useRoute(), [portal, page = '', ...rest] = (r || 'v-home').split('-'), id = rest.join('-'), staff = Object.hasOwn(portals, portal), home = me ? homeOf(me).split('-')[0] : '';
+  useEffect(() => {
+    const connection = () => ui.toast(navigator.onLine
+      ? t('عاد الاتصال. أعد محاولة أي عملية لم تكتمل.', 'Back online. Retry unfinished actions.')
+      : t('انقطع الاتصال. البيانات التجريبية متاحة على هذا الجهاز.', 'Offline. Demo data remains available on this device.'), !navigator.onLine);
+    window.addEventListener('online',connection);
+    window.addEventListener('offline',connection);
+    return () => { window.removeEventListener('online',connection); window.removeEventListener('offline',connection); };
+  },[]);
   useEffect(() => watchAvailability(db), [db]);
   useEffect(() => { document.documentElement.lang = session.lang; document.documentElement.dir = session.lang === 'ar' ? 'rtl' : 'ltr'; }, [session.lang]);
   useEffect(() => { system.tick(); const u = new URLSearchParams(location.search), z = u.get('zone'), m = u.get('mall'); if (z) void act(() => visitor.enter(m ?? getSession().mallId, z)); if (u.has('demo')) setSession({ demo: true }); }, []);

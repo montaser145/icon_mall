@@ -74,7 +74,7 @@ export interface AiLog { id: ID; mallId: ID; at: number; model: string; inTok: n
 export interface Campaign { id: ID; mallId: ID; storeId: ID; offerId: ID; start: number; end: number; mod: 'pending' | 'approved' | 'rejected'; paused: boolean; reason: string; note: string; by: string; createdAt: number }
 export type CampaignState = 'pending' | 'rejected' | 'scheduled' | 'active' | 'paused' | 'expired';
 export interface Notice { id: ID; mallId: ID | null; to: 'admin' | 'platform' | ID; type: string; text: Txt; at: number; read: boolean; link: string }
-export type StatType = 'view' | 'ai' | 'visit' | 'claim' | 'redeem' | 'search' | 'scan' | 'ask' | 'miss' | 'term' | 'spon';
+export type StatType = 'view' | 'ai' | 'visit' | 'claim' | 'redeem' | 'search' | 'scan' | 'ask' | 'miss' | 'term' | 'spon' | 'eligible' | 'selected';
 /** ملخص يومي، n عدد المرات */
 export interface Stat { d: string; mallId: ID; type: StatType; ref: ID; n: number }
 export interface Audit { id: ID; mallId: ID | null; by: string; role: Role; action: string; entity: string; entityId: ID; before: string; after: string; reason: string; at: number }

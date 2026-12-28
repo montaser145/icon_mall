@@ -1,3 +1,4 @@
+import { Calendar } from './Calendar';
 import { useState } from 'react';
 import { balanceOf, DAY, dueOf, invState, isPro, paidOf, subOf, subState } from '../domain/rules';
 import type { Feature, Invoice, Plan } from '../domain/types';
@@ -27,6 +28,11 @@ const planForm = (p?: Plan) => ui.form({ id: p?.id, title: p ? t('عدّل ال�
 export function Subs({ id }: { id: string }) {
   const { db, stores, plans, now, in_, can } = useM(), [tab, setTab] = useState<'subs' | 'plans' | 'req'>('subs'), reqs = in_(db.tickets).filter((k) => (k.kind === 'renewal' || k.kind === 'upgrade') && k.status === 'open'), rows = stores.filter((s) => s.status !== 'archived' && s.status !== 'pending'), st = (sid: string) => subState(subOf(db, sid), now);
   return <Page title={t('مين مشترك معنا؟', 'Subscriptions')} actions={tab === 'plans' && <Btn kind="main" onClick={() => planForm()}>{t('أضف باقة', 'Add plan')}</Btn>}><Tabs label={t('الاشتراكات', 'Subscriptions')} value={tab} set={setTab} items={[['subs', t('المشتركون', 'Subscribers')], ['req', t(`طلبات ${reqs.length}`, `Requests ${reqs.length}`)], ['plans', t('الباقات والأسعار', 'Plans and prices')]]} />
+    {tab==='subs'&&<Calendar title={t('تقويم التجديدات','Renewals calendar')} now={now} entries={rows.flatMap(s=>{
+      const sub=subOf(db,s.id);
+      if(!sub||sub.status==='cancelled')return [];
+      return [{id:s.id,start:sub.end,end:sub.end,title:n(s.name),note:subName(st(s.id)),select:()=>subAct(sub.id,'renew')}];
+    })}/>}
     {tab === 'subs' && <Grid rows={rows} file="subscriptions" start={is(id) ? { st: is(id) } : undefined} onRow={can('stores') ? (s) => go(`admin-store-${s.id}`) : undefined} empty={<Empty title={t('لا محلات بعد', 'No stores yet')} />} filters={[{ k: 'st', label: t('الحالة', 'Status'), options: [['soon', t('ينتهي قريبًا', 'Expiring soon')], ...(['active', 'trial', 'suspended', 'expired', 'cancelled', 'none'] as const).map((x) => [x, subName(x)] as [string, string])], test: (s, v) => (v === 'soon' ? isPro(db, s.id, now) && subOf(db, s.id)!.end - now < 10 * DAY : st(s.id) === v) }]}
       cols={[{ k: 'n', label: t('المحل', 'Store'), val: (s) => n(s.name) }, { k: 's', label: t('الحالة', 'Status'), val: (s) => subName(st(s.id)), cell: (s) => <SubBadge s={st(s.id)} /> }, { k: 'p', label: t('الباقة', 'Plan'), val: (s) => n(plans.find((p) => p.id === subOf(db, s.id)?.planId)?.name) || '-' }, { k: 'e', label: t('ينتهي', 'Ends'), val: (s) => subOf(db, s.id)?.end ?? 0, cell: (s) => { const x = subOf(db, s.id); return <span>{x ? `${date(x.end)}${x.end > now ? `${t('، ', ', ')}${left(x.end, now)}` : ''}` : '-'}</span>; } }]}
       actions={(s) => { const x = subOf(db, s.id); return !x || st(s.id) === 'cancelled' ? <Btn sm kind="main" onClick={() => subForm(s.id, plans)}>{t('فعّل', 'Activate')}</Btn> : <><Btn sm onClick={() => subAct(x.id, 'renew')}>{t('جدّد', 'Renew')}</Btn><Btn sm onClick={() => ui.show(n(s.name), <SubPanel storeId={s.id} />, { wide: true })}>{t('أدِر', 'Manage')}</Btn></>; }} />}

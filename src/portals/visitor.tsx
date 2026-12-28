@@ -1,9 +1,9 @@
 import { useRouteFocus } from '../ui/nav';
 import { lazy, useEffect, useRef, useState } from 'react';
 import { DAY, dayKey, entitled, mallLive } from '../domain/rules';
-import { cardState, todayOffers } from '../domain/selectors';
+import { visibleOffers, blockerOf, cardState, todayOffers } from '../domain/selectors';
 import type { Card, DB, Store } from '../domain/types';
-import { getLang, n, num, shops, t, when } from '../i18n';
+import { norm, getLang, n, num, shops, t, when } from '../i18n';
 import { setSession, useApp } from '../data/store';
 import { call, wait } from '../data/tx';
 import { visitor } from '../data/visitorServices';
@@ -60,7 +60,23 @@ function Suggestions({ onChoose }: { onChoose: (question: string) => void }) {
 
 function HomeQuestion() {
   const [q, setQ] = useState('');
-  return (<form className="say" onSubmit={(e) => { e.preventDefault(); startAsk(q); }}><label className="vh" htmlFor="hq">{t('اسأل المساعد', 'Ask the assistant')}</label><input id="hq" enterKeyHint="send" value={q} autoComplete="off" placeholder={t('احكيلي شو بدك وكم معك', 'Ask about stores or offers')} onChange={(e) => setQ(e.target.value)} /><button type="submit" aria-label={t('اسأل', 'Ask')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button></form>);
+  const {db,mall,session,offers,now} = useV();
+  const [active,setActive]=useState(false);
+  const cfg=db.ai.find(c=>c.mallId===mall.id);
+  const recent=db.convs.filter(c=>c.visitorId===session.visitorId&&c.mallId===mall.id).flatMap(c=>c.msgs)
+    .filter(m=>m.me&&!m.failed).sort((a,b)=>b.at-a.at).map(m=>m.text);
+  const matches=q.trim()?offers.filter(o=>{
+    const store=db.stores.find(s=>s.id===o.storeId);
+    return cfg?.enabled && store && !blockerOf(db,store,cfg,now) && norm(n(o.title)).includes(norm(q.trim()));
+  }).map(o=>n(o.title)):[];
+  const hints=[...new Set([...matches,...recent.filter(x=>norm(x).includes(norm(q.trim())))])].slice(0,4);
+  return (<div className="hint-search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setActive(false);}}
+    onKeyDown={e=>{if(e.key==='Escape')setActive(false);}}>
+    <form className="say" onSubmit={(e) => { e.preventDefault(); startAsk(q); }}><label className="vh" htmlFor="hq">{t('اسأل المساعد', 'Ask the assistant')}</label><input id="hq" onFocus={()=>setActive(true)} enterKeyHint="send" value={q} autoComplete="off" placeholder={t('احكيلي شو بدك وكم معك', 'Ask about stores or offers')} onChange={(e) => {setQ(e.target.value);setActive(true);}} /><button type="submit" aria-label={t('اسأل', 'Ask')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button></form>
+    {active&&hints.length>0&&<div className="hints">
+      <strong>{q.trim()?t('اقتراحات','Suggestions'):t('أسئلتك الأخيرة','Recent questions')}</strong>
+      {hints.map(x=><button type="button" key={x} onMouseDown={e=>e.preventDefault()} onClick={()=>{setQ(x);document.getElementById('hq')?.focus();setActive(false);}}>{x}</button>)}
+    </div>}</div>);
 }
 
 function Home() {
@@ -116,6 +132,13 @@ function ChatInput({ scope, busy, offline, send }: {
   </form>;
 }
 
+function offersInCategory(db:DB,mall:string,cat:string,now:number) {
+  const cfg=db.ai.find(x=>x.mallId===mall);
+  return cfg?.enabled && visibleOffers(db,mall,now).some(o=>{
+    const store=db.stores.find(s=>s.id===o.storeId);
+    return store?.catId===cat&&!blockerOf(db,store,cfg,now);
+  });
+}
 function Chat() {
   const [compact, setCompact] = useState(() => window.matchMedia('(max-height:500px)').matches);
   useEffect(() => {
@@ -146,7 +169,7 @@ function Chat() {
       <Suggestions onChoose={send} />
     </div>}
       {msgs.map((m, index) => m.me ? <div key={m.id} style={{ display: 'contents' }}><p className="me">{m.text}</p>{m.failed && <div className="row" style={{ alignSelf: 'flex-end' }} role="alert"><span className="mute">{t('لم تصل الرسالة', 'Message not sent')}</span><Btn sm kind="main" onClick={() => send(m.text, m.id)}>{t('جرّب مرة ثانية', 'Retry')}</Btn></div>}</div>
-        : <div key={m.id} className="bot"><p>{m.text}</p>{m.steps.length > 0 && <ol className="steps" style={{ marginTop: 10, fontSize: 16 }}>{m.steps.map((s) => <li key={s}>{s}</li>)}</ol>}{m.cards.length > 0 && <div className="rail">{m.cards.map((c) => <CardView key={c.id} c={c} db={db} />)}</div>}{m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now) === 'ok' && <div style={{ marginTop: 10 }}><ClaimBtn id={m.cards[0].id} /></div>}{(m.browse || m.needLoc) && <div className="row" style={{ marginTop: 10 }}>{m.needLoc && !v.loc && <Btn sm kind="main" onClick={() => locate(() => void send(t('الأقرب لي', 'Nearest to me')))}>{t('حدد مكاني', 'Set my location')}</Btn>}{m.browse && <Btn sm kind={m.needLoc ? '' : 'dark'} onClick={() => go(m.directoryCategory ? 'v-stores-cat-' + m.directoryCategory : 'v-stores',
+        : <div key={m.id} className="bot"><p dir="auto">{m.text}</p>{m.cards.length>1 && <small className="swipe-note">{t('اسحب لعرض بقية الخيارات','Swipe for more options')} · {m.cards.length}</small>}{m.steps.length > 0 && <ol className="steps" style={{ marginTop: 10, fontSize: 16 }}>{m.steps.map((s) => <li key={s}>{s}</li>)}</ol>}{m.cards.length > 0 && <div className="rail">{m.cards.map((c) => <CardView key={c.id} c={c} db={db} />)}</div>}{m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now) === 'ok' && <div style={{ marginTop: 10 }}><ClaimBtn id={m.cards[0].id} /></div>}{(m.browse || m.needLoc) && <div className="row" style={{ marginTop: 10 }}>{m.needLoc && !v.loc && <Btn sm kind="main" onClick={() => locate(() => void send(t('الأقرب لي', 'Nearest to me')))}>{t('حدد مكاني', 'Set my location')}</Btn>}{m.browse && m.directoryCategory && offersInCategory(db,mall.id,m.directoryCategory,now) && <Btn sm onClick={()=>go('v-offers',{cat:m.directoryCategory})}>{t('استكشف عروض الفئة','Explore category offers')}</Btn>}{m.browse && <Btn sm kind={m.needLoc ? '' : 'dark'} onClick={() => go(m.directoryCategory ? 'v-stores-cat-' + m.directoryCategory : 'v-stores',
           m.directoryCategory && msgs[index - 1]?.me ? { q: searchTerms(msgs[index - 1].text).join(' ') } : {})}>{t('تصفّح الدليل', 'Browse directory')}</Btn>}</div>}<div className="tools2"><button type="button" onClick={() => copy(m.text)}>{t('انسخ', 'Copy')}</button>{m.reported ? <span className="mute" style={{ paddingTop: 5 }}>{t('وصل بلاغك للإدارة', 'Reported to management')}</span> : <button type="button" onClick={() => ui.form({ title: t('شو الغلط بالجواب؟', 'What is wrong with this answer?'), fields: [{ k: 'note', label: t('احكيلنا باختصار', 'Tell us briefly'), type: 'area', req: true }], submit: t('أرسل البلاغ', 'Send report'), done: t('شكرًا، وصل للإدارة', 'Thank you, sent to management'), run: (x) => visitor.report(m.id, String(x.note)) })}>{t('الجواب غلط؟', 'Wrong answer?')}</button>}</div></div>)}
       {busy && <div className="typing" role="status" aria-label={t('المساعد يكتب', 'The assistant is typing')}><i /><i /><i /></div>}{compact && suggestions}</div>
     <div className="ask">{!compact && suggestions}<ChatInput key={scope} scope={scope} busy={busy} offline={session.offline} send={send} /></div></div>;

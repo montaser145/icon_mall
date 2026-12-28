@@ -13,7 +13,7 @@ setGuard((move) => { void ui.confirm({ title: t('عندك تعديلات لم ت
 /* ---------- الإشعارات والنوافذ ---------- */
 export type V = Record<string, unknown>;
 export interface Field { k: string; label: string; type?: 'text' | 'area' | 'number' | 'select' | 'check' | 'checks' | 'date' | 'datetime' | 'time' | 'color' | 'image' | 'phone' | 'password' | 'email'; req?: boolean; options?: [string, string][]; hint?: string; ph?: string; min?: number; max?: number; integer?: boolean; half?: boolean; ltr?: boolean; show?: (v: V) => boolean; check?: (x: unknown, v: V) => string }
-export interface FormSpec { title: string; fields: Field[] | ((v: V) => Field[]); initial?: V; submit?: string; done?: string; run: (v: V) => unknown; also?: { label: string; done?: string; run: (v: V) => unknown }; note?: ReactNode; aside?: (v: V) => ReactNode; /** مفتاح المسودة، لتمييز عنصر عن آخر */ id?: string; wide?: boolean; onChange?: (v: V, k: string, previous: V) => V }
+export interface FormSpec { title: string; advancedFrom?: string; fields: Field[] | ((v: V) => Field[]); initial?: V; submit?: string; done?: string; run: (v: V) => unknown; also?: { label: string; done?: string; run: (v: V) => unknown }; note?: ReactNode; aside?: (v: V) => ReactNode; /** مفتاح المسودة، لتمييز عنصر عن آخر */ id?: string; wide?: boolean; onChange?: (v: V, k: string, previous: V) => V }
 interface Ask { title: string; body?: ReactNode; yes?: string; danger?: boolean; reason?: string }
 type Dlg = { id: number; kind: 'form'; spec: FormSpec } | { id: number; kind: 'ask'; spec: Ask; done: (r: string | null) => void } | { id: number; kind: 'show'; title: string; node: ReactNode; wide?: boolean; foot?: ReactNode };
 let dlgs: Dlg[] = [], toasts: { id: number; text: string; bad: boolean }[] = [], seq = 0, ver = 0;
@@ -89,9 +89,15 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
     }
     setEr(e); return e;
   };
+  const focusField = (key:string) => {
+    const el = document.getElementById(`${id}-${key}`);
+    const group = el?.closest('details');
+    if(group)group.open=true;
+    el?.focus();
+  };
   const send = async (run: (v: V) => unknown, done?: string) => {
     const e = check(), first = Object.keys(e)[0];
-    if (first) { setTop(t('راجع الحقول المعلّمة', 'Check the marked fields')); document.getElementById(`${id}-${first}`)?.focus(); return; }
+    if (first) { setTop(t('راجع الحقول المعلّمة', 'Check the marked fields')); focusField(first); return; }
     setBusy(true); setTop('');
     try { await call(() => run(v)); forget(); setKept(false); setTouched(false); if (page) setDirty(false); if (done !== '') ui.toast(done ?? t('تم الحفظ', 'Saved')); close?.(); }
     catch (x) { if (!(x instanceof AppError)) console.error(x); setTop(errText(x)); } finally { setBusy(false); }
@@ -100,10 +106,19 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
   const inner = <>
     {kept && <div className="tint row between" role="status" style={{ marginBottom: 14, padding: 12 }}><span>{t('رجّعنا ما كتبته قبل أن تحفظه.', 'We restored what you typed before saving.')}</span><Btn sm onClick={() => { forget(); setKept(false); setTouched(false); setV(spec.initial ?? {}); }}>{t('ابدأ من جديد', 'Start over')}</Btn></div>}
     {spec.note && <div className="mute" style={{ marginBottom: 14 }}>{spec.note}</div>}
-    {top && <p className="err" role="alert" style={{ marginBottom: 14 }}>{top}</p>}
-    <div className="fs">{fields.map((f) => { const fid = `${id}-${f.k}`, set = (x: unknown) => { setTouched(true); setEr((e) => ({ ...e, [f.k]: '' })); setV((o) => { const nv = put(o, f.k, x); return spec.onChange ? spec.onChange(nv, f.k, o) : nv; }); };
+    {top && <div className="err" role="alert" style={{ marginBottom: 14 }}>{top}
+      {fields.filter(f => er[f.k]).map(f => <button type="button" className="jump-field" key={f.k}
+        onClick={() => focusField(f.k)}>{f.label} · {er[f.k]}</button>)}</div>}
+    {(() => {
+      const split = fields.findIndex(f => f.k === spec.advancedFrom);
+      const controls = fields.map((f) => { const fid = `${id}-${f.k}`, set = (x: unknown) => { setTouched(true); setEr((e) => ({ ...e, [f.k]: '' })); setV((o) => { const nv = put(o, f.k, x); return spec.onChange ? spec.onChange(nv, f.k, o) : nv; }); };
       if (f.type === 'check') return <div key={f.k} className={`f ${f.half ? 'half' : ''}`}><label className="chk"><input id={fid} type="checkbox" checked={!!get(v, f.k)} onChange={(e) => set(e.target.checked)} />{f.label}</label>{f.hint && <small>{f.hint}</small>}</div>;
-      return <div key={f.k} className={`f ${f.half ? 'half' : ''}`}><label htmlFor={fid} style={{ fontSize: 14, fontWeight: 500 }}>{f.label}{!f.req && !['checks', 'color'].includes(f.type ?? '') && <span className="mute"> {t('(اختياري)', '(optional)')}</span>}</label><Control f={f} v={get(v, f.k)} set={set} id={fid} bad={!!er[f.k]} /><small id={`${fid}-h`} className={er[f.k] ? 'er' : ''}>{er[f.k] || f.hint}</small></div>; })}</div>
+      return <div key={f.k} className={`f ${f.half ? 'half' : ''}`}><label htmlFor={fid} style={{ fontSize: 14, fontWeight: 500 }}>{f.label}{!f.req && !['checks', 'color'].includes(f.type ?? '') && <span className="mute"> {t('(اختياري)', '(optional)')}</span>}</label><Control f={f} v={get(v, f.k)} set={set} id={fid} bad={!!er[f.k]} /><small id={`${fid}-h`} className={er[f.k] ? 'er' : ''}>{er[f.k] || f.hint}</small></div>; });
+      if (split < 0) return <div className="fs">{controls}</div>;
+      return <><div className="fs">{controls.slice(0,split)}</div>
+        <details className="fold" open><summary>{t('خيارات متقدمة · الكوبونات والشروط والصورة','Advanced · coupons, terms and image')}</summary>
+          <div className="fs">{controls.slice(split)}</div></details></>;
+    })()}
     {spec.aside && <div style={{ marginTop: 16 }}>{spec.aside(v)}</div>}</>;
   const buttons = <><Btn type="submit" kind="main" disabled={busy || (page && !touched)} why={busy ? undefined : t('لم تغيّر شيئًا بعد', 'Nothing has changed yet')}>{busy ? t('جارٍ الحفظ...', 'Saving...') : spec.submit ?? t('احفظ', 'Save')}</Btn>{spec.also && <Btn disabled={busy} onClick={() => send(spec.also!.run, spec.also!.done)}>{spec.also.label}</Btn>}</>;
   const onSubmit = (e: React.FormEvent) => { e.preventDefault(); void send(spec.run, spec.done); };
@@ -114,9 +129,10 @@ function Shell({ title, close, children, foot, wide, mini, form }: { title: stri
   const ref = useRef<HTMLDivElement>(null), id = useId();
   useEffect(() => {
     const old = document.activeElement as HTMLElement | null, el = ref.current!;
+    const overflow = document.body.style.overflow;
     (el.querySelector<HTMLElement>('.in input:not([type=file]):not([type=checkbox]),.in select,.in textarea') ?? el.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true });
     document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = ''; old?.focus?.({ preventScroll: true }); };
+    return () => { document.body.style.overflow = overflow; old?.focus?.({ preventScroll: true }); };
   }, []);
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); }
@@ -151,14 +167,32 @@ export function Load({ children }: { children: ReactNode }) {
 }
 export const Stat = ({ v, label, to, hot, small }: { v: ReactNode; label: string; to?: string | (() => void); hot?: boolean; small?: string }) => { const c = <><b className="n">{v}</b><span>{label}{small && <><br /><small>{small}</small></>}</span></>; return to ? <button type="button" className={`stat ${hot ? 'hot' : ''}`} onClick={typeof to === 'string' ? () => go(to) : to}>{c}</button> : <div className={`stat ${hot ? 'hot' : ''}`}>{c}</div>; };
 export const Bars = ({ rows, empty }: { rows: [string, number, string?][]; empty?: string }) => { const m = Math.max(1, ...rows.map((r) => r[1])); return rows.length ? <div>{rows.map(([l, x, s]) => <div className="bar" key={l}><span>{l}</span><i style={{ width: `${Math.max(1, (x / m) * 100)}%` }} /><b className="n">{s ?? x.toLocaleString('en-US')}</b></div>)}</div> : <p className="mute">{empty ?? t('لا بيانات في هذه الفترة', 'No data in this period')}</p>; };
-export const Days = ({ data, label }: { data: [string, number][]; label: string }) => { const m = Math.max(1, ...data.map((d) => d[1])), top = data.findIndex((d) => d[1] === m); return <figure><div className="days" role="img" aria-label={label}>{data.map((d, i) => <i key={d[0]} title={`${d[0]}: ${d[1]}`} className={i === top ? 'hi' : ''} style={{ height: `${(d[1] / m) * 100}%` }} />)}</div><figcaption className="row between mute ltr" style={{ marginTop: 6 }}><span>{data[0]?.[0]}</span><span>{data.at(-1)?.[0]}</span></figcaption></figure>; };
-export const Meter = ({ ratio, mark }: { ratio: number; mark?: number }) => <div className="meter" role="meter" aria-label={t('نسبة الصرف من الحد', 'Share of limit spent')} aria-valuenow={Math.round(ratio * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${Math.min(100, ratio * 100)}%` }} />{mark !== undefined && <u style={{ insetInlineStart: `${mark}%` }} />}</div>;
+export function Days({data,label}: {data:[string,number][];label:string}) {
+  const [pick, setPick] = useState<string>();
+  const peak = Math.max(0,...data.map(d => d[1]));
+  const top = data.findIndex(d => d[1] === peak);
+  const chosen = data.findIndex(d => d[0] === pick);
+  if (!data.length) return <p className="mute">{t('لا توجد بيانات للفترة', 'No data in this period')}</p>;
+  const index = chosen < 0 ? top : chosen;
+  const value = data[index].join(' · ');
+  return <figure className="trend">
+    <div className="days" dir="ltr" aria-hidden="true">{data.map(([date,v],i) =>
+      <i key={date} title={date+': '+v} className={i===index?'hi':''} style={{height:100*v/(peak||1)+'%'}} />)}
+    </div>
+    <input type="range" dir="ltr" min={0} max={data.length-1} value={index}
+      aria-label={label} aria-valuetext={value} onChange={e=>setPick(data[Number(e.target.value)][0])}/>
+    <figcaption className="row between mute ltr"><span>{data[0][0]}</span><span>{data.at(-1)?.[0]}</span></figcaption>
+    <div className="reading"><span>{chosen<0?t('أعلى قيمة','Peak'):t('اليوم المحدد','Selected day')}</span><bdi dir="ltr">{value}</bdi></div>
+  </figure>;
+}
+export const Meter = ({ ratio, mark }: { ratio: number; mark?: number }) => <div className="meter" role="meter" aria-label={t('نسبة الصرف من الحد', 'Share of limit spent')} aria-valuenow={Math.max(0,Math.min(100,Math.round(ratio * 100)))} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${Math.min(100, ratio * 100)}%` }} />{mark !== undefined && <u style={{ insetInlineStart: `${mark}%` }} />}</div>;
 
 /* ---------- الجدول ---------- */
 export interface Col<R> { k: string; label: string; val: (r: R) => string | number; cell?: (r: R) => ReactNode }
 export interface Filter<R> { k: string; label: string; options: [string, string][]; test: (r: R, v: string) => boolean }
-export function Grid<R extends { id: string }>({ rows, cols, filters = [], actions, onRow, empty, per = 10, file, start, search = true, sort: s0 }: { rows: R[]; cols: Col<R>[]; filters?: Filter<R>[]; actions?: (r: R) => ReactNode; onRow?: (r: R) => void; empty: ReactNode; per?: number; file?: string; start?: Record<string, string>; search?: boolean; sort?: [string, 1 | -1] }) {
+export function Grid<R extends { id: string }>({ rows, cols, cardSwitch, filters = [], actions, onRow, empty, per = 10, file, start, search = true, sort: s0 }: { rows: R[]; cardSwitch?:boolean; cols: Col<R>[]; filters?: Filter<R>[]; actions?: (r: R) => ReactNode; onRow?: (r: R) => void; empty: ReactNode; per?: number; file?: string; start?: Record<string, string>; search?: boolean; sort?: [string, 1 | -1] }) {
   const results = useRef<HTMLDivElement>(null);
+  const [cards,setCards]=useKept('grid-cards',false);
   const gk = cols.map((c) => c.k).join(''), [q, setQ] = useKept(`${gk}q`, ''), [fv, setFv] = useKept<Record<string, string>>(`${gk}f`, start ?? {}), [sort, setSort] = useKept<[string, 1 | -1] | null>(`${gk}s`, s0 ?? null), [page, setPage] = useKept(`${gk}p`, 0), id = useId();
   const k = JSON.stringify(start ?? {}); const [k0, setK0] = useState(k); if (k !== k0) { setK0(k); setFv(start ?? {}); setPage(0); }
   const nq = norm(q);
@@ -184,8 +218,12 @@ export function Grid<R extends { id: string }>({ rows, cols, filters = [], actio
       {active && <Btn kind="text" sm onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>}
       {file && <span className="end"><Btn sm onClick={() => saveFile(`${file}.csv`, `\ufeff${[cols.map((c) => c.label), ...list.map((r) => cols.map((c) => c.val(r)))].map((r) => r.map((x) => `"${String(x).replace(/^([=+\-@])(?=\D)/, "'$1").replace(/"/g, '""')}"`).join(',')).join('\n')}`, 'text/csv')}>{t(`نزّل CSV (${list.length})`, `Export CSV (${list.length})`)}</Btn></span>}
     </div>}
+    {cardSwitch&&<div className="picks">
+      <button type="button" className="pick" aria-pressed={!cards} onClick={()=>setCards(false)}>{t('جدول','Table')}</button>
+      <button type="button" className="pick" aria-pressed={cards} onClick={()=>setCards(true)}>{t('بطاقات','Cards')}</button>
+    </div>}
     {active && <p className="mute" role="status">{t(`النتائج: ${list.length} من ${rows.length}`, `Showing ${list.length} of ${rows.length}`)}</p>}
-    {list.length > 1 && <div className="mobile-sort">
+    {list.length > 1 && <div className="mobile-sort" style={cardSwitch&&cards?{display:"flex"}:undefined}>
       <select className="inp" value={sc ? sc.k : ''} aria-label={t('رتّب حسب', 'Sort by')}
         onChange={e => { setSort(e.target.value ? [e.target.value, 1] : null); setPage(0); }}>
         <option value="">{t('الترتيب الافتراضي', 'Default order')}</option>
@@ -195,7 +233,13 @@ export function Grid<R extends { id: string }>({ rows, cols, filters = [], actio
         {sort[1] === 1 ? t('تصاعدي ↑', 'Ascending ↑') : t('تنازلي ↓', 'Descending ↓')}
       </Btn>}
     </div>}
-    {!list.length ? <Empty title={t('لا نتائج', 'No results')} body={t('جرّب كلمة أقصر أو امسح التصفية.', 'Try a shorter word or clear the filters.')} action={<Btn onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>} /> : <div className="tw" ref={results} tabIndex={-1} role="group" aria-label={t(`صفحة ${p + 1} من ${pages}`, `Page ${p + 1} of ${pages}`)}><table className="grid"><thead><tr>{cols.map((c) => <th key={c.k} aria-sort={sort?.[0] === c.k ? (sort[1] === 1 ? 'ascending' : 'descending') : undefined}><button type="button" onClick={() => { setSort(sort?.[0] === c.k ? [c.k, sort[1] === 1 ? -1 : 1] : [c.k, 1]); setPage(0); }}>{c.label}{sort?.[0] === c.k ? (sort[1] === 1 ? ' ↑' : ' ↓') : ''}</button></th>)}{actions && <th><span className="vh">{t('إجراءات', 'Actions')}</span></th>}</tr></thead>
+    {!list.length ? <Empty title={t('لا نتائج', 'No results')} body={t('جرّب كلمة أقصر أو امسح التصفية.', 'Try a shorter word or clear the filters.')} action={<Btn onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>} /> : cardSwitch&&cards ? <div className="record-cards" ref={results} tabIndex={-1}>
+      {view.map(r=><article key={r.id} className="card">
+        <h3><button type="button" onClick={()=>onRow?.(r)}>{cols[0].val(r)}</button></h3>
+        {cols.slice(1).map(c=><div className="reading" key={c.k}><span className="mute">{c.label}</span>{c.cell?c.cell(r):c.val(r)}</div>)}
+        <div className="row">{actions?.(r)}</div>
+      </article>)}
+    </div> : <div className="tw" ref={results} tabIndex={-1} role="group" aria-label={t(`صفحة ${p + 1} من ${pages}`, `Page ${p + 1} of ${pages}`)}><table className="grid"><thead><tr>{cols.map((c) => <th key={c.k} aria-sort={sort?.[0] === c.k ? (sort[1] === 1 ? 'ascending' : 'descending') : undefined}><button type="button" onClick={() => { setSort(sort?.[0] === c.k ? [c.k, sort[1] === 1 ? -1 : 1] : [c.k, 1]); setPage(0); }}>{c.label}{sort?.[0] === c.k ? (sort[1] === 1 ? ' ↑' : ' ↓') : ''}</button></th>)}{actions && <th><span className="vh">{t('إجراءات', 'Actions')}</span></th>}</tr></thead>
       <tbody>{view.map((r) => <tr key={r.id} className={onRow ? 'go' : ''} onClick={onRow ? () => onRow(r) : undefined}>{cols.map((c, i) => <td key={c.k} data-l={c.label}>{i === 0 ? (onRow ? <button type="button" className="t" onClick={(e) => { e.stopPropagation(); onRow(r); }}>{c.cell ? c.cell(r) : c.val(r)}</button> : <div className="t">{c.cell ? c.cell(r) : c.val(r)}</div>) : c.cell ? c.cell(r) : <span className="n">{c.val(r)}</span>}</td>)}{actions && <td className="x"><div className="acts">{actions(r)}</div></td>}</tr>)}</tbody></table></div>}
     {pages > 1 && <div className="pager"><Btn sm disabled={p === 0} onClick={() => turnPage(p - 1)}>{t('السابق', 'Previous')}</Btn><span className="n">{t(`صفحة ${p + 1} من ${pages}`, `Page ${p + 1} of ${pages}`)}</span><Btn sm disabled={p >= pages - 1} onClick={() => turnPage(p + 1)}>{t('التالي', 'Next')}</Btn></div>}
   </section>;
@@ -214,7 +258,7 @@ export async function copy(text: string) { try { await navigator.clipboard.write
 /** في المتصفح العادي نفتح الطباعة، وداخل Claude نحفظ نسخة جاهزة للطباعة */
 export function printDoc(title: string, el: HTMLElement | null) {
   if (!el) return;
-  const html = `<!doctype html><html lang="${document.documentElement.lang}" dir="${document.documentElement.dir}"><meta charset="utf-8"><title>${title}</title><style>body{font:16px/1.6 'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#1E0309;max-width:720px;margin:32px auto;padding:0 20px}h1,h2,h3,p,dl,dd{margin:0 0 10px}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #999;text-align:start}.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 20px}button{display:none}svg{max-width:100%}</style>${el.innerHTML}`;
+  const html = `<!doctype html><html lang="${document.documentElement.lang}" dir="${document.documentElement.dir}"><meta charset="utf-8"><title>${title}</title><style>body{font:16px/1.6 'IBM Plex Sans Arabic',Tahoma,sans-serif;color:#1E0309;max-width:720px;margin:32px auto;padding:0 20px}h1,h2,h3,p,dl,dd{margin:0 0 10px}@page{margin:16mm} thead{display:table-header-group}tr{break-inside:avoid}th{color:#4B0D22;border-top:2px solid #4B0D22}td{font-variant-numeric:tabular-nums}table{width:100%;border-collapse:collapse}td,th{padding:8px;border-bottom:1px solid #999;text-align:start}.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 20px}button{display:none}svg{max-width:100%}</style>${el.innerHTML}`;
   if (!(window as unknown as { claude?: Claude }).claude && window.self === window.top) { const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0'; document.body.append(f); f.contentDocument!.write(html); f.contentDocument!.close(); setTimeout(() => { f.contentWindow!.print(); setTimeout(() => f.remove(), 1500); }, 200); } else void saveFile(`${title}.html`, html, 'text/html');
 }
 /** بوابة الزائر تتبع المول الذي مسح رمزه، حتى لو كان صاحب الجهاز مدير مول آخر */

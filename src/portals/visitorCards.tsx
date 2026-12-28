@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react';
-import { canClaim, entitled, isOpen, quotaOf } from '../domain/rules';
+import { remaining, canClaim, entitled, isOpen, quotaOf } from '../domain/rules';
 import { listedStores, visibleOffers } from '../domain/selectors';
 import type { DB, Offer, Product, Store } from '../domain/types';
-import { n, num, t } from '../i18n';
+import { left, n, num, t } from '../i18n';
 import { useApp } from '../data/store';
 import { visitor, visitorOf } from '../data/visitorServices';
 import { Art, Icon, isPhoto } from '../ui/art';
@@ -17,6 +17,7 @@ const claim = (id: string) => act(() => visitor.claim(id), t('الكوبون ص�
 export const Fav = ({ kind, id, on }: { kind: 'favStores' | 'favProducts' | 'favOffers'; id: string; on: boolean }) => <button type="button" className="ib" aria-pressed={on} aria-label={on ? t('أزل من المفضلة', 'Remove from favourites') : t('أضف إلى المفضلة', 'Add to favourites')} onClick={() => act(() => visitor.favorite(kind, id))}><Icon k="heart" fill={on} /></button>;
 
 export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boolean; saved?: boolean }) {
+  const { now } = useApp();
   const store = db.stores.find((x) => x.id === o.storeId)!, title = n(o.title);
   const card = <button type="button" className="tile" onClick={() => go(`v-offer-${o.id}`)}>
     <span className="tag">{offerTag(o)}</span>
@@ -26,6 +27,8 @@ export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boo
       <h3>{title}</h3>
       <span className="mute">{n(store.name)}</span>
       <span className="price n"><bdi>{num(o.after, 2)}</bdi> <small>{t('شيكل', 'ILS')} {o.before > o.after && <s><bdi>{num(o.before, 2)}</bdi></s>}</small></span>
+      <span className="stockline"><span>{left(o.end,now)}</span>
+        {remaining(db,o)===0 ? t('نفدت الكوبونات','No coupons left') : t(`${remaining(db,o)} كوبون`,`${remaining(db,o)} left`)}</span>
     </span>
   </button>;
   // Only the visitor's home and offer list enable quick save. Previews stay read-only.

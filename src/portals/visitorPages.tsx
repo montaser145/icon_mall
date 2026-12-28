@@ -10,8 +10,8 @@ import { visitor } from '../data/visitorServices';
 import { Art, Icon, isPhoto, litOf, MallModel, ShopFront } from '../ui/art';
 import { act, ask, back, Badge, Btn, copy, Empty, go, saveFile, share, Tabs, ui, useKept } from '../ui/kit';
 import { offerTag } from '../ui/labels';
-import { Here, legsTo, WayPage } from './places';
-import { defaultSpot, visitorSpot } from '../domain/selectors';
+import { Here, locate, legsTo, WayPage } from './places';
+import { distance, defaultSpot, visitorSpot } from '../domain/selectors';
 import { Peek, useV, Fav, OfferTile, zoom, StoreLine, ClaimBtn } from './visitorCards';
 
 /* ---------- الدليل والمحل ---------- */
@@ -48,10 +48,13 @@ function StorePage({ id }: { id: string }) {
 /* ---------- العروض ---------- */
 function Offers() {
   const { db, offers, mall, now, v } = useV(), [query, setQuery] = useKept('query', ''), [tab, setTab] = useKept<'all' | 'today' | 'soon'>('tab', 'all'), [cat, setCat] = useKept('cat', ''), [max, setMax] = useKept('max', ''), [disc, setDisc] = useKept('disc', ''), [sort, setSort] = useKept('sort', 'new'), today = new Set(todayOffers(db, mall.id, now).map((o) => o.id));
+  const [floor,setFloor] = useKept('floor',''), [open,setOpen] = useKept('open',false);
+  const spot = visitorSpot(db,v);
   const terms = searchTerms(query);
   const stores = new Map(db.stores.filter(s => s.mallId === mall.id).map(s => [s.id, s]));
   const list = offers.filter(o => {
     const store = stores.get(o.storeId);
+    if (!store || (floor && floor!==store.floorId) || (open && !isOpen(store,now))) return false;
     if (tab === 'today' && !today.has(o.id)) return false;
     if (tab === 'soon' && o.end - now >= 3 * DAY) return false;
     if (cat && store?.catId !== cat) return false;
@@ -61,8 +64,9 @@ function Offers() {
     return terms.every(term => text.includes(term));
   });
   list.sort((a, b) => ({ new: b.start - a.start, price: a.after - b.after, disc: discountOf(b) - discountOf(a), end: a.end - b.end })[sort] ?? 0);
-  const any = query || cat || max || disc || tab !== 'all' || sort !== 'new';
-  const reset = () => { setQuery(''); setTab('all'); setCat(''); setMax(''); setDisc(''); setSort('new'); };
+  if (sort==='near' && spot) list.sort((a,b)=>distance(db,spot,stores.get(a.storeId)!)-distance(db,spot,stores.get(b.storeId)!));
+  const any = floor || open || query || cat || max || disc || tab !== 'all' || sort !== 'new';
+  const reset = () => { setFloor(''); setOpen(false); setQuery(''); setTab('all'); setCat(''); setMax(''); setDisc(''); setSort('new'); };
   const S = ({ id, l, v, set, o }: { id: string; l: string; v: string; set: (x: string) => void; o: [string, string][] }) => <div className="f" style={{ flex: '1 1 140px', maxWidth: 220 }}><label htmlFor={id} style={{ fontSize: 14 }}>{l}</label><select id={id} className="inp" value={v} onChange={(e) => set(e.target.value)}>{o.map(([a, b]) => <option key={a} value={a}>{b}</option>)}</select></div>;
   return <div className="vw offer-browser" style={{ paddingBottom: 44 }}>
     <div className="offer-heading"><h1>{t('شو عليه خصم؟', "What's on offer?")}</h1>
@@ -76,7 +80,14 @@ function Offers() {
           onClick={() => { setQuery(''); document.getElementById('offer-search')?.focus(); }}><Icon k="x" s={18} /></button>}
       </div>
     </div>
-    <Tabs label={t('العروض', 'Offers')} value={tab} set={setTab} items={[['all', t('كل العروض', 'All offers')], ['today', t('اليوم', 'Today')], ['soon', t('تنتهي قريبًا', 'Ending soon')]]} /><div className="tools" style={{ marginTop: 12 }}>{S({ id: 'oc', l: t('التصنيف', 'Category'), v: cat, set: setCat, o: [['', t('الكل', 'All')], ...db.categories.filter((c) => c.mallId === mall.id && c.active).map((c) => [c.id, n(c.name)] as [string, string])] })}{S({ id: 'op', l: t('السعر', 'Price'), v: max, set: setMax, o: [['', t('أي سعر', 'Any')], ['30', t('حتى 30', 'Up to 30')], ['80', t('حتى 80', 'Up to 80')], ['200', t('حتى 200', 'Up to 200')]] })}{S({ id: 'od', l: t('الخصم', 'Discount'), v: disc, set: setDisc, o: [['', t('أي خصم', 'Any')], ['20', t('20% أو أكثر', '20%+')], ['40', t('40% أو أكثر', '40%+')]] })}{S({ id: 'os', l: t('الترتيب', 'Sort'), v: sort, set: setSort, o: [['new', t('الأحدث', 'Newest')], ['price', t('الأرخص', 'Cheapest')], ['disc', t('أعلى خصم', 'Biggest discount')], ['end', t('ينتهي أولًا', 'Ending first')]] })}</div>
+    <Tabs label={t('العروض', 'Offers')} value={tab} set={setTab} items={[['all', t('كل العروض', 'All offers')], ['today', t('اليوم', 'Today')], ['soon', t('تنتهي قريبًا', 'Ending soon')]]} /><div className="tools" style={{ marginTop: 12 }}>{S({ id: 'oc', l: t('التصنيف', 'Category'), v: cat, set: setCat, o: [['', t('الكل', 'All')], ...db.categories.filter((c) => c.mallId === mall.id && c.active).map((c) => [c.id, n(c.name)] as [string, string])] })}{S({ id: 'op', l: t('السعر', 'Price'), v: max, set: setMax, o: [['', t('أي سعر', 'Any')], ['30', t('حتى 30', 'Up to 30')], ['80', t('حتى 80', 'Up to 80')], ['200', t('حتى 200', 'Up to 200')]] })}{S({ id: 'od', l: t('الخصم', 'Discount'), v: disc, set: setDisc, o: [['', t('أي خصم', 'Any')], ['20', t('20% أو أكثر', '20%+')], ['40', t('40% أو أكثر', '40%+')]] })}{S({ id: 'os', l: t('الترتيب', 'Sort'), v: sort, set: setSort, o: [['new', t('الأحدث', 'Newest')], ['price', t('الأرخص', 'Cheapest')], ['disc', t('أعلى خصم', 'Biggest discount')], ['end', t('ينتهي أولًا', 'Ending first')],...(spot ? [['near',t('بالقرب مني','Near me')] as [string,string]]:[])] })}
+      {S({id:'floor-filter',l:t('الطابق','Floor'),v:floor,set:setFloor,o:[['',t('كل الطوابق','All floors')],...db.floors.filter(f=>f.mallId===mall.id).map(f=>[f.id,n(f.name)] as [string,string])]})}
+    </div>
+    <div className="row nearby">
+      <button className="pick" type="button" aria-pressed={open} onClick={()=>setOpen(!open)}>{t('مفتوح الآن','Open now')}</button>
+      <button className="pick" type="button" aria-pressed={!!spot&&sort==='near'} onClick={()=>spot?setSort(sort==='near'?'new':'near'):locate(()=>setSort('near'))}>{t('بالقرب مني','Near me')}</button>
+      {sort==='near' && spot && <Here/>}
+    </div>
     <div className="row between offer-count">
       <span role="status">{t(`عدد العروض: ${list.length}`, `Offers: ${list.length}`)}</span>
       {any && <button type="button" className="reset-offers" onClick={reset}>{t('مسح الكل', 'Reset all')}</button>}
@@ -84,7 +95,8 @@ function Offers() {
     {list.length ? <div className="tiles">{list.map((o) => <OfferTile key={o.id} o={o} db={db} saved={mall.flags.favorites ? v.favOffers.includes(o.id) : undefined} />)}</div> : <div className="offers-empty"><Empty
       title={any ? t('ما لقينا عروض مطابقة', 'No matching offers') : t('لا عروض الآن', 'No offers right now')}
       body={any ? t('جرّب اسمًا آخر أو غيّر التصفية.', 'Try a different name or change the filters.') : t('تظهر العروض الجديدة هنا عند نشرها.', 'New offers will appear here.')}
-      action={<Btn onClick={() => go('v-stores')}>{t('تصفّح الدليل', 'Browse directory')}</Btn>} /></div>}</div>;
+      action={<div className="row">{query && (floor||open||cat||max||disc||tab!=='all') && <Btn onClick={()=>{reset();setQuery(query);}}>{t('نفس البحث بدون فلاتر','Keep search, remove filters')}</Btn>}
+      <Btn onClick={() => go('v-stores',{q:terms.join(' ')})}>{t('تصفّح الدليل', 'Browse directory')}</Btn></div>} /></div>}</div>;
 }
 function OfferPage({ id }: { id: string }) {
   const { db, offers, v, now, flo, mall } = useV(), o = offers.find((x) => x.id === id), seen = useRef('');
@@ -126,12 +138,18 @@ function Coupons({ id }: { id: string }) {
   const list = all.filter((c) => { const s = couponState(c, now); return tab === 'expired' ? s === 'expired' || s === 'cancelled' : s === tab; });
   return <div className="vw" style={{ paddingBottom: 44, maxWidth: 860 }}><h1 style={{ padding: '10px 0 8px' }}>{t('كوبوناتي', 'My coupons')}</h1><Tabs label={t('الكوبونات', 'Coupons')} value={tab} set={setTab} items={[['ready', t('جاهزة', 'Ready')], ['used', t('استخدمتها', 'Used')], ['expired', t('انتهت', 'Expired')]]} />{list.length ? <div className="lines" style={{ marginTop: 12 }}>{list.map((c) => { const o = db.offers.find((x) => x.id === c.offerId); return <button type="button" className="li" key={c.id} onClick={() => go(`v-coupons-${c.id}`)}><span style={{ width: 80, flex: 'none' }}><Art k={o?.image ?? 'gift'} w={80} /></span><span className="grow"><h3>{n(o?.title)}</h3><span className="mute">{n(db.stores.find((s) => s.id === c.storeId)?.name)}{t('، ', ', ')}{tab === 'ready' ? left(c.expiresAt, now) : tab === 'used' ? when(c.redeemedAt!) : date(c.expiresAt)}</span></span><b className="d ltr" style={{ fontSize: 24 }}>{c.code}</b></button>; })}</div> : <Empty title={tab === 'ready' ? t('ما معك كوبونات بعد', 'No coupons yet') : t('لا شيء هنا', 'Nothing here')} body={tab === 'ready' ? t('خذ كوبونًا من أي عرض، وتلاقيه هون.', 'Claim one from any offer and find it here.') : undefined} action={<Btn kind="dark" onClick={() => go('v-offers')}>{t('شوف العروض', 'See offers')}</Btn>} />}</div>;
 }
+function LargeCode({id}:{id:string}) {
+  const {db,session,mall,now}=useV();
+  const c=db.coupons.find(x=>x.id===id&&x.visitorId===session.visitorId&&x.mallId===mall.id);
+  if(!c||couponState(c,now)!=='ready') return <p role="status">{t('الكوبون لم يعد متاحًا','Coupon no longer available')}</p>;
+  return <div className="qr-big"><Qr text={`ICON:${c.mallId}:${c.code}`} size={340}/><bdi dir="ltr">{c.code}</bdi><span>{ils(c.price)}</span></div>;
+}
 function CouponPage({ c }: { c: Coupon }) {
   const { db, now, flo } = useV(), [, tick] = useState(0), o = db.offers.find((x) => x.id === c.offerId), s = db.stores.find((x) => x.id === c.storeId)!, st = couponState(c, now), ms = Math.max(0, c.expiresAt - now);
   useEffect(() => { const x = setInterval(() => tick((k) => k + 1), 1000); return () => clearInterval(x); }, []);
   const d = Math.floor(ms / DAY), p = (x: number) => String(Math.floor(x)).padStart(2, '0'), clock = `${p((ms / 36e5) % 24)}:${p((ms / 6e4) % 60)}:${p((ms / 1e3) % 60)}`;
   const head = { ready: t('فرجيه للكاشير', 'Show the cashier'), used: t('صحتين! استخدمته', 'Used. Enjoy!'), expired: t('خلص العرض', 'Expired'), cancelled: t('ألغيته', 'Cancelled') }[st];
-  return <div style={{ background: st === 'ready' ? 'var(--red)' : 'var(--mint)', color: 'var(--ink)', minHeight: 'calc(100dvh - 134px)' }}><div className="vw" style={{ maxWidth: 620, paddingBlock: '8px 40px' }}><Btn kind="text" sm onClick={() => back('v-coupons')}>{t('كوبوناتي', 'My coupons')}</Btn><h1 style={{ margin: '4px 0 18px' }}>{head}</h1><div className="ticket"><div className="row between"><div><span className="mute">{t('رقم الكوبون', 'Coupon code')}</span><div className="d ltr" style={{ fontSize: 'clamp(40px,12vw,64px)', textDecoration: st === 'ready' ? undefined : 'line-through' }}>{c.code}</div></div><div style={{ opacity: st === 'ready' ? 1 : 0.25 }}><Qr text={`ICON:${c.mallId}:${c.code}`} size={150} /></div></div></div>
+  return <div style={{ background: st === 'ready' ? 'var(--red)' : 'var(--mint)', color: 'var(--ink)', minHeight: 'calc(100dvh - 134px)' }}><div className="vw" style={{ maxWidth: 620, paddingBlock: '8px 40px' }}><Btn kind="text" sm onClick={() => back('v-coupons')}>{t('كوبوناتي', 'My coupons')}</Btn><h1 style={{ margin: '4px 0 18px' }}>{head}</h1><div className="ticket"><div className="row between"><div><span className="mute">{t('رقم الكوبون', 'Coupon code')}</span><div className="d ltr" style={{ fontSize: 'clamp(40px,12vw,64px)', textDecoration: st === 'ready' ? undefined : 'line-through' }}>{c.code}</div></div>{st==='ready' && <button className="qr-zoom" type="button" onClick={()=>ui.show(head,<LargeCode id={c.id}/>)}><Qr text={`ICON:${c.mallId}:${c.code}`} size={150}/>{t('كبّر الرمز','Enlarge QR')}</button>}</div></div>
     <div className="ticket" style={{ borderBottom: 0 }}><div className="row between" style={{ alignItems: 'end' }}><div className="grow"><h2>{n(o?.title)}</h2><p className="mute">{n(s.name)}{t('، ', ', ')}{n(flo(s.floorId)?.name)}</p></div><span className="price n" style={{ fontSize: 62 }}>{num(c.price, 2)}<small>{t('شيكل', 'ILS')}</small></span></div></div>
     <p style={{ margin: '16px 0', fontWeight: 600 }} className="n">{st === 'ready' ? <>{t('ينتهي بعد', 'Ends in')} {d > 0 && t(`${daysAr(d)} و`, `${d}d `)}<span className="ltr">{clock}</span></> : st === 'used' ? when(c.redeemedAt!) : date(c.expiresAt)}</p>{n(o?.terms) && <p style={{ marginBottom: 16 }}>{n(o?.terms)}</p>}
     <div className="row">{st === 'ready' && <Btn kind="dark" onClick={() => copy(c.code)}>{t('انسخ الرقم', 'Copy code')}</Btn>}<Btn onClick={() => go(`v-way-${s.id}`)}>{t('كيف أوصل؟', 'Get directions')}</Btn>{st === 'ready' && <Btn kind="text" onClick={() => ask({ title: t('تلغي الكوبون؟', 'Cancel this coupon?'), body: t('يرجع لغيرك، وتقدر تأخذ واحدًا جديدًا إذا بقي.', 'It goes back to others. You may claim a new one if any remain.'), yes: t('ألغِه', 'Cancel it') }, () => visitor.cancelCoupon(c.id), t('أُلغي الكوبون', 'Coupon cancelled'))}>{t('ألغِ الكوبون', 'Cancel coupon')}</Btn>}{st !== 'ready' && <Btn kind="dark" onClick={() => go('v-offers')}>{t('عروض ثانية', 'More offers')}</Btn>}</div></div></div>;
@@ -143,7 +161,7 @@ function Saved() {
   if (!mall.flags.favorites) return <div className="vw"><Empty title={t('المفضلة متوقفة في هذا المول', 'Favourites are off in this mall')} /></div>;
   const fo = db.offers.filter((o) => v.favOffers.includes(o.id)), fs = stores.filter((s) => v.favStores.includes(s.id)), fp = db.products.filter((p) => v.favProducts.includes(p.id));
   const Row = ({ k, id, title, sub, to }: { k: 'favStores' | 'favProducts' | 'favOffers'; id: string; title: string; sub: string; to: string }) => <div><button type="button" className="grow" style={{ minHeight: 46 }} onClick={() => go(to)}><h3>{title}</h3><span className="mute">{sub}</span></button><Btn sm onClick={() => act(() => visitor.favorite(k, id), t('أُزيل', 'Removed'))}>{t('أزل', 'Remove')}</Btn></div>;
-  const rows = tab === 'offers' ? fo.map((o) => <Row key={o.id} k="favOffers" id={o.id} title={n(o.title)} sub={offers.some((x) => x.id === o.id) ? `${ils(o.after)}${t('، ', ', ')}${left(o.end, now)}` : t('لم يعد متاحًا', 'No longer available')} to={`v-offer-${o.id}`} />) : tab === 'stores' ? fs.map((s) => <Row key={s.id} k="favStores" id={s.id} title={n(s.name)} sub={n(db.floors.find((f) => f.id === s.floorId)?.name)} to={`v-store-${s.id}`} />) : fp.map((p) => <Row key={p.id} k="favProducts" id={p.id} title={n(p.name)} sub={productVisible(db, p, now) ? ils(p.price) : t('غير معروض الآن', 'Not listed now')} to={productVisible(db, p, now) ? `v-product-${p.id}` : `v-store-${p.storeId}`} />);
+  const rows = tab === 'offers' ? fo.map((o) => <Row key={o.id} k="favOffers" id={o.id} title={n(o.title)} sub={offers.some((x) => x.id === o.id) ? `${ils(o.after)} · ${o.end-now<3*DAY?t('ينتهي قريبًا · ', 'Ending soon · '):''}${left(o.end, now)}` : o.end<=now?t('انتهى العرض','Expired'):t('لم يعد متاحًا', 'No longer available')} to={`v-offer-${o.id}`} />) : tab === 'stores' ? fs.map((s) => <Row key={s.id} k="favStores" id={s.id} title={n(s.name)} sub={n(db.floors.find((f) => f.id === s.floorId)?.name)} to={`v-store-${s.id}`} />) : fp.map((p) => <Row key={p.id} k="favProducts" id={p.id} title={n(p.name)} sub={productVisible(db, p, now) ? ils(p.price) : t('غير معروض الآن', 'Not listed now')} to={productVisible(db, p, now) ? `v-product-${p.id}` : `v-store-${p.storeId}`} />);
   return <div className="vw" style={{ maxWidth: 860, paddingBottom: 44 }}><h1 style={{ padding: '10px 0 8px' }}>{t('المفضلة', 'Favourites')}</h1><Tabs label={t('المفضلة', 'Favourites')} value={tab} set={setTab} items={[['offers', `${t('عروض', 'Offers')} ${fo.length}`], ['stores', `${t('محلات', 'Stores')} ${fs.length}`], ['products', `${t('منتجات', 'Products')} ${fp.length}`]]} />{rows.length ? <div className="lines" style={{ marginTop: 12 }}>{rows}</div> : <Empty title={t('ما حفظت شيئًا بعد', 'Nothing saved yet')} body={t('اضغط القلب على أي عرض أو محل.', 'Tap the heart on any offer or store.')} />}</div>;
 }
 function Info() {

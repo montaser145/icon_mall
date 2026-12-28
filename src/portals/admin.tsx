@@ -3,7 +3,7 @@ import { balanceOf, budgetOf, DAY, dayKey, dueOf, isPro, lifecycle, offerPrice, 
 import { visibleOffers } from '../domain/selectors';
 import type { Category, Offer, Perm, Product, Store, Txt } from '../domain/types';
 import { admin, queueOf, type ReviewKind, type StoreInput } from '../data/services';
-import { useApp } from '../data/store';
+import { getDB, useApp } from '../data/store';
 import { d, date, ils, left, n, num, t, when } from '../i18n';
 import { Art, ART_KEYS, litOf, MallModel, ShopFront } from '../ui/art';
 import { act, artName, ask, Badge, Bars, bi, blank, Btn, Days, Empty, go, Grid, Meter, opts, Page, Stat, Tabs, ui, useMall, type V } from '../ui/kit';
@@ -73,6 +73,16 @@ export function AdminHome() {
         <Btn sm onClick={() => go('admin-structure')}>{t('افتح مخطط الطوابق', 'Open floor plan')}</Btn>
       </section>}
     </div>
+    <details className="fold task-center">
+      <summary>{t('مركز المهام','Task centre')}</summary>
+      <div className="lines">
+        {can('moderation')&&<button className="li" type="button" onClick={()=>go('admin-moderation')}>{t('طلبات تحتاج مراجعة','Awaiting review')} · {q.length}</button>}
+        {can('subs')&&<button className="li" type="button" onClick={()=>go('admin-subs-is-soon')}>{t('تجديدات قريبة','Upcoming renewals')} · {soon.length}</button>}
+        {can('finance')&&<button className="li" type="button" onClick={()=>go('admin-finance-is-due')}>{t('فواتير مستحقة','Outstanding invoices')} · {ils(due)}</button>}
+        {can('knowledge')&&<button className="li" type="button" onClick={()=>go('admin-knowledge')}>{t('أسئلة بلا إجابة','Unanswered questions')} · {in_(db.unanswered).filter(x=>x.status==='open').length}</button>}
+        {can('ai')&&budget.state!=='ok'&&<button className="li" type="button" onClick={()=>go('admin-ai')}>{t('راجع حد الإنفاق','Check spending limit')}</button>}
+      </div>
+    </details>
     <div className="cols summary-sections">
       {can('reports') && <section><h2 style={{ marginBottom: 8 }}>{t('شو يطلبوا أكثر؟', 'Most requested')}</h2><Bars rows={cats.map((c) => [n(c.name), sumStat(db.stats, 'ask', [c.id], from, to)] as [string, number]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6)} /></section>}
       {can('ai') && <section><h2 style={{ marginBottom: 8 }}>{t('صرف المساعد هذا الشهر', 'Assistant spending this month')}</h2><BudgetView b={budget} /><Btn sm onClick={() => go('admin-ai')}>{t('الحد والتنبيهات', 'Limits and alerts')}</Btn></section>}
@@ -95,7 +105,7 @@ export function AdminStores({ id }: { id: string }) {
   const m = useM(), { db, stores, cats, floors, now } = m, f = is(id), start: Record<string, string> = f === 'pro' || f === 'free' ? { sub: f } : f ? { st: f } : {}, st = (s: Store) => subState(subOf(db, s.id), now), add = <Btn kind="main" onClick={() => storeForm(m)}>{t('أضف محلًا', 'Add store')}</Btn>, once = useRef('');
   // من مكان فارغ على المخطط
   useEffect(() => { const x = id.match(/^new-(.+)-(\d+)$/); if (x && once.current !== id) { once.current = id; storeForm(m, undefined, { floorId: x[1], unit: Number(x[2]) }); } }, [id, m]);
-  return <Page title={t('مين عندنا؟', 'Stores')} actions={add}><Grid rows={stores} file="stores" start={start} onRow={(s) => go(`admin-store-${s.id}`)} empty={<Empty title={t('لا محلات بعد', 'No stores yet')} body={t('أضف أول محل ليظهر في الدليل.', 'Add the first store to start the directory.')} action={add} />}
+  return <Page title={t('مين عندنا؟', 'Stores')} actions={add}><Grid cardSwitch rows={stores} file="stores" start={start} onRow={(s) => go(`admin-store-${s.id}`)} empty={<Empty title={t('لا محلات بعد', 'No stores yet')} body={t('أضف أول محل ليظهر في الدليل.', 'Add the first store to start the directory.')} action={add} />}
     filters={[{ k: 'st', label: t('الحالة', 'Status'), options: (['active', 'pending', 'suspended', 'archived'] as const).map((x) => [x, storeStName(x)]), test: (s, v) => s.status === v }, { k: 'sub', label: t('الاشتراك', 'Subscription'), options: [['pro', t('مشترك', 'Subscribed')], ['free', t('مجاني', 'Free')]], test: (s, v) => isPro(db, s.id, now) === (v === 'pro') }, { k: 'fl', label: t('الطابق', 'Floor'), options: opts(floors, (x) => n(x.name)), test: (s, v) => s.floorId === v }, { k: 'cat', label: t('التصنيف', 'Category'), options: opts(cats, (x) => n(x.name)), test: (s, v) => s.catId === v }]}
     cols={[{ k: 'n', label: t('المحل', 'Store'), val: (s) => n(s.name) }, { k: 'f', label: t('الموقع', 'Location'), val: (s) => `${n(floors.find((x) => x.id === s.floorId)?.name)} ${s.unit}` }, { k: 'c', label: t('التصنيف', 'Category'), val: (s) => n(cats.find((x) => x.id === s.catId)?.name) }, { k: 'u', label: t('الاشتراك', 'Subscription'), val: (s) => subName(st(s)), cell: (s) => <SubBadge s={st(s)} /> }, { k: 's', label: t('الحالة', 'Status'), val: (s) => storeStName(s.status), cell: (s) => <StoreBadge s={s.status} /> }, { k: 'b', label: t('عليه', 'Owes'), val: (s) => balanceOf(db, s.id), cell: (s) => <span className="n">{balanceOf(db, s.id) || '-'}</span> }]}
     actions={(s) => (s.status === 'pending' ? <Btn sm kind="main" onClick={() => review('registration', s.id)}>{t('راجع الطلب', 'Review')}</Btn> : <Btn sm onClick={() => storeForm(m, s)}>{t('عدّل', 'Edit')}</Btn>)} /></Page>;
@@ -129,7 +139,7 @@ export function Categories() {
 const kindName = (k: ReviewKind) => ({ offers: t('عرض', 'Offer'), products: t('منتج', 'Product'), profile: t('بيانات محل', 'Store profile'), move: t('نقل محل', 'Relocation'), registration: t('طلب انضمام', 'Registration') })[k];
 const review = (kind: ReviewKind, id: string) => ui.show(t('مراجعة', 'Review'), <Review kind={kind} id={id} />, { wide: true });
 function Review({ kind, id }: { kind: ReviewKind; id: string }) {
-  const { db, now, floors } = useM(), x = (kind === 'offers' ? db.offers : kind === 'products' ? db.products : db.stores).find((r) => r.id === id);
+  const { db, now, floors, mall, q } = useM(), x = (kind === 'offers' ? db.offers : kind === 'products' ? db.products : db.stores).find((r) => r.id === id);
   if (!x) return null;
   const store = db.stores.find((s) => s.id === ('storeId' in x ? x.storeId : id))!, patch = (kind === 'move' || kind === 'registration' ? null : (x as Offer).patch) as Record<string, unknown> | null, cur = x as unknown as Record<string, unknown>, next = { ...cur, ...(patch ?? {}) } as unknown as Offer & Product & Store, fl = (f?: string) => n(floors.find((y) => y.id === f)?.name);
   const show = (k: string, v: unknown): string => (v && typeof v === 'object' && 'ar' in v ? n(v as Txt) : k === 'start' || k === 'end' ? when(Number(v)) : k === 'productId' ? n(db.products.find((p) => p.id === v)?.name) : ['image', 'logo', 'cover'].includes(k) ? (v ? t('صورة', 'Image') : '-') : k === 'color' ? '■' : String(v ?? '-'));
@@ -146,7 +156,18 @@ function Review({ kind, id }: { kind: ReviewKind; id: string }) {
             : kind === 'registration' ? <dl className="kv"><dt>{t('الهاتف', 'Phone')}</dt><dd className="ltr">{store.phone}</dd><dt>{t('الموقع', 'Location')}</dt><dd>{fl(store.floorId)} {store.unit}</dd><dt>{t('الوصف', 'Description')}</dt><dd>{n(store.desc)}</dd></dl> : null}
       {prod && prod.price !== next.before && <p className="err">{t(`انتبه: سعر المنتج في القائمة ${ils(prod.price)}، والمكتوب ${ils(next.before)}`, `Note: the menu price is ${ils(prod.price)}, but the offer says ${ils(next.before)}`)}</p>}{kind === 'offers' && next.end < now && <p className="err">{t('انتهى موعد هذا العرض.', 'This offer already ended.')}</p>}
       {hist.length > 0 && <details><summary style={{ minHeight: 44 }}>{t('المراجعات السابقة', 'Previous reviews')}</summary>{hist.map((h) => <div key={h.at} className="mute" style={{ marginBottom: 8 }}>{when(h.at)}{t('، ', ', ')}{d(h.by)}: {h.note === 'approved' ? t('موافقة', 'Approved') : d(h.note)}<br />{Object.entries(h.data).map(([k, v]) => `${fn[k] ?? k}: ${show(k, v)}`).join(' · ')}</div>)}</details>}</div></div>
-    <div className="row"><Btn kind="main" onClick={async () => { if (await act(() => { admin.review(kind, id, true); return true; }, t('تمت الموافقة، ووصل التاجر إشعار', 'Approved. The merchant was notified.'))) close(); }}>{t('وافق وانشر', 'Approve and publish')}</Btn>
+    <div className="row">
+      {q.length>1&&<Btn onClick={async()=>{
+        const index=q.findIndex(item=>item.id===id&&item.kind===kind);
+        if(index<0)return;
+        if(await act(()=>{admin.review(kind,id,true);return true;},t('تمت الموافقة، ووصل التاجر إشعار','Approved. The merchant was notified.'))){
+          close();
+          const remaining=queueOf(getDB(),mall.id);
+          const next=remaining[index]??remaining[0];
+          if(next)review(next.kind,next.id);
+        }
+      }}>{t('وافق وانتقل للتالي','Approve and review next')}</Btn>}
+      <Btn kind="main" onClick={async () => { if (await act(() => { admin.review(kind, id, true); return true; }, t('تمت الموافقة، ووصل التاجر إشعار', 'Approved. The merchant was notified.'))) close(); }}>{t('وافق وانشر', 'Approve and publish')}</Btn>
       <Btn onClick={() => ui.form({ title: t('اطلب تعديلًا', 'Request changes'), initial: { pick: '' }, fields: [{ k: 'pick', label: t('سبب جاهز', 'Common reason'), type: 'select', options: reasons.map((r) => [r, r]) }, { k: 'r', label: t('شو لازم يصلح؟', 'What should be fixed?'), type: 'area', req: true }], onChange: (v, k) => (k === 'pick' && v.pick ? { ...v, r: v.pick } : v), submit: t('أرجعه للتاجر', 'Return to merchant'), done: t('رجع للتاجر مع السبب', 'Returned with your reason'), run: (v) => { admin.review(kind, id, false, String(v.r)); setTimeout(close, 0); } })}>{t('اطلب تعديلًا', 'Request changes')}</Btn>
       <Btn onClick={async () => { if (await ask({ title: t('ترفضه؟', 'Reject?'), reason: t('السبب، يصل للتاجر كما تكتبه', 'Reason, sent to the merchant as written'), yes: t('ارفض', 'Reject') }, (r) => { admin.review(kind, id, false, r); return true; }, t('رُفض، ووصل السبب للتاجر', 'Rejected with your reason'))) close(); }}>{t('ارفض', 'Reject')}</Btn></div></div>;
 }

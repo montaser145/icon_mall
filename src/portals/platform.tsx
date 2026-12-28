@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { isPro, permsOf, spentSince, startOfMonth } from '../domain/rules';
+import { budgetOf, DAY, mallLive, isPro, permsOf, spentSince, startOfMonth } from '../domain/rules';
 import type { Mall, Provider, Role, Txt, User } from '../domain/types';
 import { auth, platform } from '../data/services';
 import { setSession, useApp } from '../data/store';
@@ -53,6 +53,7 @@ export function PlatformHome() {
       <Stat v={num(asks())} label={t('سؤالًا هذا الشهر', 'questions this month')} to="platform-usage" />
       <Stat hot={up < db.platform.services.length} v={<span className="ltr">{up}/{db.platform.services.length}</span>} label={t('خدمات سليمة', 'healthy services')} to="platform-health" />
     </div>
+    <Portfolio/>
     <div className="cols summary-sections"><section><h2 style={{ marginBottom: 10 }}>{t('ربط الذكاء الاصطناعي', 'AI connection')}</h2><div className="panel on-wine col"><h3><span className="ltr">{P.name}</span> <span className="mute">{d(model?.name ?? '')}</span></h3><Conn p={P} /><Btn onClick={() => go('platform-ai')}>{t('المفتاح والنموذج', 'Key and model')}</Btn></div></section><section><h2 style={{ marginBottom: 10 }}>{t('تنتهي اشتراكاتهم', 'Renewals')}</h2><div className="lines">{[...db.malls].sort((a, b) => a.saasEnd - b.saasEnd).map((m) => <button type="button" className="li" key={m.id} onClick={() => go(`platform-mall-${m.id}`)}><span className="grow"><h3>{n(m.name)}</h3></span><span className="mute">{date(m.saasEnd)}</span></button>)}</div></section></div></Page>;
 }
 export function Malls() {
@@ -67,6 +68,7 @@ export function MallPage({ id }: { id: string }) {
   const power = () => (sus ? act(() => platform.status(id, 'active'), t('عاد المول', 'Mall reactivated')) : ask({ title: t('توقف المول كاملًا؟', 'Suspend the whole mall?'), body: t('تتوقف صفحة الزوار وكل لوحاته. لا يُحذف شيء.', 'Its visitor page and all panels stop. Nothing is deleted.'), reason: t('السبب', 'Reason'), yes: t('أوقفه', 'Suspend') }, (r) => platform.status(id, 'suspended', r), t('توقف المول', 'Mall suspended')));
   return <Page title={n(m.name)} crumbs={crumbs} sub={<span className="row"><Badge tone={sus ? 'bad' : 'good'}>{sus ? t('موقوف', 'Suspended') : t('فعّال', 'Active')}</Badge>{n(m.city)}{t('، المدير: ', ', administrator: ')}{d(adm?.name ?? '-')}</span>} actions={<><Btn onClick={() => mallForm(m)}>{t('عدّل', 'Edit')}</Btn><Btn disabled={!adm} why={t('لا يوجد مدير فعّال لهذا المول', 'This mall has no active administrator')} onClick={() => preview(m)}>{t('شاهد لوحته، قراءة فقط', 'View its panel, read only')}</Btn><Btn onClick={() => { setSession({ mallId: m.id }); go('v-home'); }}>{t('شاهد كزائر', 'View as visitor')}</Btn><Btn onClick={power}>{sus ? t('شغّله', 'Reactivate') : t('أوقفه', 'Suspend')}</Btn></>}>
     <div className="stats"><Stat v={db.stores.filter((s) => s.mallId === id && s.status === 'active').length} label={t('محلًا', 'stores')} /><Stat v={num(asks(id))} label={t('سؤالًا هذا الشهر', 'questions this month')} /><Stat v={num(of(id), 2)} label={t(`دولار من ${num(m.platformCap)}`, `dollars of ${num(m.platformCap)}`)} /><Stat v={num(m.annualFee)} label={t('دولار سنويًا', 'dollars a year')} small={left(m.saasEnd, now)} /></div>
+    <Portfolio single={m}/>
     <div className="cols"><Form key={`c${m.platformCap}`} page spec={{ title: t('سقف الذكاء الشهري', 'Monthly AI cap'), initial: { c: m.platformCap }, fields: [{ k: 'c', label: t('دولار، لا يتجاوزه المول', 'Dollars, a hard limit'), type: 'number', min: 0, req: true }], run: (v) => platform.tune(id, { platformCap: Number(v.c) }) }} />
       <Form key={`w${JSON.stringify(m.whiteLabel)}${m.logo.length}`} page spec={{ title: t('هوية المول', 'White label'), initial: { ...m.whiteLabel, logo: m.logo }, fields: [{ k: 'appName', label: t('اسم التطبيق عند الزائر', 'App name for visitors'), req: true }, { k: 'logo', label: t('الشعار', 'Logo'), type: 'image' }], run: (v) => platform.tune(id, { whiteLabel: { appName: String(v.appName), hideBrand: m.whiteLabel.hideBrand }, logo: String(v.logo ?? '') }) }} />
       <Form key={`f${JSON.stringify(m.flags)}`} page spec={{ title: t('الميزات المفتوحة', 'Feature flags'), initial: { ...m.flags }, fields: flagNames().map(([k, label]) => ({ k, label, type: 'check' })), run: (v) => platform.tune(id, { flags: Object.fromEntries(flagNames().map(([k]) => [k, !!v[k]])) }) }} /></div>
@@ -102,3 +104,53 @@ export function Health() {
   return <Page title={t('كل شيء شغّال؟', 'System health')} sub={session.demo ? t('محاكاة. غيّر الحالة لترى كيف يظهر التنبيه في صفحتك الأولى.', 'Simulated. Change a status to see the alert on your overview.') : t('أرقام محاكاة. شغّل وضع التجربة لتغيير الحالات.', 'Simulated figures. Turn on Demo mode to change states.')}><div className="lines">{db.platform.services.map((s) => <div key={s.id} style={{ flexWrap: 'wrap' }}><span className="grow" style={{ flexBasis: 180 }}><h3>{n(s.name)}</h3><span className="mute n">{s.status === 'down' ? t('لا يرد', 'No response') : t(`يرد خلال ${num(s.ms / 1000, 2)} ثانية`, `Responds in ${num(s.ms / 1000, 2)} s`)}</span></span><Badge tone={N[s.status][1]}>{N[s.status][0]}</Badge>{session.demo && <span className="picks">{(['up', 'slow', 'down'] as const).map((x) => <button key={x} type="button" className="pick" aria-pressed={s.status === x} onClick={() => act(() => platform.service(s.id, x), t('تغيّرت الحالة', 'Status changed'))}>{N[x][0]}</button>)}</span>}</div>)}</div></Page>;
 }
 export const PlatformAudit = () => { const { db } = useP(); return <Page title={t('مين غيّر شو؟', 'Platform audit log')}><AuditList rows={db.audit} /></Page>; };
+
+function Portfolio({single}:{single?:Mall}) {
+  const {db,now,of,asks}=useP();
+  const malls=single?[single]:db.malls;
+  const today=new Date(now);
+  const factor=new Date(today.getFullYear(),today.getMonth()+1,0).getDate()/today.getDate();
+  const rows=malls.map(m=>{
+    const config=db.ai.find(x=>x.mallId===m.id);
+    const budget=config&&budgetOf(db,m,config,now);
+    const cost=of(m.id), questions=asks(m.id);
+    const annual=mallLive(m,now)&&m.saasStart<=now?m.annualFee:0;
+    return {m,budget,cost,questions,annual,forecast:cost*factor,
+      outstanding:db.saas.filter(x=>x.mallId===m.id&&!x.paidAt).reduce((s,x)=>s+x.amount,0)};
+  });
+  const revenue=rows.reduce((s,x)=>s+x.annual,0)/12, spend=rows.reduce((s,x)=>s+x.cost,0);
+  const warnings=rows.filter(x=>x.budget?.state!=='ok'||x.forecast>=(x.budget?.cap??Infinity)||x.m.saasEnd<=now+30*DAY);
+  return <section className="portfolio">
+    <div className="row between"><h2>{single?t('اشتراك المول وتكاليفه','Mall subscription and costs'):t('مقارنة المولات','Compare malls')}</h2><Sim/></div>
+    <div className="summary-strip">
+      <div>{t('قيمة العقود النشطة شهريًا','Active contract value per month')}<b>{usd(revenue)}</b></div>
+      <div>{t('الاستهلاك حتى اليوم','AI spend to date')}<b>{usd(spend)}</b></div>
+      <div>{t('توقع نهاية الشهر','Projected month end')}<b>{usd(spend*factor)}</b></div>
+    </div>
+    <p className="mute">{t('القيمة الشهرية تساوي العقود السنوية النشطة مقسومة على 12. التوقع يمتد بمتوسط الصرف اليومي حتى اليوم قبل تطبيق السقوف.','Monthly value is active annual fees divided by 12. Projection uses average daily spend through today, before limits.')}</p>
+    <details className="fold alerts" open={warnings.length>0}><summary>{t('تنبيهات الميزانية والتجديد','Budget and renewal alerts')} · {warnings.length}</summary>
+      {!warnings.length&&<p>{t('لا تنبيهات حاليًا','No current alerts')}</p>}
+      {warnings.map(({m,budget,forecast})=><div key={m.id} className="reading">
+        <b>{n(m.name)}</b>
+        {budget&&budget.state!=='ok'&&<span>{budget.state==='blocked'?t('الإنفاق متوقف','Spending blocked'):t('اقترب حد الإنفاق','Approaching a limit')}</span>}
+        {budget&&forecast>=budget.cap&&<span>{t('متوقع بلوغ السقف','Projected to reach limit')}</span>}
+        {m.saasEnd<=now+30*DAY&&<span>{m.saasEnd<=now?t('منتهي','Expired'):t('تجديد قريب','Renewal due')} · {date(m.saasEnd)}</span>}
+        {!single&&<Btn sm onClick={()=>go('platform-mall-'+m.id)}>{t('التفاصيل','Details')}</Btn>}
+      </div>)}
+    </details>
+    <div className="record-cards">
+      {rows.map(({m,questions,cost,budget,forecast,outstanding})=><article key={m.id} className="card">
+        <h3>{n(m.name)}</h3>
+        <div className="reading">{t('الاشتراك السنوي','Annual fee')}<b>{usd(m.annualFee)}</b></div>
+        <div className="reading">{t('نهاية الاشتراك','Plan ends')}<b>{date(m.saasEnd)}</b></div>
+        <div className="reading">{t('فواتير غير مدفوعة','Unpaid invoices')}<b>{usd(outstanding)}</b></div>
+        <div className="reading">{t('الأسئلة','Questions')}<b>{num(questions)}</b></div>
+        <div className="reading">{t('متوسط السؤال','Per question')}<b>{questions?num(cost/questions,5)+' USD':'—'}</b></div>
+        <div className="reading">{t('التكلفة والسقف','Cost and cap')}<bdi>{usd(cost)} / {usd(budget?.cap??m.platformCap)}</bdi></div>
+        <Meter ratio={cost/(budget?.cap||m.platformCap||1)}/>
+        <div className="reading">{t('المتوقع','Forecast')}<b>{usd(forecast)}</b></div>
+        <Btn sm onClick={()=>go('platform-usage',{mall:m.id,period:'month'})}>{t('استهلاك المول','Mall usage')}</Btn>
+      </article>)}
+    </div>
+  </section>;
+}

@@ -232,3 +232,58 @@ textarea.inp{min-height:96px;resize:vertical;line-height:1.6}select.inp{appearan
   .chat .log .chips { display: flex; flex: none; color: var(--wine); margin: 0 }
   .chat .log .chips button { color: inherit }
 }
+
+/* Shared interactive surfaces */
+.trend { position:relative; margin:0; min-width:0; display:flow-root }
+.trend input[type=range] {position:absolute;inset:0 0 auto; width:100%; height:calc(100% - 66px); min-height:40px; opacity:0; margin:0;cursor:crosshair}
+.trend:focus-within .days {outline:3px solid currentColor;outline-offset:3px}
+.trend figcaption {font-size:.875rem;margin-top:6px}
+.trend .days {gap:min(2px, .35vw)}
+.trend .days:has(i:nth-child(50)) {gap:1px}
+.trend .days i {min-width:0}
+.reading {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:.95rem;min-height:40px;font-weight:600}
+.fold {margin-block:14px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--wine);min-width:0}
+.fold[open] {padding-bottom:14px}
+.fold>summary {padding-block:14px;cursor:pointer;font-size:1.04rem;font-weight:700}
+.fold>summary:focus-visible,.jump-field:focus-visible {outline:2px solid currentColor}
+.jump-field {min-height:44px;text-decoration:underline;display:block;color:inherit}
+.dlg>.in {scroll-padding:18px;overscroll-behavior:contain}
+.dlg .f:focus-within>label {font-weight:700!important}
+.dlg>footer {padding-bottom:max(14px,env(safe-area-inset-bottom))}
+
+@media(max-width:520px){.dlg>footer{padding-inline:12px;gap:6px}.dlg>footer .btn{padding-inline:10px;font-size:1rem}.dlg>.in{padding-inline:16px}}
+@media(prefers-reduced-motion:no-preference){.dlg,.bot,.check-result{animation:appear .16s ease-out}@keyframes appear{from{opacity:.4;transform:translateY(5px)}}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+.hint-search {grid-area:input;min-width:0;position:relative}
+.hints {position:absolute;top:100%;inset-inline:0;z-index:6;background:var(--paper);color:var(--wine);padding:12px;border:2px solid var(--wine);border-radius:12px;box-shadow:0 6px 18px #40091c24}
+.hints button {display:block;width:100%;text-align:start;min-height:44px;padding:8px 4px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.hints button:hover,.hints button:focus {background:var(--pink)}
+.nearby {margin-top:12px}
+.stockline {font-size:.88rem;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px;line-height:1.35;border-top:1px solid var(--line);padding-top:6px;margin-top:6px;font-weight:600}
+.qr-big,.qr-zoom {display:grid;place-items:center;gap:8px;font-weight:700}
+.qr-big bdi {font-size:2.2rem;letter-spacing:.1em}
+.qr-big svg,.qr-zoom svg {height:auto;padding:10px}
+.swipe-note {display:block;margin:6px 0;font-size:.9rem}
+@media(min-width:900px){.swipe-note{display:none}}
+.map-window {max-height:65dvh;overflow:auto;overscroll-behavior:contain;direction:ltr}
+.map-window .plan {width:100%;height:auto;max-width:none}
+.map-tools button,.map-link {text-align:center;min-height:44px;min-width:44px;border:1px solid;border-radius:10px;font-size:1.25rem;font-weight:700}
+.map-link {padding-inline:12px;font-size:1rem}
+.map-tools button:disabled{opacity:.45}
+.map-tools {margin-block:6px}
+.full-plan {color:var(--wine);background:var(--paper);margin:0;padding:12px;width:100vw;height:100dvh;max-height:none;max-width:none;border:0}
+.full-plan .map-window {max-height:calc(100dvh - 135px)}
+.full-plan .map-window>div {margin-inline:auto}
+body:has(dialog[open]){overflow:hidden}
+
+@media(max-width:620px) {
+  .offer-browser .tools {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px}
+  .offer-browser .tools .f {gap:2px}
+  .offer-browser .tools .inp {min-height:44px;height:44px}
+  .offer-browser .tools .f:last-child {grid-column:1/-1;max-width:none!important;display:flex;flex-direction:row;align-items:center;gap:10px}
+  .offer-browser .tools .f:last-child select {flex:1}
+  .nearby {margin-top:8px}
+  .map-tools {gap:6px}
+}
+.map-tools small{font-size:.875rem}
+.full-plan .map-tools {margin-block:10px}

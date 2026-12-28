@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { answer } from '../domain/assistant';
+import { answer, searchTerms } from '../domain/assistant';
 import { DAY, isPro } from '../domain/rules';
 import { blockerOf, spotOf } from '../domain/selectors';
 import type { AiConfig, Loc, MallEvent, Txt } from '../domain/types';
@@ -32,6 +32,7 @@ export function Knowledge() {
   const history = (id: string) => { const k = db.knowledge.find((x) => x.id === id)!; ui.show(t('النسخ السابقة', 'Previous versions'), <div className="lines">{k.versions.map((v) => <div key={v.at}><span className="grow">{n(v.a)}<br /><span className="mute">{when(v.at)}{t('، ', ', ')}{d(v.by)}</span></span><Btn sm onClick={async () => { await act(() => admin.knowledge(k.id, { ...k, a: v.a }, true), t('رجعت النسخة', 'Restored')); ui.close(); }}>{t('ارجع لها', 'Restore')}</Btn></div>)}</div>); };
   return <Page title={t('شو ما عرف يجاوب؟', 'Knowledge')} sub={t('ما تكتبه هنا يجاوب به المساعد حرفيًا، بعد نشره.', 'The assistant answers with exactly what you publish here.')} actions={<><Btn kind="main" onClick={() => knForm({ q: '' }, null)}>{t('علّمه جوابًا', 'Teach an answer')}</Btn>{tab === 'ev' && <Btn onClick={() => ef()}>{t('أضف فعالية', 'Add event')}</Btn>}<Btn onClick={() => ui.show(t('جرّب المساعد', 'Test the assistant'), <Tester />)}>{t('جرّب المساعد', 'Test it')}</Btn></>}>
     <Tabs label={t('المعرفة', 'Knowledge')} value={tab} set={setTab} items={[['un', t(`ما عرفها ${un.length}`, `Unanswered ${un.length}`)], ['rp', t(`جاوب غلط ${rp.length}`, `Reported ${rp.length}`)], ['kn', t(`يعرفها ${kn.length}`, `Known ${kn.length}`)], ['ev', t('الفعاليات', 'Events')]]} />
+    {tab==='un'&&<Topics questions={un.map(x=>[x.q,x.count])}/>}
     {tab === 'un' && (un.length ? <div className="lines">{un.map((u) => <div key={u.id} style={{ flexWrap: 'wrap' }}><b className="d n" style={{ fontSize: 34, width: 52 }}>{u.count}</b><span className="grow" style={{ flexBasis: 200 }}><h3>{d(u.q)}</h3><span className="mute">{t('عدد المرات التي سُئل فيها بلا جواب', 'times asked without an answer')}</span></span><Btn sm kind="main" onClick={() => knForm({ q: u.q }, null, { unId: u.id })}>{t('علّمه الجواب', 'Teach')}</Btn><Btn sm onClick={() => act(() => admin.unanswered(u.id, 'absent'), t('حُفظ كغير موجود بالمول', 'Marked as not available'))}>{t('غير موجود بالمول', 'Not available here')}</Btn></div>)}</div> : <Empty title={t('جاوب على كل الأسئلة', 'Everything was answered')} />)}
     {tab === 'rp' && (rp.length ? <Reports /> : <Empty title={t('لا بلاغات مفتوحة', 'No open reports')} />)}
     {tab === 'kn' && <Grid rows={kn} filters={[{ k: 't', label: t('النوع', 'Type'), options: types(), test: (k, v) => k.type === v }, { k: 's', label: t('الحالة', 'Status'), options: [['published', t('منشور', 'Published')], ['draft', t('مسودة', 'Draft')]], test: (k, v) => k.status === v }]} empty={<Empty title={t('لم تعلّمه شيئًا بعد', 'Nothing taught yet')} />} cols={[{ k: 'q', label: t('السؤال', 'Question'), val: (k) => d(k.q) }, { k: 'a', label: t('الجواب', 'Answer'), val: (k) => n(k.a) }, { k: 's', label: t('الحالة', 'Status'), val: (k) => (k.status === 'published' ? t('منشور', 'Published') : t('مسودة', 'Draft')), cell: (k) => <Badge tone={k.status === 'published' ? 'good' : ''}>{k.status === 'published' ? t('منشور', 'Published') : t('مسودة', 'Draft')}</Badge> }]} actions={(k) => <><Btn sm onClick={() => knForm({ ...k } as unknown as V, k.id)}>{t('عدّل', 'Edit')}</Btn>{k.versions.length > 0 && <Btn sm onClick={() => history(k.id)}>{t('السجل', 'History')}</Btn>}<Btn sm onClick={() => ask({ title: t('تحذف الجواب؟', 'Delete this answer?'), body: t('ينساه المساعد فورًا.', 'The assistant forgets it immediately.'), yes: t('احذف', 'Delete') }, () => admin.dropKnowledge(k.id), t('حُذف', 'Deleted'))}>{t('احذف', 'Delete')}</Btn></>} />}
@@ -50,6 +51,7 @@ function Reports() {
 export function Convs() {
   const { db, in_, cats, now, mall } = useM(), [dated, setDated] = useState(false), p = usePeriod(now), rows = in_(db.convs).filter((c) => c.msgs.length && c.at > now - mall.privacy.keepDays * DAY && (!dated || (c.at >= p.ft && c.at < p.tt))), rep = in_(db.reports).filter((r) => r.status === 'open').length;
   return <Page title={t('شو عم يسألوا؟', 'Conversations')} sub={t(`بلا أسماء ولا أرقام، وتُخفى بعد ${mall.privacy.keepDays} يومًا.`, `No names or numbers. Hidden after ${mall.privacy.keepDays} days.`)}><div className="row"><label className="chk"><input type="checkbox" checked={dated} onChange={(e) => setDated(e.target.checked)} />{t('حدد فترة', 'Filter by date')}</label>{dated && <Period p={p} />}</div>{rep > 0 && <section><h2 style={{ marginBottom: 12 }}>{t(`بلاغات عن أجوبة غلط: ${rep}`, `Reported answers: ${rep}`)}</h2><Reports /></section>}
+    {(!dated||p.valid)&&<Topics questions={rows.flatMap(c=>c.msgs.filter(m=>m.me&&!m.failed&&m.at>now-mall.privacy.keepDays*DAY&&(!dated||(m.at>=p.ft&&m.at<p.tt))).map(m=>[m.text,1] as [string,number]))}/>}
     {(!dated || p.valid) && <Grid rows={rows} file="conversations" sort={['a', -1]} onRow={(c) => ui.show(t('المحادثة، بلا هوية', 'Conversation, anonymised'), <Conv id={c.id} />)} empty={<Empty title={t('لا محادثات في هذه الفترة', 'No conversations in this period')} />} filters={[{ k: 'c', label: t('التصنيف', 'Category'), options: opts(cats, (c) => n(c.name)), test: (c, v) => c.catId === v }]} cols={[{ k: 'q', label: t('أول سؤال', 'First question'), val: (c) => d(c.msgs.find((m) => m.me)?.text ?? '') }, { k: 'c', label: t('التصنيف', 'Category'), val: (c) => n(cats.find((x) => x.id === c.catId)?.name) || '-' }, { k: 'm', label: t('الرسائل', 'Messages'), val: (c) => c.msgs.length }, { k: 'l', label: t('مكان الزائر', 'Location'), val: (c) => n(spotOf(db, c.loc)?.label ?? db.qrs.find((q) => q.id === c.qrId)?.name) || '-' }, { k: 'a', label: t('الوقت', 'Time'), val: (c) => c.at, cell: (c) => <span>{when(c.at)}</span> }]} />}</Page>;
 }
 function Conv({ id }: { id: string }) {
@@ -57,4 +59,18 @@ function Conv({ id }: { id: string }) {
   if (!c) return null;
   const nm = (k: string) => n(db.offers.find((o) => o.id === k)?.title ?? db.products.find((o) => o.id === k)?.name ?? db.stores.find((o) => o.id === k)?.name);
   return <div className="col">{c.msgs.map((m) => (m.me ? <p key={m.id} className="me" style={{ marginInlineEnd: 0 }}>{d(m.text)}</p> : <div key={m.id} className="bot"><p>{d(m.text)}</p><div className="picks">{m.cards.map((k) => <Badge key={k.id}>{nm(k.id)}</Badge>)}</div><div className="tools2">{m.reported ? <span className="mute" style={{ paddingTop: 6 }}>{t('عليه بلاغ', 'Reported')}</span> : <button type="button" onClick={() => ask({ title: t('تعلّمه كجواب غلط؟', 'Flag as inaccurate?'), reason: t('شو الغلط؟', 'What is wrong?'), yes: t('علّمه', 'Flag') }, (r) => admin.flag(c.id, m.id, r), t('أُضيف للبلاغات', 'Added to reports'))}>{t('هذا غلط', 'Flag as wrong')}</button>}</div></div>))}</div>;
+}
+
+function Topics({questions}:{questions:[string,number][]}){
+  const groups=new Map<string,{label:string;count:number}>();
+  for(const [text,count] of questions) {
+    const tokens=[...new Set(searchTerms(d(text)).filter(w=>!/[0-9٠-٩@]/.test(w)))];
+    const key=tokens.slice().sort().join(' ');
+    if(key)groups.set(key,{label:tokens.join(' '),count:(groups.get(key)?.count??0)+count});
+  }
+  const top=[...groups].sort((a,b)=>b[1].count-a[1].count).slice(0,10);
+  return <details className="fold topics"><summary>{t('مواضيع متشابهة','Similar topics')}</summary>
+    <p className="mute">{t('نجمع الأسئلة بحسب كلماتها الأساسية بعد حذف الأرقام.','Grouped by keywords, excluding numbers.')}</p>
+    {top.length?top.map(([k,v])=><div className="reading" key={k}><span dir="auto">{v.label}</span><b>{v.count}</b></div>):<p>{t('لا توجد أسئلة','No questions')}</p>}
+  </details>;
 }

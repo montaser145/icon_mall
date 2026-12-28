@@ -109,6 +109,11 @@ export const visitor = {
       say({ text: a.text, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
       t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? v.loc, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);
+      for (const id of a.eligibleStores ?? []) {
+        t.stat(v.mallId,'eligible',id);
+        if (a.cards.some(card=>card.kind==='store'?card.id===id:
+          (card.kind==='offer'?t.db.offers:t.db.products).some(x=>x.id===card.id&&x.storeId===id))) t.stat(v.mallId,'selected',id);
+      }
       if (a.campaignId) t.stat(v.mallId, 'spon', a.campaignId);
       a.cards.forEach((x) => { const sid = x.kind === 'store' ? '' : (x.kind === 'offer' ? t.get('offers', x.id) : t.get('products', x.id)).storeId; if (sid) t.stat(v.mallId, 'ai', sid); });
       if (a.miss && !a.cards.length) {

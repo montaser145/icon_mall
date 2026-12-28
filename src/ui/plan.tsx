@@ -1,4 +1,5 @@
 /** مخطط الطابق: نفس توزيع المجسم، من فوق. يستخدمه الزائر للطريق والإدارة لنقل المحلات */
+import { useRef, useState } from 'react';
 import type { Store } from '../domain/types';
 import { n, t } from '../i18n';
 
@@ -24,8 +25,16 @@ const lines = (s: string) => { const w = s.split(' '); if (w.length < 2 || s.len
 
 export function FloorPlan({ stores, ground, path, active, onStore, onSlot, label, tone }: { stores: Store[]; ground: boolean; path?: [Stop, Stop]; active?: string; onStore?: (s: Store) => void; onSlot?: (unit: number) => void; label: string; tone?: (s: Store) => string }) {
   const at = (u: number) => stores.find((s) => s.unit === u), a = path && door(path[0]), b = path && door(path[1]);
-  const press = (f: () => void) => ({ role: 'button', tabIndex: 0, onClick: f, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f(); } } });
-  return <svg className="plan" viewBox="-8 -8 716 540" role="group" aria-label={label}>
+  const press = (f: () => void) => ({ role: 'button', tabIndex: 0, onClick: () => { dialog.current?.close(); f(); }, onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dialog.current?.close(); f(); } } });
+  const [scale,setScale] = useState(1), [expanded,setExpanded] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const controls = <div className="row map-tools">
+    <button type="button" disabled={scale<=1} aria-label={t('تصغير','Zoom out')} onClick={()=>setScale(scale-.5)}>−</button>
+    <bdi>{scale*100}%</bdi>
+    <button type="button" disabled={scale>=3} aria-label={t('تكبير','Zoom in')} onClick={()=>setScale(scale+.5)}>+</button>
+    {a && b && <small>{t('○ البداية  ● الوجهة','○ Start  ● Destination')}</small>}
+  </div>;
+  const content = <div className="map-window"><div style={{width:scale*100+'%'}}><svg className="plan" viewBox="-8 -8 716 540" role="group" aria-label={label}>
     <rect x="0" y="0" width="700" height="500" fill="#FBDDE1" /><rect x="210" y="210" width="280" height="200" fill="#FFF6F4" stroke="#EBC3CB" strokeWidth="4" /><rect x="0" y="0" width="140" height="140" fill="#EBC3CB" />
     {Object.entries(SLOTS).map(([k, [x, y, w, h]]) => {
       const u = Number(k), s = at(u), on = s && s.id === active, fill = on ? '#F0381B' : s ? tone?.(s) ?? '#F5BECA' : '#FFFFFF', f = s ? onStore && (() => onStore(s)) : onSlot && (() => onSlot(u)), tx = s ? lines(n(s.name)) : [onSlot ? t('فارغ', 'Empty') : ''];
@@ -34,5 +43,15 @@ export function FloorPlan({ stores, ground, path, active, onStore, onSlot, label
     <rect x="600" y="420" width="97" height="77" fill="#4B0D22" /><text x="648" y="466" textAnchor="middle" fontFamily="Beiruti, sans-serif" fontWeight="800" fontSize="22" fill="#FFD95A">{t('المصعد', 'Elevator')}</text>
     {ground && <><rect x="290" y="488" width="120" height="14" fill="#1F6B57" /><text x="350" y="526" textAnchor="middle" fontFamily="Beiruti, sans-serif" fontWeight="800" fontSize="22" fill="#164E40">{t('المدخل الرئيسي', 'Main entrance')}</text></>}
     {a && b && <><path key={path!.join()} className="way" d={`M${[a.p, ...walk(a.o, b.o), b.p].join('L')}`} pathLength={1} fill="none" stroke="#F0381B" strokeWidth="11" strokeLinejoin="round" strokeLinecap="round" /><circle cx={a.p[0]} cy={a.p[1]} r="13" fill="#fff" stroke="#4B0D22" strokeWidth="6" /><circle cx={b.p[0]} cy={b.p[1]} r="13" fill="#F0381B" stroke="#4B0D22" strokeWidth="6" /></>}
-  </svg>;
+  </svg></div></div>;
+  return <>
+    <div className="row between">{controls}<button type="button" className="map-link" onClick={()=>{
+      setExpanded(true);dialog.current?.showModal();
+    }}>{t('ملء الشاشة','Full screen')}</button></div>
+    {!expanded && content}
+    <dialog ref={dialog} onClose={()=>setExpanded(false)} className="full-plan" aria-label={label}>
+      <div className="row between"><h2>{label}</h2><button type="button" className="map-link" onClick={()=>dialog.current?.close()}>{t('إغلاق','Close')}</button></div>
+      {expanded && <>{controls}{content}</>}
+    </dialog>
+  </>;
 }

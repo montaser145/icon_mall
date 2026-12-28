@@ -17,7 +17,7 @@ export class Deferred extends Component<{ children: ReactNode }> {
       </div>;
     }
     const loading = <div data-loading-route className="vw mute" style={{ paddingBlock: 48 }} role="status">
-      {t('جارٍ فتح الصفحة…', 'Loading page…')}
+      {t('جارٍ فتح الصفحة…', 'Loading page…')}<div className="sk" style={{height:96,marginBlock:16}}/><div className="sk" style={{height:40,width:'68%'}}/>
     </div>;
     return <Suspense fallback={loading}>{this.props.children}</Suspense>;
   }
