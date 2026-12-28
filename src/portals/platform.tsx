@@ -18,7 +18,7 @@ function mallForm(m?: Mall) {
 /** لوحة المول كما يراها مديره، ولا يُحفظ منها شيء */
 const preview = (m: Mall) => act(() => { auth.preview(m.id, `platform-mall-${m.id}`); go('admin-home'); });
 export function PlatformHome() {
-  const { db, now, all, of, asks } = useP(), c = db.platform.ceiling, unpaid = db.saas.filter((s) => !s.paidAt), live = db.malls.filter((m) => m.status === 'active'), model = db.models.find((m) => m.id === db.platform.primary), P = db.providers.find((p) => p.id === model?.providerId)!, up = db.platform.services.filter((s) => s.status === 'up').length;
+  const { db, now, all, of, asks } = useP(), c = db.platform.ceiling, unpaid = db.saas.filter((s) => !s.paidAt), live = db.malls.filter(m=>mallLive(m,now)&&m.saasStart<=now), model = db.models.find((m) => m.id === db.platform.primary), P = db.providers.find((p) => p.id === model?.providerId)!, up = db.platform.services.filter((s) => s.status === 'up').length;
   const costs = db.malls.map(mall => ({ mall, cost: of(mall.id) })).sort((a, b) => b.cost - a.cost);
   const maxCost = costs[0]?.cost ?? 0;
   const remaining = Math.max(0, c - all);
@@ -35,6 +35,10 @@ export function PlatformHome() {
           <span>{t('المتبقي', 'Remaining')} <bdi className="n">{usd(remaining)}</bdi></span>
           {all >= c && <Badge tone="warn">{t('بلغت الحد', 'Limit reached')}</Badge>}
         </div>
+        <p className="capacity">{all>0&&asks()>0
+          ?t(`حوالي ${num(Math.floor(remaining*asks()/all))} سؤال إضافي بمتوسط تكلفة هذا الشهر قبل حدود كل مول`,
+            `About ${num(Math.floor(remaining*asks()/all))} more questions at this month’s average, before mall limits`)
+          :t('لا توجد تكلفة كافية للتقدير','Insufficient usage to estimate capacity')}</p>
         <Btn sm onClick={() => go('platform-usage')}>{t('تفاصيل الاستهلاك', 'View usage')}</Btn>
       </section>
       <section className="mall-costs">
@@ -119,7 +123,7 @@ function Portfolio({single}:{single?:Mall}) {
       outstanding:db.saas.filter(x=>x.mallId===m.id&&!x.paidAt).reduce((s,x)=>s+x.amount,0)};
   });
   const revenue=rows.reduce((s,x)=>s+x.annual,0)/12, spend=rows.reduce((s,x)=>s+x.cost,0);
-  const warnings=rows.filter(x=>x.budget?.state!=='ok'||x.forecast>=(x.budget?.cap??Infinity)||x.m.saasEnd<=now+30*DAY);
+  const warnings=rows.filter(x=>x.outstanding>0||!mallLive(x.m,now)||x.budget?.state!=='ok'||x.forecast>=(x.budget?.cap??Infinity)||x.m.saasEnd<=now+30*DAY);
   return <section className="portfolio">
     <div className="row between"><h2>{single?t('اشتراك المول وتكاليفه','Mall subscription and costs'):t('مقارنة المولات','Compare malls')}</h2><Sim/></div>
     <div className="summary-strip">
@@ -128,10 +132,24 @@ function Portfolio({single}:{single?:Mall}) {
       <div>{t('توقع نهاية الشهر','Projected month end')}<b>{usd(spend*factor)}</b></div>
     </div>
     <p className="mute">{t('القيمة الشهرية تساوي العقود السنوية النشطة مقسومة على 12. التوقع يمتد بمتوسط الصرف اليومي حتى اليوم قبل تطبيق السقوف.','Monthly value is active annual fees divided by 12. Projection uses average daily spend through today, before limits.')}</p>
+    {!single&&<Btn sm onClick={()=>ui.show(t('مولات تحتاج متابعة','Malls needing attention'),
+      <div className="lines attention-list">
+        {!warnings.length&&<p>{t('لا توجد متابعة مطلوبة','No action needed')}</p>}
+        {warnings.map(({m,outstanding,budget,forecast})=><button type="button" className="li" key={m.id} onClick={()=>go('platform-mall-'+m.id)}>
+          <span className="grow"><b>{n(m.name)}</b>
+            {m.status!=='active'&&<span> · {t('موقوف','Suspended')}</span>}
+            {m.saasEnd<=now+30*DAY&&<span> · {t('نهاية العقد','Plan end')} {date(m.saasEnd)}</span>}
+            {outstanding>0&&<span> · {t('مستحق','Unpaid')} {usd(outstanding)}</span>}
+            {(!budget||budget.state!=='ok'||forecast>=budget.cap)&&<span> · {t('راجع حد الإنفاق','Check spending limit')}</span>}
+          </span>{t('التفاصيل','Details')}
+        </button>)}
+      </div>)}>{t('مولات تحتاج متابعة','Malls needing attention')} ({warnings.length})</Btn>}
     <details className="fold alerts" open={warnings.length>0}><summary>{t('تنبيهات الميزانية والتجديد','Budget and renewal alerts')} · {warnings.length}</summary>
       {!warnings.length&&<p>{t('لا تنبيهات حاليًا','No current alerts')}</p>}
-      {warnings.map(({m,budget,forecast})=><div key={m.id} className="reading">
+      {warnings.map(({m,budget,forecast,outstanding})=><div key={m.id} className="reading">
         <b>{n(m.name)}</b>
+        {m.status!=='active'&&<span>{t('موقوف','Suspended')}</span>}
+        {outstanding>0&&<span>{t('مستحق','Unpaid')} {usd(outstanding)}</span>}
         {budget&&budget.state!=='ok'&&<span>{budget.state==='blocked'?t('الإنفاق متوقف','Spending blocked'):t('اقترب حد الإنفاق','Approaching a limit')}</span>}
         {budget&&forecast>=budget.cap&&<span>{t('متوقع بلوغ السقف','Projected to reach limit')}</span>}
         {m.saasEnd<=now+30*DAY&&<span>{m.saasEnd<=now?t('منتهي','Expired'):t('تجديد قريب','Renewal due')} · {date(m.saasEnd)}</span>}
@@ -148,6 +166,7 @@ function Portfolio({single}:{single?:Mall}) {
         <div className="reading">{t('متوسط السؤال','Per question')}<b>{questions?num(cost/questions,5)+' USD':'—'}</b></div>
         <div className="reading">{t('التكلفة والسقف','Cost and cap')}<bdi>{usd(cost)} / {usd(budget?.cap??m.platformCap)}</bdi></div>
         <Meter ratio={cost/(budget?.cap||m.platformCap||1)}/>
+        {budget&&<div className="reading">{t('المتبقي من حد الشهر','Monthly headroom')}<b>{usd(Math.max(0,Math.min(budget.cap-cost,budget.platformLeft)))}</b></div>}
         <div className="reading">{t('المتوقع','Forecast')}<b>{usd(forecast)}</b></div>
         <Btn sm onClick={()=>go('platform-usage',{mall:m.id,period:'month'})}>{t('استهلاك المول','Mall usage')}</Btn>
       </article>)}

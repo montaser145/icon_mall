@@ -34,7 +34,7 @@ try {
       await q.fill(lang === 'ar' ? 'بيتزا' : 'pizza');
       assert.ok(await cards.count() > 0 && await cards.count() < all);
       assert.match(await cards.first().innerText(), /بيتزا|pizza/i);
-      await p.locator('#op').selectOption('30');
+      await p.locator('.open-filters').click();await p.locator('#op').selectOption('30');await p.locator('.sheet-actions .main').click();
       await p.locator('.offers-empty').waitFor();
       assert.equal(await cards.count(), 0);
       await p.locator('.reset-offers').click();

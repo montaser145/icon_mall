@@ -81,7 +81,7 @@ export interface Audit { id: ID; mallId: ID | null; by: string; role: Role; acti
 export interface Ticket { id: ID; mallId: ID | null; storeId: ID | null; from: string; to: 'admin' | 'platform'; kind: 'support' | 'complaint' | 'upgrade' | 'renewal'; subject: string; body: string; status: 'open' | 'done'; at: number; replies: { by: string; text: string; at: number }[] }
 /** مكان الزائر: من مسح QR أو من اختياره، بلا GPS */
 export interface Loc { kind: 'qr' | 'entrance' | 'zone' | 'floor' | 'store'; id: ID }
-export interface VisitorState { id: ID; mallId: ID; favStores: ID[]; favProducts: ID[]; favOffers: ID[]; recent: { kind: 'store' | 'offer'; id: ID }[]; convId: ID | null; qrId: ID | null; loc: Loc | null; spent: number }
+export interface VisitorState { id: ID; mallId: ID; favStores: ID[]; favProducts: ID[]; favOffers: ID[]; searchesClearedAt?: number; recent: { kind: 'store' | 'offer'; id: ID }[]; convId: ID | null; qrId: ID | null; loc: Loc | null; spent: number }
 export interface SaasInvoice { id: ID; no: string; mallId: ID; amount: number; issued: number; due: number; paidAt: number | null; method: string; ref: string }
 export type Conn = 'untested' | 'ok' | 'failed' | 'unavailable';
 export interface Provider { id: ID; name: string; label: string; keyMask: string; conn: Conn; testedAt: number | null; enabled: boolean; simulate: 'ok' | 'failed' | 'unavailable' }

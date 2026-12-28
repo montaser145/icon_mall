@@ -36,6 +36,15 @@ export function budgetIn(q: string): number {
 export function searchTerms(raw: string) {
   return norm(raw).split(/[^\p{L}\p{N}]+/u).filter(w => w && !STOP.has(w)).map(bare);
 }
+// Expand concrete product words only against store names and visible products.
+const synonyms = [
+  ['glasses','eyeglasses','spectacles','optics','eyewear','نظارات','نظارة'],
+  ['sneakers','trainers','سنيكرز'], ['perfume','fragrance','عطر','عطور'],
+  ['coffee','قهوة'], ['pizza','بيتزا'], ['burger','برجر','برغر'], ['shoes','shoe','حذاء','أحذية']
+].map(group=>group.map(norm));
+export function matchesText(text:string, term:string) {
+  return text.includes(term) || synonyms.some(group=>group.includes(term)&&group.some(alias=>text.includes(alias)));
+}
 /** Neutral directory. A keyword such as "glasses" does not match every store in Services. */
 export function searchStores(db: DB, mallId: ID, raw: string, now = Date.now()): Store[] {
   const q = norm(raw), terms = searchTerms(q);
@@ -52,7 +61,7 @@ export function searchStores(db: DB, mallId: ID, raw: string, now = Date.now()):
     const category = cat ? both(cat.name) : '';
     const aliases = cat ? words(cat.keywords) : [];
     const text = [both(s.name), ...products.filter(p => p.storeId === s.id).map(p => both(p.name) + ' ' + norm(p.keywords))].join(' ');
-    return terms.every(w => text.includes(w) || category.includes(w) || (broad.has(w) && aliases.includes(w)));
+    return terms.every(w => matchesText(text,w) || category.includes(w) || (broad.has(w) && aliases.includes(w)));
   });
 }
 /** "أنا عند فرن الحارة": مكان الزائر، لا المحل الذي يطلبه. يرجع الجملة بعد حذف المكان منها */

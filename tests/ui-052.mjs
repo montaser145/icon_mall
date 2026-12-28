@@ -33,7 +33,7 @@ try{
     });
     await check(null,'v-offers',async(p,click)=>{
       const cards=p.locator('.tiles .tile');await cards.first().waitFor();
-      const total=await cards.count();await p.locator('#floor-filter').selectOption({index:1});
+      const total=await cards.count();await p.locator('.open-filters').click();await p.locator('#floor-filter').selectOption({index:1});await p.locator('.sheet-actions .main').click();
       assert.ok(await cards.count()<total);await p.locator('.nearby button').first().click();
       assert.equal(await p.locator('.nearby button').first().getAttribute('aria-pressed'),'true');
       await p.locator('.reset-offers').click();assert.equal(await cards.count(),total);

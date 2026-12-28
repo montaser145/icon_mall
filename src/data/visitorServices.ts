@@ -60,6 +60,12 @@ export const visitor = {
   scan(zoneOrId: string) { enterZone(getSession().mallId, zoneOrId); },
   enter: enterZone,
   locate(loc: Loc | null) { tx((t) => { t.set('visitors', vis(t).id, { loc }); }); },
+  clearRecent(kind:'searches'|'views') {
+    tx(t=>{
+      const v=vis(t);
+      t.set('visitors',v.id,kind==='views'?{recent:[]}:{searchesClearedAt:t.at});
+    });
+  },
   open(kind: 'store' | 'offer', id: ID) { if (getSession().ro) return; tx((t) => { const v = vis(t); t.set('visitors', v.id, { recent: [{ kind, id }, ...v.recent.filter((r) => r.id !== id)].slice(0, 6) }); t.stat(v.mallId, kind === 'store' ? 'visit' : 'view', id); }); },
   favorite(kind: 'favStores' | 'favProducts' | 'favOffers', id: ID) { return tx((t) => { const v = vis(t), on = !v[kind].includes(id); t.set('visitors', v.id, { [kind]: on ? [id, ...v[kind]] : v[kind].filter((x) => x !== id) }); return on; }); },
   search(q: string) { if (getSession().ro) return; tx((t) => { const m = getSession().mallId; t.stat(m, 'search', 'all'); t.stat(m, 'term', q.trim().slice(0, 40)); if (!searchStores(t.db, m, q, t.at).length) t.stat(m, 'miss', q.trim().slice(0, 40)); }); },

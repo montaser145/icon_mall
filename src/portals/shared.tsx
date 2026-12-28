@@ -3,7 +3,7 @@ import { balanceOf, DAY, dayKey, startOfMonth, dueOf, invState, paidOf } from '.
 import type { Stat, StatType } from '../domain/types';
 import { inboxOf, system } from '../data/services';
 import { useApp } from '../data/store';
-import { d, date, ils, n, t, when } from '../i18n';
+import { d, getLang, date, ils, n, t, when } from '../i18n';
 import { Logo } from '../ui/art';
 import { act, Badge, Btn, Empty, fromLocal, go, Page, printDoc, ui, useKept } from '../ui/kit';
 import { InvBadge } from '../ui/labels';
@@ -15,13 +15,31 @@ export function shiftDay(ts: number, delta: number) {
   date.setDate(date.getDate() + delta);
   return date.setHours(0, 0, 0, 0);
 }
-export const daily = (l: Stat[], type: StatType, refs: string[], from: string, to: string): [string, number][] => {
-  const result: [string, number][] = [];
-  for (let x = fromLocal(from); dayKey(x) <= to && result.length < 120; x = shiftDay(x, 1)) {
-    const key = dayKey(x);
-    result.push([key, sumStat(l, type, refs, key, key)]);
+// Aggregate over the selected interval before bucketing partial months.
+export function series(from:string,to:string,points:Iterable<[string,number]>):[string,number][] {
+  const first=fromLocal(from), last=fromLocal(to);
+  if(!Number.isFinite(first)||!Number.isFinite(last)||last<first)return [];
+  const monthly=last>=shiftDay(first,120);
+  const yearly=monthly && new Date(last).getFullYear()-new Date(first).getFullYear()>8;
+  const key=(s:string)=>s.slice(0,yearly?4:monthly?7:10);
+  const totals=new Map<string,number>();
+  for(const [day,value] of points){
+    if(day>=from && day<=to)totals.set(key(day),(totals.get(key(day))??0)+value);
+  }
+  const result:[string,number][]=[];
+  const format=new Intl.DateTimeFormat(getLang()==='ar'?'ar-u-nu-latn-ca-gregory':'en-GB',{year:'numeric',month:'short'});
+  for(let x=first;x<=last;){
+    const dt=new Date(x),value=key(dayKey(x));
+    result.push([monthly&&!yearly?format.format(dt):value,totals.get(value)??0]);
+    if(!monthly)x=shiftDay(x,1);
+    else if(yearly)x=dt.setFullYear(dt.getFullYear()+1,0,1);
+    else x=dt.setMonth(dt.getMonth()+1,1);
   }
   return result;
+}
+export const daily = (l: Stat[], type: StatType, refs: string[], from: string, to: string) => {
+  const ids=new Set(refs);
+  return series(from,to,l.filter(x=>x.type===type&&ids.has(x.ref)).map(x=>[x.d,x.n]));
 };
 
 type Range = 1 | 7 | 30 | 'month' | 0;

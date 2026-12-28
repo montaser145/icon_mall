@@ -167,6 +167,15 @@ const issueInvoice = (t: Tx, sub: Subscription, plan: Plan, desc: string) => {
   const no = `INV-${1000 + t.db.invoices.length + 31}`;
   return t.add('invoices', { id: t.id('inv'), no, mallId: sub.mallId, storeId: sub.storeId, subId: sub.id, desc, amount: plan.price, issued: t.at, due: t.at + 7 * DAY, void: false });
 };
+function setHold(t:Tx,kind:Kind,id:ID,on:boolean,reason:string) {
+  const x = t.get(kind, id) as Product | Offer;
+  owned(t, 'content', x);
+  if (on && reason.trim().length < 3) fail('اكتب السبب', 'Give a reason');
+  t.set(kind, id, { hold: on, pub: on ? 'paused' : 'active', reason: on ? reason : '' });
+  t.audit(on ? 'suspend' : 'restore', kind.slice(0, -1), id, x.pub, on ? 'paused' : 'active', reason);
+  const s = t.get('stores', x.storeId);
+  if (s.ownerId) t.notify(s.ownerId, x.mallId, on ? 'rejected' : 'approved', { ar: on ? `أوقفت الإدارة: ${titleOf(x).ar}. ${reason}` : `أعادت الإدارة: ${titleOf(x).ar}`, en: on ? `Suspended by management: ${titleOf(x).en}. ${reason}` : `Restored: ${titleOf(x).en}` }, LINK[kind]);
+}
 export const admin = {
   store(id: ID | null, d: StoreInput): ID {
     return tx((t) => {
@@ -219,7 +228,17 @@ export const admin = {
   },
   campaignReview(id: ID, ok: boolean, reason = '', slot = false) { tx((t) => { const c = t.get('campaigns', id), o = t.get('offers', c.offerId), s = t.get('stores', c.storeId); owned(t, 'campaigns', c); if (c.mod !== 'pending') fail('تمت مراجعة هذا الطلب من قبل', 'This request was already reviewed'); if (!ok && reason.trim().length < 3) fail('اكتب سبب الرفض', 'Give a reason'); if (ok) checkCampaign(t, c.offerId, c.start, c.end, id); t.set('campaigns', id, ok ? { mod: 'approved', reason: '' } : { mod: 'rejected', reason }); if (ok && slot) openSlot(t, c.mallId); t.audit(ok ? 'approve' : 'reject', 'campaign', id, 'pending', ok ? 'approved' : 'rejected', reason); if (s.ownerId) t.notify(s.ownerId, c.mallId, ok ? 'approved' : 'rejected', { ar: ok ? `وافقت الإدارة على حملتك: ${o.title.ar}` : `رُفضت حملتك: ${o.title.ar}. ${reason}`, en: ok ? `Campaign approved: ${o.title.en || o.title.ar}` : `Campaign rejected: ${o.title.en || o.title.ar}. ${reason}` }, 'shop-campaigns'); }); },
   campaignPause(id: ID, paused: boolean) { tx((t) => { const c = t.get('campaigns', id); owned(t, 'campaigns', c); if (!['active', 'scheduled', 'paused'].includes(campaignState(c, t.at))) fail('هذه الحملة منتهية أو غير معتمدة', 'This campaign has ended or is not approved'); t.set('campaigns', id, { paused }); t.audit(paused ? 'paused' : 'resume', 'campaign', id, String(c.paused), String(paused)); }); },
-  hold(kind: Kind, id: ID, on: boolean, reason = '') { tx((t) => { const x = t.get(kind, id) as Product | Offer; owned(t, 'content', x); if (on && reason.trim().length < 3) fail('اكتب السبب', 'Give a reason'); t.set(kind, id, { hold: on, pub: on ? 'paused' : 'active', reason: on ? reason : '' }); t.audit(on ? 'suspend' : 'restore', kind.slice(0, -1), id, x.pub, on ? 'paused' : 'active', reason); const s = t.get('stores', x.storeId); if (s.ownerId) t.notify(s.ownerId, x.mallId, on ? 'rejected' : 'approved', { ar: on ? `أوقفت الإدارة: ${titleOf(x).ar}. ${reason}` : `أعادت الإدارة: ${titleOf(x).ar}`, en: on ? `Suspended by management: ${titleOf(x).en}. ${reason}` : `Restored: ${titleOf(x).en}` }, LINK[kind]); }); },
+  hold(kind:Kind,id:ID,on:boolean,reason='') { tx(t=>setHold(t,kind,id,on,reason)); },
+  suspendSelected(kind:Kind, rows:(Offer|Product)[],reason:string) {
+    tx(t=>{
+      for(const snapshot of rows){
+        const row=t.get(kind,snapshot.id);
+        if(row.mod!=='approved'||row.pub!=='active'||row.hold||!same(row,snapshot))
+          fail('تغيّرت القائمة. أعد الاختيار.','The list changed. Select the items again.');
+        setHold(t,kind,row.id,true,reason);
+      }
+    });
+  },
   category(id: ID | null, d: Pick<Category, 'name' | 'icon' | 'parentId' | 'keywords' | 'active'>) { tx((t) => { const u = t.need('categories'); if (!d.name.ar.trim()) fail('اكتب اسم التصنيف', 'Enter a category name'); if (d.parentId === id && id) fail('التصنيف لا يتبع نفسه', 'A category cannot be its own parent'); if (id) { const c = t.get('categories', id); owned(t, 'categories', c); t.set('categories', id, d); t.audit('edit', 'category', id, c.name.ar, d.name.ar); } else { const c = t.add('categories', { ...d, id: t.id('cat'), mallId: u.mallId!, order: t.db.categories.filter((x) => x.mallId === u.mallId).length }); t.audit('create', 'category', c.id, '', d.name.ar); } }); },
   moveCategory(id: ID, dir: -1 | 1) { tx((t) => { const c = t.get('categories', id); owned(t, 'categories', c); const l = t.db.categories.filter((x) => x.mallId === c.mallId && x.parentId === c.parentId).sort((a, b) => a.order - b.order), i = l.findIndex((x) => x.id === id), o = l[i + dir]; if (!o) return; t.set('categories', id, { order: o.order }); t.set('categories', o.id, { order: c.order }); t.audit('reorder', 'category', id, c.order, o.order); }); },
   plan(id: ID | null, d: Omit<Plan, 'id' | 'mallId'>) { tx((t) => { const u = t.need('subs'); if (!d.name.ar.trim()) fail('اكتب اسم الباقة', 'Enter a plan name'); if (!(d.price >= 0) || !(d.months >= 1)) fail('راجع السعر والمدة', 'Check price and duration'); if (id) { const p = t.get('plans', id); owned(t, 'subs', p); t.set('plans', id, d); t.audit('edit', 'plan', id, p.price, d.price); } else { const p = t.add('plans', { ...d, id: t.id('pl'), mallId: u.mallId! }); t.audit('create', 'plan', p.id, '', d.name.ar); } }); },

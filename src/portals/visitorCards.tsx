@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import { remaining, canClaim, entitled, isOpen, quotaOf } from '../domain/rules';
+import { DAY, remaining, canClaim, entitled, isOpen, quotaOf } from '../domain/rules';
 import { listedStores, visibleOffers } from '../domain/selectors';
 import type { DB, Offer, Product, Store } from '../domain/types';
 import { left, n, num, t } from '../i18n';
@@ -17,7 +17,16 @@ export const useV = () => { const a = useApp(), mall = useMall(), v = visitorOf(
 const cut = { id: '', at: 0 };
 export const justCut = (id: string) => cut.id === id && Date.now() - cut.at < 2500;
 const claim = (id: string) => act(() => visitor.claim(id), t('الكوبون صار معك', 'Coupon claimed')).then((c) => { if (c) { cut.id = c; cut.at = Date.now(); go(`v-coupons-${c}`); } });
-export const Fav = ({ kind, id, on }: { kind: 'favStores' | 'favProducts' | 'favOffers'; id: string; on: boolean }) => <button type="button" className="ib" aria-pressed={on} aria-label={on ? t('أزل من المفضلة', 'Remove from favourites') : t('أضف إلى المفضلة', 'Add to favourites')} onClick={() => act(() => visitor.favorite(kind, id))}><Icon k="heart" fill={on} /></button>;
+type Favourite='favOffers'|'favProducts'|'favStores';
+async function toggleSaved(kind:Favourite,id:string) {
+  const owner=visitorOf(),removed=owner[kind].includes(id);
+  const done=await act(()=>{visitor.favorite(kind,id);return true;});
+  if(done&&removed)ui.toast(t('أزلناه من المفضلة','Removed from favourites'),false,()=>{
+    const current=visitorOf();
+    if(current.id===owner.id&&!current[kind].includes(id))void act(()=>visitor.favorite(kind,id),t('عاد للمفضلة','Restored'));
+  });
+}
+export const Fav = ({ kind, id, on }: { kind: 'favStores' | 'favProducts' | 'favOffers'; id: string; on: boolean }) => <button type="button" className="ib" aria-pressed={on} aria-label={on ? t('أزل من المفضلة', 'Remove from favourites') : t('أضف إلى المفضلة', 'Add to favourites')} onClick={() => toggleSaved(kind,id)}><Icon k="heart" fill={on} /></button>;
 
 export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boolean; saved?: boolean }) {
   const { now } = useApp();
@@ -30,7 +39,7 @@ export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boo
       <h3>{title}</h3>
       <span className="mute">{n(store.name)}</span>
       <span className="price n"><bdi>{num(o.after, 2)}</bdi> <small>{t('شيكل', 'ILS')} {o.before > o.after && <s><bdi>{num(o.before, 2)}</bdi></s>}</small></span>
-      <span className="stockline"><span>{left(o.end,now)}</span>
+      <span className="stockline"><span className={o.end>now&&o.end-now<DAY?'ending-today':''}>{o.end>now&&o.end-now<DAY?t('ينتهي خلال 24 ساعة','Ends within 24h'):left(o.end,now)}</span>
         {remaining(db,o)===0 ? t('نفدت الكوبونات','No coupons left') : t(`${remaining(db,o)} كوبون`,`${remaining(db,o)} left`)}</span>
     </span>
   </button>;
@@ -40,7 +49,7 @@ export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boo
     {card}
     <button type="button" className="ib quick-save" aria-pressed={saved}
       aria-label={t(`حفظ ${title} في المفضلة`, `Save ${title} to favourites`)}
-      onClick={() => act(() => visitor.favorite('favOffers', o.id))}>
+      onClick={() => toggleSaved('favOffers',o.id)}>
       <Icon k="heart" s={20} fill={saved} />
     </button>
   </div>;

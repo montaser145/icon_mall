@@ -39,7 +39,7 @@ export function VisitorApp({ page, id, dev }: { page: string; id: string; dev: R
   return <div className="v"><a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>{t('إلى المحتوى', 'Skip to content')}</a>
     <header className="vt"><button type="button" className="brand" style={{ padding: 0 }} onClick={() => go('v-home')}>{mall.logo ? <img src={mall.logo} alt="" width={32} height={32} style={{ objectFit: 'cover' }} /> : <Logo />}<span className={mall.whiteLabel.appName.match(/^[\x20-\x7e]+$/) ? 'ltr' : ''}>{mall.whiteLabel.appName}</span></button>
       <nav className="vtop" aria-label={t('التنقل', 'Navigation')}>{NAV().map(([k, l]) => <button key={k} type="button" className={k === 'chat' ? 'ai' : ''} aria-current={cur === k ? 'page' : undefined} onClick={() => go(`v-${k}`)}>{l}</button>)}</nav>
-      <span className="end row" style={{ gap: 0, flexWrap: 'nowrap' }}>{mall.langs.includes('en') && mall.flags.english && <button type="button" className="ib" style={{ fontWeight: 600 }} aria-label={getLang() === 'ar' ? 'English' : 'العربية'} onClick={() => setSession({ lang: getLang() === 'ar' ? 'en' : 'ar' })}>{getLang() === 'ar' ? 'EN' : 'ع'}</button>}{mall.flags.favorites && <button type="button" className="ib" aria-current={page === 'saved' ? 'page' : undefined} aria-label={t('المفضلة', 'Favourites')} onClick={() => go('v-saved')}><Icon k="heart" /></button>}<button type="button" className="ib" aria-current={page === 'settings' ? 'page' : undefined} aria-label={t('الإعدادات', 'Settings')} onClick={() => go('v-settings')}><Icon k="cog" /></button>{dev}</span></header>
+      <span className="end row" style={{ gap: 0, flexWrap: 'nowrap' }}>{mall.langs.includes('en') && mall.flags.english && <button type="button" className="ib" style={{ fontWeight: 600 }} aria-label={getLang() === 'ar' ? 'EN · English' : 'العربية'} onClick={() => setSession({ lang: getLang() === 'ar' ? 'en' : 'ar' })}>{getLang() === 'ar' ? 'EN' : 'ع'}</button>}{mall.flags.favorites && <button type="button" className="ib" aria-current={page === 'saved' ? 'page' : undefined} aria-label={t('المفضلة', 'Favourites')} onClick={() => go('v-saved')}><Icon k="heart" /></button>}<button type="button" className="ib" aria-current={page === 'settings' ? 'page' : undefined} aria-label={t('الإعدادات', 'Settings')} onClick={() => go('v-settings')}><Icon k="cog" /></button>{dev}</span></header>
     {me && <div className="now"><span>{t(`تتصفح كزائر، وأنت داخل كـ${roleName(me.role)}`, `Browsing as a visitor while signed in as ${roleName(me.role)}`)}</span><Btn sm onClick={() => go(homeOf(me))}>{t('ارجع إلى لوحتك', 'Back to your panel')}</Btn></div>}
     {session.offline && <div className="banner" role="status">{t('النت فصل. الدليل وكوبوناتك محفوظة، والباقي يرجع مع النت.', 'You are offline. The directory and your coupons still work.')}</div>}
     <main id="main" tabIndex={-1} style={{ outline: 'none' }} key={page + id}><Load><Deferred>{page === 'chat' ? <Chat /> : page === 'home' ? <Home /> : <VisitorPages page={page} id={id} startAsk={startAsk} fallback={<Home />} />}</Deferred></Load></main>
@@ -60,11 +60,11 @@ function Suggestions({ onChoose }: { onChoose: (question: string) => void }) {
 
 function HomeQuestion() {
   const [q, setQ] = useState('');
-  const {db,mall,session,offers,now} = useV();
+  const {db,mall,session,offers,now,v} = useV();
   const [active,setActive]=useState(false);
   const cfg=db.ai.find(c=>c.mallId===mall.id);
   const recent=db.convs.filter(c=>c.visitorId===session.visitorId&&c.mallId===mall.id).flatMap(c=>c.msgs)
-    .filter(m=>m.me&&!m.failed).sort((a,b)=>b.at-a.at).map(m=>m.text);
+    .filter(m=>m.me&&!m.failed&&m.at>(v.searchesClearedAt??0)).sort((a,b)=>b.at-a.at).map(m=>m.text);
   const matches=q.trim()?offers.filter(o=>{
     const store=db.stores.find(s=>s.id===o.storeId);
     return cfg?.enabled && store && !blockerOf(db,store,cfg,now) && norm(n(o.title)).includes(norm(q.trim()));
@@ -75,6 +75,10 @@ function HomeQuestion() {
     <form className="say" onSubmit={(e) => { e.preventDefault(); startAsk(q); }}><label className="vh" htmlFor="hq">{t('اسأل المساعد', 'Ask the assistant')}</label><input id="hq" onFocus={()=>setActive(true)} enterKeyHint="send" value={q} autoComplete="off" placeholder={t('احكيلي شو بدك وكم معك', 'Ask about stores or offers')} onChange={(e) => {setQ(e.target.value);setActive(true);}} /><button type="submit" aria-label={t('اسأل', 'Ask')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button></form>
     {active&&hints.length>0&&<div className="hints">
       <strong>{q.trim()?t('اقتراحات','Suggestions'):t('أسئلتك الأخيرة','Recent questions')}</strong>
+      {!q.trim()&&recent.length>0&&<div className="row between recent-head">
+        <b>{t('آخر الأسئلة','Recent questions')}</b>
+        <button type="button" onClick={()=>act(()=>visitor.clearRecent('searches'),t('مسحنا الاقتراحات وبقيت محادثاتك','Suggestions cleared. Chats kept.'))}>{t('امسح البحث','Clear searches')}</button>
+      </div>}
       {hints.map(x=><button type="button" key={x} onMouseDown={e=>e.preventDefault()} onClick={()=>{setQ(x);document.getElementById('hq')?.focus();setActive(false);}}>{x}</button>)}
     </div>}</div>);
 }
@@ -104,7 +108,10 @@ function Home() {
     <section className="sec paper" style={{ paddingTop: 0 }}><div className="vw cols"><div><h2 style={{ marginBottom: 12 }}>{t('الأكثر مشاهدة هذا الأسبوع', 'Trending this week')}</h2><div className="lines">{trend.map((o) => <button type="button" className="li" key={o.id} onClick={() => go(`v-offer-${o.id}`)}><span style={{ width: 74, flex: 'none' }}><Art k={o.image} w={74} /></span><span className="grow"><h3>{n(o.title)}</h3><span className="mute">{n(stores.find((s) => s.id === o.storeId)?.name)}</span></span><b className="d n" style={{ fontSize: 28 }}>{num(o.after, 2)}</b></button>)}</div></div>
       <div><h2 style={{ marginBottom: 12 }}>{t('محلات اليوم', 'Featured stores')}</h2><div className="lines">{pro.slice().sort((a, b) => (a.id + dayKey(now) > b.id + dayKey(now) ? 1 : -1) * (new Date(now).getDate() % 2 ? 1 : -1)).slice(0, 5).map((s) => <StoreLine key={s.id} s={s} />)}</div></div></div></section>
     {mall.flags.events && <section className="sec"><div className="vw"><h2 style={{ marginBottom: 14 }}>{t('شو في هالأسبوع؟', "What's on this week?")}</h2>{events.length ? <div className="lines">{events.map((e) => <button type="button" className="li" key={e.id} onClick={() => go(`v-event-${e.id}`)}><b className="d n" style={{ fontSize: 40, width: 60 }}>{new Date(e.start).getDate()}</b><span className="grow"><h3>{n(e.title)}</h3><span className="mute">{n(e.desc)} {when(e.start)}{t('، ', ', ')}{n(flo(e.floorId)?.name)}</span></span></button>)}</div> : <p className="mute">{t('لا فعاليات قريبة.', 'No upcoming events.')}</p>}</div></section>}
-    <section className="sec wine on-wine"><div className="vw"><div className="row between"><h2>{t('وين ألاقي؟', 'Where can I find?')}</h2><Btn sm onClick={() => go('v-info')}>{t('معلومات المول', 'Mall information')}</Btn></div><div className="picks">{fac.slice(0, 8).map((f) => <Btn key={f.id} sm onClick={() => go('v-info')}>{n(f.name)}{t('، ', ', ')}{n(flo(f.floorId)?.name)}</Btn>)}</div>{recent.length > 0 && <><h2 style={{ margin: '28px 0 12px' }}>{t('شفتها قبل شوي', 'Recently viewed')}</h2><div className="picks">{recent.map((r) => <Btn key={r!.id} sm onClick={() => go('title' in r! ? `v-offer-${r!.id}` : `v-store-${r!.id}`)}>{'title' in r! ? n(r!.title) : n((r as Store).name)}</Btn>)}</div></>}</div></section>
+    <section className="sec wine on-wine"><div className="vw"><div className="row between"><h2>{t('وين ألاقي؟', 'Where can I find?')}</h2><Btn sm onClick={() => go('v-info')}>{t('معلومات المول', 'Mall information')}</Btn></div><div className="picks">{fac.slice(0, 8).map((f) => <Btn key={f.id} sm onClick={() => go('v-info')}>{n(f.name)}{t('، ', ', ')}{n(flo(f.floorId)?.name)}</Btn>)}</div>{recent.length > 0 && <><div className="row between" style={{margin:'28px 0 12px'}}>
+        <h2>{t('شفتها قبل شوي', 'Recently viewed')}</h2>
+        <Btn sm onClick={()=>act(()=>visitor.clearRecent('views'),t('مسحنا المشاهدات الأخيرة','Recent views cleared'))}>{t('مسح المشاهدات','Clear views')}</Btn>
+      </div><div className="picks">{recent.map((r) => <Btn key={r!.id} sm onClick={() => go('title' in r! ? `v-offer-${r!.id}` : `v-store-${r!.id}`)}>{'title' in r! ? n(r!.title) : n((r as Store).name)}</Btn>)}</div></>}</div></section>
   </>;
 }
 

@@ -82,6 +82,12 @@ export function useKept<T>(key: string, init: T): [T, (v: T) => void] {
   const [k] = useState(() => `${route()}::${key}`), [v, set] = useState<T>(() => (k in st.kept ? (st.kept[k] as T) : init));
   return [v, (x) => { st.kept[k] = x; save(); set(x); }];
 }
+// Explicit partial saves must survive an immediate reload. Autosaves stay debounced.
+export function persistDraft(k:string,v:Record<string,unknown>) {
+  st.drafts[k]=v;
+  try { sessionStorage.setItem(KEY,JSON.stringify(st));return true; }
+  catch { return false; }
+}
 export const draft = { get: (k: string) => st.drafts[k], set: (k: string, v: Record<string, unknown>) => { st.drafts[k] = v; save(); }, clear: (k: string) => { delete st.drafts[k]; save(); } };
 
 // Run after the destination mounts, including on the first visit to a lazy portal.

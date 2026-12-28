@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useKept } from '../ui/nav';
 import { dayKey } from '../domain/rules';
 import { date, getLang, t } from '../i18n';
 import { Btn } from '../ui/kit';
 
 type Entry={id:string;title:string;start:number;end:number;note:string;select:()=>void};
 export function Calendar({entries,now,title}:{entries:Entry[];now:number;title:string}) {
-  const [month,setMonth]=useState(0), [day,setDay]=useState('');
+  const [month,setMonth]=useKept('calendar-month',0), [day,setDay]=useKept('calendar-day','');
+  const [expanded,setExpanded]=useKept('calendar-open',false);
   const today=new Date(now);
   const at=(d:number)=>new Date(today.getFullYear(),today.getMonth()+month,d);
   const first=at(1);
@@ -15,7 +16,7 @@ export function Calendar({entries,now,title}:{entries:Entry[];now:number;title:s
   const chosen=days.find(x=>dayKey(+x)===day);
   const list=chosen?entriesFor(+chosen,+at(chosen.getDate()+1)):entriesFor(+first,+at(days.length+1));
   const move=(i:number)=>{setMonth(i);setDay('');};
-  return <details className="fold calendar"><summary>{title}</summary>
+  return <details className="fold calendar" open={expanded} onToggle={e=>setExpanded(e.currentTarget.open)}><summary>{title}</summary>
     <div className="row between">
       <Btn sm onClick={()=>move(month-1)}>{t('الشهر السابق','Previous month')}</Btn>
       <b aria-live="polite">{label}</b>
