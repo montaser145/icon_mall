@@ -35,7 +35,7 @@ export function VisitorApp({ page, id, dev }: { page: string; id: string; dev: R
   // رابط مشارك من مول آخر يفتح في موله الصحيح
   useEffect(() => { if (want && want !== session.mallId) setSession({ mallId: want }); }, [want, session.mallId]);
   if (!mallLive(mall, now)) return <main className="v"><div className="vt"><Logo /><span className="d" style={{ fontSize: 24 }}>{n(mall.name)}</span><span className="end">{dev}</span></div><div className="vw"><Empty title={t('الخدمة متوقفة مؤقتًا', 'Service temporarily unavailable')} body={t('اسأل خدمة الزبائن في المول.', 'Please ask customer service.')} /></div></main>;
-  const cur = ({ offer: 'offers', product: 'stores', store: 'stores', way: 'stores', history: 'chat', event: 'home', info: 'home' } as Record<string, string>)[page] ?? page;
+  const cur = ({ tour: 'stores', offer: 'offers', product: 'stores', store: 'stores', way: 'stores', history: 'chat', event: 'home', info: 'home' } as Record<string, string>)[page] ?? page;
   return <div className="v"><a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById('main')?.focus(); }}>{t('إلى المحتوى', 'Skip to content')}</a>
     <header className="vt"><button type="button" className="brand" style={{ padding: 0 }} onClick={() => go('v-home')}>{mall.logo ? <img src={mall.logo} alt="" width={32} height={32} style={{ objectFit: 'cover' }} /> : <Logo />}<span className={mall.whiteLabel.appName.match(/^[\x20-\x7e]+$/) ? 'ltr' : ''}>{mall.whiteLabel.appName}</span></button>
       <nav className="vtop" aria-label={t('التنقل', 'Navigation')}>{NAV().map(([k, l]) => <button key={k} type="button" className={k === 'chat' ? 'ai' : ''} aria-current={cur === k ? 'page' : undefined} onClick={() => go(`v-${k}`)}>{l}</button>)}</nav>

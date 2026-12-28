@@ -1,0 +1,216 @@
+.mall-tour {
+  --tour-ink: #4b0d22;
+  --tour-wash: #fff7f1;
+  --tour-gold: #ffda60;
+  container-type: inline-size;
+  isolation: isolate;
+  width: min(100%, 940px);
+  margin: 8px auto 32px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: var(--tour-wash);
+  color: var(--tour-ink);
+  font-family: 'IBM Plex Sans Arabic', Tahoma, Arial, sans-serif;
+  box-shadow: 0 10px 50px #52203414;
+}
+.mall-tour * {
+  box-sizing: border-box;
+}
+.mall-tour button,
+.mall-tour select {
+  background: none;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  line-height: 1.45;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  min-height: 44px;
+  min-width: 0;
+  padding: 5px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.mall-tour :focus-visible {
+  outline: 3px solid #bc3925;
+  outline-offset: -3px;
+}
+.mall-tour .tour-head,
+.tour-foot,
+.tour-choices,
+.tour-modes,
+.tour-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mall-tour .tour-head,
+.tour-foot {
+  justify-content: space-between;
+  padding: 10px 18px;
+}
+.mall-tour .tour-head h1 {
+  font:
+    900 20px/1 Arial,
+    sans-serif;
+  letter-spacing: -1px;
+  margin: 0;
+  color: inherit;
+}
+.tour-modes {
+  padding: 3px;
+  background: #f5e8e1;
+  border-radius: 16px;
+  gap: 2px;
+}
+.tour-modes button[aria-pressed='true'] {
+  background: var(--tour-gold);
+}
+.tour-stage {
+  position: relative;
+  background: radial-gradient(ellipse at 50% 36%, #fffdf5, #ffebbf 72%, #ffdf88);
+}
+.tour-stage canvas {
+  display: block;
+  width: 100%;
+  height: clamp(310px, min(115cqw, 59dvh), 620px);
+  touch-action: none;
+  cursor: grab;
+}
+.tour-stage canvas:active {
+  cursor: grabbing;
+}
+.tour-tools {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--tour-wash);
+  box-shadow: 0 3px 16px #39061a28;
+  border-radius: 30px;
+  gap: 0;
+  padding: 2px;
+}
+.tour-tools button {
+  width: 46px;
+  font: 500 25px Arial;
+  padding: 0;
+  border-radius: 50%;
+}
+.tour-tools button:hover {
+  background: #fbe6d7;
+}
+.tour-levels {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 12px 12px 5px;
+}
+.tour-levels button {
+  padding: 2px;
+  font-size: 15px;
+}
+.tour-levels button[aria-pressed='true'],
+.tour-error button {
+  background: var(--tour-ink);
+  color: white;
+}
+.tour-choices {
+  padding: 2px 14px 8px;
+  justify-content: center;
+  min-height: 46px;
+  font-size: 14px;
+}
+.tour-choices button {
+  background: #f8e6dc;
+}
+.tour-choices select {
+  flex: 1;
+  max-width: 400px;
+  border: 1px solid #d8beb8;
+  font:
+    500 16px Arial,
+    Tahoma,
+    sans-serif;
+}
+.tour-foot {
+  border-top: 1px solid #efd9cf;
+  padding: 8px 18px;
+  gap: 12px;
+}
+.tour-foot small {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.tour-foot button {
+  flex-shrink: 0;
+  text-decoration: underline;
+  padding: 3px;
+}
+.tour-error {
+  text-align: center;
+  padding: 20px;
+}
+@container (max-width:460px) {
+  .mall-tour .tour-head,
+  .tour-foot {
+    padding: 8px 10px;
+  }
+  .mall-tour .tour-head h1 {
+    font-size: 16px;
+  }
+  .mall-tour button {
+    font-size: 13px;
+  }
+  .tour-modes button {
+    padding: 5px 9px;
+  }
+  .tour-tools button {
+    font-size: 24px;
+  }
+  .tour-levels {
+    padding-inline: 4px;
+  }
+  .tour-choices {
+    padding-inline: 8px;
+  }
+}
+@container (min-width:640px) {
+  .tour-stage canvas {
+    height: clamp(400px, 60dvh, 635px);
+  }
+}
+
+.mall-tour .tour-pin {
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% + 65px);
+  transform: translateX(-50%);
+  border-radius: 30px;
+  background: var(--tour-ink);
+  color: white;
+  white-space: nowrap;
+  padding: 7px 16px;
+  box-shadow: 0 6px 18px #47182720;
+}
+
+.mall-tour .tour-labels button {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font: 600 12px Arial;
+  padding: 4px 7px;
+  background: #fffcf6ed;
+  box-shadow: 0 2px 10px #47132326;
+  min-height: 28px;
+  border-radius: 8px;
+  border: 1px solid #ffffff;
+}
+.mall-tour .tour-labels button[hidden] {
+  display: none;
+}
+.mall-tour .tour-labels button:hover {
+  background: var(--tour-gold);
+}

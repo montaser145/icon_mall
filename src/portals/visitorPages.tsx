@@ -1,5 +1,5 @@
 import { Qr } from '../ui/Qr';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { lazy, useContext, useEffect, useRef, useState } from 'react';
 import { matchesText, searchStores, searchTerms } from '../domain/assistant';
 import { couponState, DAY, discountOf, entitled, isOpen, productVisible, remaining } from '../domain/rules';
 import { listedStores, todayOffers, visibleProducts } from '../domain/selectors';
@@ -22,7 +22,7 @@ function Directory({ id, startAsk }: { id: string; startAsk: Ask }) {
   const cats = db.categories.filter((c) => c.mallId === mall.id && c.active), kids = [cat, ...cats.filter((c) => c.parentId === cat).map((c) => c.id)];
   const list = (q ? searchStores(db, mall.id, q, now) : stores).filter((s) => (!cat || kids.includes(s.catId)) && (!fl || s.floorId === fl) && (!open || (entitled(db, s.id, 'profile', now) && isOpen(s, now)))).sort((a, b) => lvl(a.floorId) - lvl(b.floorId) || a.unit - b.unit), any = q || cat || fl || open;
   useEffect(() => { if (norm(q).length < 3) return; const x = setTimeout(() => visitor.search(q), 1200); return () => clearTimeout(x); }, [q]);
-  return <div className="vw" style={{ paddingBottom: 40 }}><h1 style={{ padding: '10px 0 16px' }}>{t('وين بدك تروح؟', 'Where to?')}</h1><div className="two"><div><div className="say"><label className="vh" htmlFor="dq">{t('ابحث عن محل', 'Find a store')}</label><input id="dq" type="search" placeholder={t('اسم محل أو نوعه', 'Store name or type')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
+  return <div className="vw" style={{ paddingBottom: 40 }}><div className="row between" style={{ padding: '10px 0 16px' }}><h1>{t('وين بدك تروح؟', 'Where to?')}</h1>{mall.id === 'm1' && <Btn kind="dark" sm onClick={() => go('v-tour')}>{t('جولة ثلاثية الأبعاد', '3D tour')}</Btn>}</div><div className="two"><div><div className="say"><label className="vh" htmlFor="dq">{t('ابحث عن محل', 'Find a store')}</label><input id="dq" type="search" placeholder={t('اسم محل أو نوعه', 'Store name or type')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
     <div style={{ margin: '8px 0' }}><Tabs label={t('الطوابق', 'Floors')} value={fl} set={setFl} items={[['', t('كل الطوابق', 'All floors')], ...floors.map((f) => [f.id, n(f.name)] as [string, string])]} /></div>
     <div className="picks" style={{ marginBottom: 14 }}>{cats.filter((c) => !c.parentId).map((c) => <button key={c.id} type="button" className="pick" aria-pressed={cat === c.id} onClick={() => setCat(cat === c.id ? '' : c.id)}>{n(c.name)}</button>)}<button type="button" className="pick" aria-pressed={open} onClick={() => setOpen(!open)}>{t('مفتوح الآن', 'Open now')}</button>{any && <Btn sm kind="text" onClick={() => { setQ(''); setCat(''); setFl(''); setOpen(false); }}>{t('امسح التصفية', 'Clear filters')}</Btn>}</div>
     {list.length ? <><p className="mute" role="status">{t(`عدد المحلات: ${list.length}`, `${list.length} stores`)}</p><div className="lines">{list.map((s) => <StoreLine key={s.id} s={s} />)}</div></> : <Empty title={t('ما لقينا محلًا بهذا الوصف', 'No matching stores')} body={t('جرّب كلمة أقصر، أو اسأل المساعد.', 'Try a shorter word, or ask the assistant.')} action={<Btn kind="dark" onClick={() => startAsk(q)}>{t('اسأل المساعد', 'Ask the assistant')}</Btn>} />}</div>
@@ -272,8 +272,11 @@ function Settings() {
     <div><span className="grow"><h3>{t('للتجار والإدارة', 'Merchants and management')}</h3></span><Btn sm onClick={() => go('login')}>{t('تسجيل الدخول', 'Sign in')}</Btn></div></div></div>;
 }
 
+const Tour = lazy(() => import('../ui/tour/MallTour'));
 const pages = { offers: Offers, offer: OfferPage, stores: Directory, store: StorePage, coupons: Coupons, saved: Saved, info: Info, product: ProductPage, event: EventPage, way: WayPage, history: History, settings: Settings };
 export default function VisitorPages({ page, id, startAsk, fallback }: { page: string; id: string; startAsk: Ask; fallback: React.ReactNode }) {
+  const { mall } = useV();
+  if (page === 'tour' && mall.id === 'm1') return <div className="vw"><Tour exit={() => back('v-stores')} /></div>;
   if (!Object.hasOwn(pages, page)) return fallback;
   const Page = pages[page as keyof typeof pages];
   return <Page id={id} startAsk={startAsk} />;
