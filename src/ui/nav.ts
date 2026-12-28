@@ -49,8 +49,10 @@ const section = (r: string) => r.split('-').slice(0, 2).join('-');
 const drop = (r: string) => { for (const k of Object.keys(st.kept)) if (k.startsWith(`${r}::`)) delete st.kept[k]; delete st.y[r]; };
 const restore = (y: number) => { let n = 0; const f = () => { if (document.documentElement.scrollHeight - innerHeight >= y || n > 90) scrollTo(0, y); else { n++; requestAnimationFrame(f); } }; requestAnimationFrame(() => requestAnimationFrame(f)); };
 
-export function go(to: string) {
-  const move = () => { dirty = false; if (route() === to) { scrollTo(0, 0); return; } st.y[cur] = scrollY; drop(to); pushing = true; location.hash = to; };
+export function go(to: string, initial: Record<string, unknown> = {}) {
+  const move = () => { dirty = false; if (route() === to) { scrollTo(0, 0); return; } st.y[cur] = scrollY; drop(to);
+    for (const [key, value] of Object.entries(initial)) st.kept[`${to}::${key}`] = value;
+    pushing = true; location.hash = to; };
   if (dirty) guard(move); else move();
 }
 /** يرجع للقائمة التي جاء منها بتصفيتها ومكانها، وإذا فُتح الرابط مباشرة يذهب إلى القائمة */

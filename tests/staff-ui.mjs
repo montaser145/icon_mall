@@ -40,7 +40,9 @@ try {
       assert.equal(await p.locator('.drawer').count(), 0);
     });
     await check('u-emp', 'shop-home', lang, async p => {
-      assert.equal(await p.locator('.offer-performance .btn, .store-snapshot button:last-child').count(), 0);
+      assert.equal(await p.locator('.offer-performance').count(), 0);
+      assert.equal(await p.locator('.store-snapshot .stat').count(), 2);
+      assert.doesNotMatch(await p.locator('.store-snapshot').innerText(), /اشتراك|plan/i);
       await p.locator('.staff-dock [data-key=redeem]').click();
       await p.locator('#rc').waitFor();
       await p.locator('.menu').click();

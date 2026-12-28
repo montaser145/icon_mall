@@ -62,7 +62,7 @@ export const visitor = {
   locate(loc: Loc | null) { tx((t) => { t.set('visitors', vis(t).id, { loc }); }); },
   open(kind: 'store' | 'offer', id: ID) { if (getSession().ro) return; tx((t) => { const v = vis(t); t.set('visitors', v.id, { recent: [{ kind, id }, ...v.recent.filter((r) => r.id !== id)].slice(0, 6) }); t.stat(v.mallId, kind === 'store' ? 'visit' : 'view', id); }); },
   favorite(kind: 'favStores' | 'favProducts' | 'favOffers', id: ID) { return tx((t) => { const v = vis(t), on = !v[kind].includes(id); t.set('visitors', v.id, { [kind]: on ? [id, ...v[kind]] : v[kind].filter((x) => x !== id) }); return on; }); },
-  search(q: string) { if (getSession().ro) return; tx((t) => { const m = getSession().mallId; t.stat(m, 'search', 'all'); t.stat(m, 'term', q.trim().slice(0, 40)); if (!searchStores(t.db, m, q).length) t.stat(m, 'miss', q.trim().slice(0, 40)); }); },
+  search(q: string) { if (getSession().ro) return; tx((t) => { const m = getSession().mallId; t.stat(m, 'search', 'all'); t.stat(m, 'term', q.trim().slice(0, 40)); if (!searchStores(t.db, m, q, t.at).length) t.stat(m, 'miss', q.trim().slice(0, 40)); }); },
   /** رسالة الزائر تظهر فورًا، والرد يأتي بعدها */
   push(text: string, retry?: ID): ID {
     return tx((t) => {
@@ -87,7 +87,7 @@ export const visitor = {
           visitors: ok && !t.db.usage.some(u => u.mallId === v.mallId && u.visitorId === s.visitorId) ? 1 : 0,
           ...(ok && rates ? { visitorId: s.visitorId, conversationId: c.id, rates: { inPrice: rates.inPrice, outPrice: rates.outPrice } } : {}) });
       };
-      const plain = (ar: string, eng: string) => { const f = searchStores(t.db, v.mallId, text).slice(0, 4); t.stat(v.mallId, 'search', 'all'); say({ source: 'search', browse: true, text: en ? eng : ar, cards: f.map((x) => ({ kind: 'store', id: x.id, sponsored: false })) }); };
+      const plain = (ar: string, eng: string) => { const f = searchStores(t.db, v.mallId, text, t.at).slice(0, 4); t.stat(v.mallId, 'search', 'all'); say({ source: 'search', browse: true, text: en ? eng : ar, cards: f.map((x) => ({ kind: 'store', id: x.id, sponsored: false })) }); };
       const resting = () => plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
       if (!cfg.enabled) return resting();
       if (!rates) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }

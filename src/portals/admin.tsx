@@ -33,7 +33,6 @@ export function AdminHome() {
     const next = q[(index + 1) % q.length];
     setSelection(`${next.kind}:${next.id}`);
   };
-  const L = (p: Perm, to_: string) => (can(p) ? to_ : undefined);
   return <Page title={t('شو صاير بالمول؟', "What's happening?")} sub={`${n(mall.name)}${t('، ', ', ')}${date(now)}`}>
     <div className="mall-overview">
       <div className="mall-summary">
@@ -59,26 +58,26 @@ export function AdminHome() {
           </> : <><h2>{t('لا شيء بانتظارك', 'Nothing is waiting')}</h2><p className="mute">{t('كل العروض والمنتجات تمت مراجعتها.', 'All offers and products are reviewed.')}</p></>}
         </section>}
       <div className="stats">
-        <Stat v={shown.length} label={t('محلًا ظاهرًا', 'visible stores')} small={t(`من ${kept}`, `of ${kept}`)} to={L('stores', 'admin-stores-is-active')} />
-        <Stat v={pro.length} label={t('مشتركًا', 'subscribed')} small={t(`${shown.length - pro.length} مجاني`, `${shown.length - pro.length} free`)} to={L('stores', 'admin-stores-is-pro')} />
-        <Stat hot={soon.length > 0} v={soon.length} label={t('ينتهي اشتراكهم قريبًا', 'expiring soon')} to={L('subs', 'admin-subs-is-soon')} />
-        <Stat hot={due > 0} v={num(due)} label={t('شيكل غير مدفوعة', 'ILS outstanding')} to={L('finance', 'admin-finance-is-due')} />
-        <Stat v={num(month)} vs={[month, paid(60, 30)]} label={t('شيكل قبضناها، 30 يومًا', 'ILS collected, 30 days')} to={L('finance', 'admin-finance-payments')} />
-        <Stat v={offers.length} label={t('عرضًا يراه الزوار', 'offers visitors can see')} to={L('content', 'admin-content-is-visible')} />
-        <Stat vs={[sumStat(db.stats, 'scan', qr, from, to), sumStat(db.stats, 'scan', qr, pf, pt)]} v={num(sumStat(db.stats, 'scan', qr, from, to))} label={t('مسحة رمز، 7 أيام', 'QR scans, 7 days')} to={L('structure', 'admin-structure-qrs')} />
-        <Stat vs={[asked(7, 0), asked(14, 7)]} v={num(asked(7, 0))} label={t('سؤالًا للمساعد، 7 أيام', 'assistant questions, 7 days')} to={L('convs', 'admin-convs')} />
+        {can('stores') && <Stat v={shown.length} label={t('محلًا ظاهرًا', 'visible stores')} small={t(`من ${kept}`, `of ${kept}`)} to="admin-stores-is-active" />}
+        {can('stores') && <Stat v={pro.length} label={t('مشتركًا', 'subscribed')} small={t(`${shown.length - pro.length} مجاني`, `${shown.length - pro.length} free`)} to="admin-stores-is-pro" />}
+        {can('subs') && <Stat hot={soon.length > 0} v={soon.length} label={t('ينتهي اشتراكهم قريبًا', 'expiring soon')} to="admin-subs-is-soon" />}
+        {can('finance') && <Stat hot={due > 0} v={num(due)} label={t('شيكل غير مدفوعة', 'ILS outstanding')} to="admin-finance-is-due" />}
+        {can('finance') && <Stat v={num(month)} vs={[month, paid(60, 30)]} label={t('شيكل قبضناها، 30 يومًا', 'ILS collected, 30 days')} to="admin-finance-payments" />}
+        {can('content') && <Stat v={offers.length} label={t('عرضًا يراه الزوار', 'offers visitors can see')} to="admin-content-is-visible" />}
+        {can('structure') && <Stat vs={[sumStat(db.stats, 'scan', qr, from, to), sumStat(db.stats, 'scan', qr, pf, pt)]} v={num(sumStat(db.stats, 'scan', qr, from, to))} label={t('مسحة رمز، 7 أيام', 'QR scans, 7 days')} to="admin-structure-qrs" />}
+        {can('convs') && <Stat vs={[asked(7, 0), asked(14, 7)]} v={num(asked(7, 0))} label={t('سؤالًا للمساعد، 7 أيام', 'assistant questions, 7 days')} to="admin-convs" />}
       </div></div>
-      <section className="mall-figure">
+      {can('structure') && <section className="mall-figure">
         <h2>{t('المحلات في المول', 'Stores in the mall')}</h2>
         <MallModel lit={litOf(pro, lvl)} floor={2} />
         <p className="mute">{t('المحلات المضاءة مشتركة حاليًا', 'Lit stores have active plans')}</p>
-        {can('structure') && <Btn sm onClick={() => go('admin-structure')}>{t('افتح مخطط الطوابق', 'Open floor plan')}</Btn>}
-      </section>
+        <Btn sm onClick={() => go('admin-structure')}>{t('افتح مخطط الطوابق', 'Open floor plan')}</Btn>
+      </section>}
     </div>
     <div className="cols summary-sections">
-      <section><h2 style={{ marginBottom: 8 }}>{t('شو يطلبوا أكثر؟', 'Most requested')}</h2><Bars rows={cats.map((c) => [n(c.name), sumStat(db.stats, 'ask', [c.id], from, to)] as [string, number]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6)} /></section>
-      <section><h2 style={{ marginBottom: 8 }}>{t('صرف المساعد هذا الشهر', 'Assistant spending this month')}</h2><BudgetView b={budget} />{can('ai') && <Btn sm onClick={() => go('admin-ai')}>{t('الحد والتنبيهات', 'Limits and alerts')}</Btn>}</section>
-      <section><h2 style={{ marginBottom: 8 }}>{t('آخر التغييرات', 'Recent activity')}</h2><div className="lines">{in_(db.audit).slice(0, 5).map((a) => <div key={a.id}><span className="grow"><b>{d(a.by)}</b>: {actName(a.action)} {entName(a.entity)}<br /><span className="mute">{when(a.at)}</span></span></div>)}</div></section>
+      {can('reports') && <section><h2 style={{ marginBottom: 8 }}>{t('شو يطلبوا أكثر؟', 'Most requested')}</h2><Bars rows={cats.map((c) => [n(c.name), sumStat(db.stats, 'ask', [c.id], from, to)] as [string, number]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6)} /></section>}
+      {can('ai') && <section><h2 style={{ marginBottom: 8 }}>{t('صرف المساعد هذا الشهر', 'Assistant spending this month')}</h2><BudgetView b={budget} /><Btn sm onClick={() => go('admin-ai')}>{t('الحد والتنبيهات', 'Limits and alerts')}</Btn></section>}
+      {can('audit') && <section><h2 style={{ marginBottom: 8 }}>{t('آخر التغييرات', 'Recent activity')}</h2><div className="lines">{in_(db.audit).slice(0, 5).map((a) => <div key={a.id}><span className="grow"><b>{d(a.by)}</b>: {actName(a.action)} {entName(a.entity)}<br /><span className="mute">{when(a.at)}</span></span></div>)}</div></section>}
     </div></Page>;
 }
 export const BudgetView = ({ b }: { b: ReturnType<typeof budgetOf> }) => <div className="col" style={{ marginBottom: 12 }}><div className="row" style={{ alignItems: 'baseline' }}><span className="price n">{num(b.spent, 2)}</span><span>{t(`من ${num(b.cap)} دولارًا`, `of $${num(b.cap)}`)}</span>{b.state !== 'ok' && <Badge tone={b.state === 'blocked' ? 'bad' : 'warn'}>{b.state === 'blocked' ? t('توقف الصرف', 'Spending stopped') : t('قريب من الحد', 'Near the limit')}</Badge>}</div><Meter ratio={b.cap ? b.spent / b.cap : 1} /><span className="mute">{t(`اليوم ${num(b.today, 3)} من ${num(b.daily, 2)} دولار`, `Today $${num(b.today, 3)} of $${num(b.daily, 2)}`)}</span></div>;
@@ -162,7 +161,7 @@ export function Content({ id }: { id: string }) {
   const { db, in_, now, stores, mall } = useM(), [tab, setTab] = useState<'offers' | 'products'>('offers'), offers = in_(db.offers).filter((o) => o.mod === 'approved'), seen = new Set(visibleOffers(db, mall.id, now).map((o) => o.id)), prods = in_(db.products).filter((p) => p.mod === 'approved');
   const hold = (k: 'offers' | 'products', x: Offer | Product) => (x.hold ? <Btn sm onClick={() => act(() => admin.hold(k, x.id, false), t('عاد للزوار', 'Restored'))}>{t('أعده', 'Restore')}</Btn> : x.pub === 'active' && <Btn sm onClick={() => ask({ title: t('توقف هذا المحتوى؟', 'Suspend this content?'), body: t('يختفي فورًا، والتاجر لا يستطيع إعادته.', 'It disappears now and the merchant cannot restore it.'), reason: t('السبب', 'Reason'), yes: t('أوقفه', 'Suspend') }, (r) => admin.hold(k, x.id, true, r), t('أُوقف المحتوى', 'Suspended'))}>{t('أوقفه', 'Suspend')}</Btn>);
   const sf = { k: 's', label: t('المحل', 'Store'), options: opts(stores.filter((s) => s.ownerId), (s) => n(s.name)), test: (x: Offer | Product, v: string) => x.storeId === v }, v = (o: Offer, k: 'view' | 'redeem') => sumStat(db.stats, k, [o.id], '0', '9'), link = (sid: string) => <button type="button" style={{ textDecoration: 'underline', minHeight: 32 }} onClick={() => go(`admin-store-${sid}`)}>{sName(db, sid)}</button>;
-  return <Page title={t('شو ظاهر للناس؟', 'Published content')}><Tabs label={t('النوع', 'Type')} value={tab} set={setTab} items={[['offers', t(`العروض ${offers.length}`, `Offers ${offers.length}`)], ['products', t(`المنتجات ${prods.length}`, `Products ${prods.length}`)]]} />
+  return <Page title={t('شو ظاهر للناس؟', 'Published content')}><Tabs label={t('النوع', 'Type')} value={tab} set={setTab} items={[['offers', t(`العروض المعتمدة ${offers.length}`, `Approved offers ${offers.length}`)], ['products', t(`المنتجات ${prods.length}`, `Products ${prods.length}`)]]} />
     {tab === 'offers' ? <Grid rows={offers} file="published-offers" start={is(id) ? { l: is(id) } : undefined} filters={[{ k: 'l', label: t('الحالة', 'Status'), options: [['visible', t('يراه الزوار الآن', 'Visible to visitors')], ...LIFES.filter((l) => ['active', 'scheduled', 'paused', 'expired', 'archived'].includes(l)).map((l) => [l, lifeName(l)] as [string, string])], test: (o, x) => (x === 'visible' ? seen.has(o.id) : lifecycle(o, now) === x) }, sf]} empty={<Empty title={t('لا عروض منشورة', 'No published offers')} />} cols={[{ k: 'n', label: t('العرض', 'Offer'), val: (o) => n(o.title) }, { k: 's', label: t('المحل', 'Store'), val: (o) => sName(db, o.storeId), cell: (o) => link(o.storeId) }, { k: 'p', label: t('السعر', 'Price'), val: (o) => o.after, cell: (o) => <span className="n"><b>{num(o.after, 2)}</b> <Badge>{offerTag(o)}</Badge></span> }, { k: 'l', label: t('الحالة', 'Status'), val: (o) => lifeName(lifecycle(o, now)), cell: (o) => <span><Life l={lifecycle(o, now)} />{lifecycle(o, now) === 'active' && !seen.has(o.id) && <><br /><span className="mute">{!isPro(db, o.storeId, now) ? t('لا يراه الزوار: اشتراك المحل متوقف', 'Hidden: store subscription inactive') : t('لا يراه الزوار: المحل أو المنتج غير متاح', 'Hidden: store or product unavailable')}</span></>}</span> }, { k: 'e', label: t('ينتهي', 'Ends'), val: (o) => o.end, cell: (o) => <span>{left(o.end, now)}</span> }, { k: 'v', label: t('شافوه / استخدموه', 'Views / used'), val: (o) => v(o, 'view'), cell: (o) => <span className="n">{num(v(o, 'view'))} / {v(o, 'redeem')}</span> }]} actions={(o) => hold('offers', o)} />
       : <Grid rows={prods} file="published-products" filters={[sf]} empty={<Empty title={t('لا منتجات منشورة', 'No published products')} />} cols={[{ k: 'n', label: t('المنتج', 'Product'), val: (p) => n(p.name) }, { k: 's', label: t('المحل', 'Store'), val: (p) => sName(db, p.storeId), cell: (p) => link(p.storeId) }, { k: 'p', label: t('السعر', 'Price'), val: (p) => p.price }, { k: 'k', label: t('التوفر', 'Stock'), val: (p) => (p.stock === 'in' ? t('متوفر', 'In stock') : t('خلص', 'Out')) }, { k: 'l', label: t('الحالة', 'Status'), val: (p) => lifeName(lifecycle(p, now)), cell: (p) => <Life l={lifecycle(p, now)} /> }]} actions={(p) => hold('products', p)} />}</Page>;
 }

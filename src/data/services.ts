@@ -36,6 +36,8 @@ const checkOffer = (d: Pick<Offer, 'type' | 'value' | 'before' | 'start' | 'end'
   if ((d.type === 'price' || d.type === 'bundle') && !(d.value > 0 && d.value < d.before)) fail('السعر الجديد لازم يكون أقل من السعر الأصلي', 'The new price must be lower than the original');
   if (!(d.end > d.start)) fail('موعد النهاية بعد موعد البداية', 'End must be after start');
   if (d.end <= at) fail('موعد النهاية مضى', 'The end date is in the past');
+  if (!Number.isSafeInteger(d.qty) || !Number.isSafeInteger(d.perVisitor))
+    fail('أعداد الكوبونات يجب أن تكون صحيحة', 'Coupon counts must be whole numbers');
   if (!(d.qty >= 1)) fail('عدد الكوبونات 1 على الأقل', 'At least one coupon');
   if (!(d.perVisitor >= 1 && d.perVisitor <= d.qty)) fail('حد الزائر أكبر من عدد الكوبونات', 'Per-visitor limit exceeds quantity');
 };

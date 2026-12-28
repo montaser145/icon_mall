@@ -3,7 +3,7 @@ import { system, visitor } from './data/visitorServices';
 import { getSession, setSession, useApp, watchAvailability } from './data/store';
 import { setDemoWords, t } from './i18n';
 import { Logo } from './ui/art';
-import { act, Hosts, useRoute } from './ui/kit';
+import { act, Hosts, route, useRoute } from './ui/kit';
 import { demoEn } from './data/demo-en';
 import { VisitorApp } from './portals/visitor';
 import { Denied, DevBtn, homeOf } from './access';
@@ -25,8 +25,8 @@ export function App() {
   useEffect(() => { system.tick(); const u = new URLSearchParams(location.search), z = u.get('zone'), m = u.get('mall'); if (z) void act(() => visitor.enter(m ?? getSession().mallId, z)); if (u.has('demo')) setSession({ demo: true }); }, []);
   // رابط QR: #go-المول-المكان
   useEffect(() => { if (portal !== 'go') return; void act(() => visitor.enter(page, id), t('عرفنا مكانك', 'We know where you are')); history.replaceState(null, '', '#v-home'); dispatchEvent(new HashChangeEvent('hashchange')); }, [portal, page, id]);
-  useEffect(() => { if (staff && !me && session.next !== r) setSession({ next: r }); }, [staff, me, r, session.next]);
+  useEffect(() => { if (staff && !me && route() === r && session.next !== r) setSession({ next: r }); }, [staff, me, r, session.next]);
   const Staff = portals[portal as keyof typeof portals];
-  const body = staff ? (!me || session.expired ? <Login expired={session.expired && !!me} /> : home !== portal ? <div data-portal={home} style={{ minHeight: '100dvh' }}><header className="top"><Logo /><span className="end"><DevBtn /></span></header><Denied /></div> : <Staff portal={portal} page={page || 'home'} id={id} />) : portal === 'login' ? <Login /> : <VisitorApp page={portal === 'go' ? 'home' : page || 'home'} id={id} dev={<DevBtn />} />;
+  const body = staff ? (!me || session.expired ? <Login expired={session.expired && !!me} /> : home !== portal ? <div data-portal={home} style={{ minHeight: '100dvh' }}><header className="top"><Logo /><span className="end"><DevBtn /></span></header><Denied /></div> : <Staff key={me.id} portal={portal} page={page || 'home'} id={id} />) : portal === 'login' ? <Login /> : <VisitorApp page={portal === 'go' ? 'home' : page || 'home'} id={id} dev={<DevBtn />} />;
   return <><Deferred key={portal}>{body}</Deferred><Hosts /></>;
 }

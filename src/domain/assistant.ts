@@ -32,12 +32,28 @@ export function budgetIn(q: string): number {
   const m = q.match(/(?:تحت|اقل من|باقل من|لحد|حدود|معي|ميزانيه|under|below|max|less than|have|budget)\D{0,8}(\d{1,5})/) ?? q.match(/(\d{1,5})\s*(?:شيكل|شيقل|ils|nis|₪)/);
   return m ? Number(m[1]) : 0;
 }
-/** البحث العادي في الدليل: مجاني ويعمل حتى لو توقف الذكاء الاصطناعي */
-export function searchStores(db: DB, mallId: ID, raw: string): Store[] {
-  const q = norm(raw);
+// Keep numbers and product words, even in questions typed into a search field.
+export function searchTerms(raw: string) {
+  return norm(raw).split(/[^\p{L}\p{N}]+/u).filter(w => w && !STOP.has(w)).map(bare);
+}
+/** Neutral directory. A keyword such as "glasses" does not match every store in Services. */
+export function searchStores(db: DB, mallId: ID, raw: string, now = Date.now()): Store[] {
+  const q = norm(raw), terms = searchTerms(q);
   if (!q) return [];
-  const cats = db.categories.filter((c) => c.mallId === mallId && c.active && (both(c.name).includes(q) || has(q, words(c.keywords)))).map((c) => c.id);
-  return listedStores(db, mallId).filter((s) => both(s.name).includes(q) || (norm(s.name.ar).length > 2 && q.includes(norm(s.name.ar))) || (s.name.en.length > 2 && q.includes(norm(s.name.en))) || cats.includes(s.catId));
+  const stores = listedStores(db, mallId);
+  const named = stores.filter(s => both(s.name).includes(q) ||
+    [s.name.ar, s.name.en].some(name => name.length > 2 && q.includes(norm(name))));
+  if (named.length) return named;
+  if (!terms.length) return [];
+  const categories = db.categories.filter(c => c.mallId === mallId && c.active);
+  const products = visibleProducts(db, mallId, now);
+  return stores.filter(s => {
+    const cat = categories.find(c => c.id === s.catId);
+    const category = cat ? both(cat.name) : '';
+    const aliases = cat ? words(cat.keywords) : [];
+    const text = [both(s.name), ...products.filter(p => p.storeId === s.id).map(p => both(p.name) + ' ' + norm(p.keywords))].join(' ');
+    return terms.every(w => text.includes(w) || category.includes(w) || (broad.has(w) && aliases.includes(w)));
+  });
 }
 /** "أنا عند فرن الحارة": مكان الزائر، لا المحل الذي يطلبه. يرجع الجملة بعد حذف المكان منها */
 export function locationIn(db: DB, mallId: ID, q: string): { loc: Loc; rest: string } | null {
