@@ -1,3 +1,4 @@
+import { baseTokens, dollars, price, ratesFor, units } from './pricing';
 /** قواعد العمل: دوال خالصة بلا واجهة ولا تخزين. نفسها تُنقل إلى الخادم لاحقًا. */
 import type { AiConfig, Coupon, DB, Feature, ID, Invoice, Lifecycle, Mall, Moderated, Offer, Perm, Product, RedeemResult, Role, Store, Subscription, User } from './types';
 
@@ -112,13 +113,19 @@ export const balanceOf = (db: DB, storeId: ID) => db.invoices.filter((i) => i.st
 
 /* ---------- ميزانية الذكاء الاصطناعي: مصدر واحد لكل الشاشات ---------- */
 export interface Budget { spent: number; today: number; cap: number; daily: number; mallCap: number; platformLeft: number; ratio: number; state: 'ok' | 'warn' | 'blocked'; why: '' | 'monthly' | 'daily' | 'platform' | 'session' }
-export const spentSince = (db: DB, t: number, mallId?: ID) => db.usage.filter((u) => u.at >= t && (!mallId || u.mallId === mallId)).reduce((a, u) => a + u.cost, 0);
+export const spentSince = (db: DB, t: number, mallId?: ID) => dollars(db.usage.filter((u) => u.at >= t && (!mallId || u.mallId === mallId)).reduce((a, u) => a + units(u.cost), 0));
 /** المول شغّال: لم يوقفه صاحب المنصة، واشتراكه السنوي سارٍ */
 export const mallLive = (m: Mall | undefined, now: number) => !!m && m.status === 'active' && m.saasEnd > now;
-export const budgetOf = (db: DB, mall: Mall, cfg: AiConfig, now: number, session = 0): Budget => {
+export const budgetOf = (db: DB, mall: Mall, cfg: AiConfig, now: number, session = 0, requestCost?: number): Budget => {
   const spent = spentSince(db, startOfMonth(now), mall.id), today = spentSince(db, startOfDay(now), mall.id), all = spentSince(db, startOfMonth(now));
-  const mallCap = Math.min(cfg.monthly, mall.platformCap), platformLeft = db.platform.ceiling - all, cost = db.platform.costPerAsk;
-  const why = platformLeft < cost ? 'platform' : spent + cost > mallCap ? 'monthly' : today + cost > cfg.daily ? 'daily' : session + cost > cfg.perSession ? 'session' : '';
+  const mallCap = Math.min(cfg.monthly, mall.platformCap), platformLeft = dollars(units(db.platform.ceiling) - units(all));
+  const model = ratesFor(db);
+  // Dashboard: can even the smallest response fit? The actual request supplies its full quote.
+  const cost = requestCost ?? (model ? price(model, baseTokens.input, baseTokens.output).cost : 0);
+  const exceeds = (used: number, limit: number) =>
+    !Number.isFinite(cost) || cost < 0 || !(units(limit) - units(used) >= units(cost)) || limit <= 0;
+  const why = exceeds(all, db.platform.ceiling) ? 'platform' : exceeds(spent, mallCap) ? 'monthly'
+    : exceeds(today, cfg.daily) ? 'daily' : exceeds(session, cfg.perSession) ? 'session' : '';
   const ratio = Math.max(mallCap ? spent / mallCap : 1, cfg.daily ? today / cfg.daily : 1);
   return { spent, today, cap: mallCap, daily: cfg.daily, mallCap, platformLeft, ratio, state: why ? 'blocked' : ratio * 100 >= cfg.warnAt ? 'warn' : 'ok', why };
 };

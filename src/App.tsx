@@ -2,7 +2,7 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { can, mallLive } from './domain/rules';
 import type { Perm } from './domain/types';
 import { auth, inboxOf, queueOf, system, visitor, visitorOf } from './data/services';
-import { getSession, resetDB, setSession, useApp } from './data/store';
+import { getSession, resetDB, setSession, useApp, watchAvailability } from './data/store';
 import { d, getLang, n, setDemoWords, t, when } from './i18n';
 import { Icon, Logo } from './ui/art';
 import { act, ask, Btn, Empty, fromLocal, go, Hosts, Page, toLocal, ui, useMall, useRoute } from './ui/kit';
@@ -79,7 +79,8 @@ function Denied() {
   return <Page title={t('هاي مش إلك', 'No access')}><Empty title={t('حسابك لا يفتح هذه الصفحة', 'Your account cannot open this page')} body={t(`أنت داخل كـ${roleName(me!.role)}. اطلب من المدير إضافة الصلاحية.`, `You are signed in as ${roleName(me!.role)}. Ask an administrator for access.`)} action={<div className="row"><Btn kind="main" onClick={() => go(homeOf(me!))}>{t('إلى صفحتي', 'Go to my page')}</Btn><Btn onClick={logout}>{t('ادخل بحساب آخر', 'Use another account')}</Btn></div>} /></Page>;
 }
 export function App() {
-  const { session, me } = useApp(), r = useRoute(), [portal, page = '', ...rest] = (r || 'v-home').split('-'), id = rest.join('-'), staff = portal in NAV, home = me ? homeOf(me).split('-')[0] : '';
+  const { session, me, db } = useApp(), r = useRoute(), [portal, page = '', ...rest] = (r || 'v-home').split('-'), id = rest.join('-'), staff = portal in NAV, home = me ? homeOf(me).split('-')[0] : '';
+  useEffect(() => watchAvailability(db), [db]);
   useEffect(() => { document.documentElement.lang = session.lang; document.documentElement.dir = session.lang === 'ar' ? 'rtl' : 'ltr'; }, [session.lang]);
   useEffect(() => { system.tick(); const u = new URLSearchParams(location.search), z = u.get('zone'), m = u.get('mall'); if (z) void act(() => visitor.enter(m ?? getSession().mallId, z)); if (u.has('demo')) setSession({ demo: true }); }, []);
   // رابط QR: #go-المول-المكان
