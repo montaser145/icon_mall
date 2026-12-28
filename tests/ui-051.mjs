@@ -132,8 +132,11 @@ try {
   });
   await test('directory relevance',null,'v-stores',async p=>{
     await p.locator('#dq').fill('نظارات');
-    assert.equal(await p.locator('main .lines button').count(),1);
-    assert.match(await p.locator('main .lines').innerText(),/نظارات رؤيا/);
+    // The directory also lists matching map landmarks separately since UI-06.
+    const stores=p.locator('main div.lines button');
+    assert.equal(await stores.count(),1);
+    assert.match(await stores.innerText(),/نظارات رؤيا/);
+    assert.deepEqual((await p.locator('main section.lines button bdi').allTextContents()).sort(),['Tarifi Optics','Titi Optics']);
   });
   await test('mobile sort','u-admin','admin-stores',async p=>{
     const sort=p.locator('main .mobile-sort select');

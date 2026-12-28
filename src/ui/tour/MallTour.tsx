@@ -9,7 +9,7 @@ import { RoutePanel, useTrip, type Travel } from './Navigation';
 import { levelNames, demoServices } from './services';
 import { Fav, useV } from '../../portals/visitorCards';
 import { entitled, isOpen } from '../../domain/rules';
-import { go, share } from '../kit';
+import { back, go, share, useKept } from '../kit';
 import { type View } from './plan';
 import { directory, tourLink, matches, type Destination } from './search';
 import { slotFor } from './tenants';
@@ -24,6 +24,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
   const floors = levelNames();
   const [manual, setManual] = useState<string>();
   const [reset, setReset] = useState(0);
+  const [fromAgent] = useKept('fromAgent', false);
   const directRoute = id.endsWith('-route');
   const tenants = stores.flatMap((s) => {
     const slot = slotFor(s);
@@ -91,7 +92,8 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
     if (!p || destinations.some((d) => d.place === p && d.level === l)) choose(l, p);
   };
   useEffect(() => {
-    if (!history.state?.mallScreen && fromLink) {
+    // A visitor arriving from an assistant task should return directly to the conversation.
+    if (!history.state?.mallScreen && fromLink && !fromAgent) {
       history.replaceState({ mallScreen: initial }, '');
       history.pushState({ mallScreen: { ...initial, level: fromLink.level }, depth: 1 }, '');
       const target = { ...initial, level: fromLink.level, place: fromLink.place };
@@ -103,7 +105,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
     };
     window.addEventListener('popstate', pop);
     return () => window.removeEventListener('popstate', pop);
-  }, [id, fromLink, directRoute]);
+  }, [id, fromLink, directRoute, fromAgent]);
   useEffect(() => {
     if (!full && !listOpen) return;
     function key(e: KeyboardEvent) {
@@ -162,7 +164,8 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
   const changeTrip = (data: Travel) => move({ ...screen, ...data, replay: (screen.replay || 0) + 1 });
   const endTrip = () => {
     setFull(false);
-    if (history.state?.depth) history.back();
+    if (fromAgent && !history.state?.depth) back('v-chat');
+    else if (history.state?.depth) history.back();
     else move({ ...initial, level, place, flat });
   };
   const locate = () => {
@@ -190,6 +193,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
   const backStep = () => {
     if (full) setFull(false);
     else if (listOpen) setListOpen(false);
+    else if (fromAgent && !history.state?.depth) back('v-chat');
     else if (history.state?.depth && !inside && !exterior && (place || (level >= 0 && !error))) history.back();
     else if (routing) move({ ...screen, routing: false });
     else if (place) choose(level, '', true);

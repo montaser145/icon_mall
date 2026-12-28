@@ -83,11 +83,11 @@ export const visitor = {
       let c = t.db.convs.find((x) => x.id === v.convId);
       if (!c) { c = t.add('convs', { id: t.id('cv'), mallId: v.mallId, visitorId: s.visitorId, at: t.at, catId: null, qrId: v.qrId, loc: v.loc, lang: s.lang, msgs: [] }); t.set('visitors', v.id, { convId: c.id, spent: 0 }); }
       const id = retry ?? t.id('ms');
-      t.set('convs', c.id, { msgs: retry ? c.msgs.map((m) => (m.id === retry ? { ...m, failed: false } : m)) : [...c.msgs, { id, me: true, text, at: t.at, cards: [], steps: [], chips: [], cost: 0 }] });
+      t.set('convs', c.id, { msgs: retry ? c.msgs.map((m) => (m.id === retry ? { ...m, failed: false, cancelled: false } : m)) : [...c.msgs, { id, me: true, text, at: t.at, cards: [], steps: [], chips: [], cost: 0 }] });
       return id;
     });
   },
-  failMsg(id: ID) { tx((t) => { const c = conversationFor(t,id); if (!c) return; t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true } : m)) }); }); },
+  failMsg(id: ID,cancelled=false) { tx((t) => { const c = conversationFor(t,id); if (!c) return; t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true, cancelled } : m)) }); }); },
   reply(text: string, messageId?: ID) {
     tx((t) => {
       const c = conversationFor(t,messageId);

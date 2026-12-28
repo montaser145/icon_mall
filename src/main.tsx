@@ -4,6 +4,7 @@ import { App } from './App';
 import { repository } from './data/store';
 import { getLang, t } from './i18n';
 import './styles.css';
+import './portals/agent.css';
 
 function Recover({ original }: { original: string }) {
   const [checked, setChecked] = useState(false);

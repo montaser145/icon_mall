@@ -1,8 +1,9 @@
+import { slotFor } from '../ui/tour/tenants';
 import { TourCover } from '../ui/TourCover';
 import { useRouteFocus } from '../ui/nav';
 import { lazy, useEffect, useRef, useState } from 'react';
 import { DAY, dayKey, entitled, mallLive } from '../domain/rules';
-import { visibleOffers, blockerOf, cardState, todayOffers } from '../domain/selectors';
+import { visibleOffers, blockerOf, cardState, todayOffers, visitorSpot } from '../domain/selectors';
 import type { Card, DB, Store } from '../domain/types';
 import { norm, getLang, n, num, shops, t, when } from '../i18n';
 import { setSession, useApp } from '../data/store';
@@ -13,9 +14,8 @@ import { act, ask, Badge, Btn, copy, Empty, go, Load, ui, useMall } from '../ui/
 import { roleName } from '../ui/labels';
 import { homeOf } from '../access';
 import { Here, locate } from './places';
-import { visitorSpot } from '../domain/selectors';
 import { useV, OfferTile, ProductTile, StoreLine, StoreTile, ClaimBtn } from './visitorCards';
-import { draft } from '../ui/nav';
+import { TaskGrid, AgentStart, AgentInput, AgentIcon, useChatViewport } from './Agent';
 import { searchTerms } from '../domain/assistant';
 import { Deferred } from '../ui/Deferred';
 
@@ -117,80 +117,340 @@ function Home() {
 }
 
 /* ---------- المحادثة ---------- */
-function ChatInput({ scope, busy, offline, send }: {
-  scope: string; busy: boolean; offline: boolean; send: (message: string) => Promise<void>;
-}) {
-  const [q, setQ] = useState(() => String(draft.get(scope)?.message ?? ''));
-  const change = (message: string) => {
-    setQ(message);
-    if (message) draft.set(scope, { message });
-    else draft.clear(scope);
-  };
-  return <form className="say" onSubmit={e => {
-    e.preventDefault();
-    if (!q.trim() || busy) return;
-    change('');
-    void send(q);
-  }}>
-    <label className="vh" htmlFor="cq">{t('رسالتك', 'Your message')}</label>
-    <input id="cq" enterKeyHint="send" value={q} autoComplete="off"
-      placeholder={offline ? t('النت فصل', 'You are offline') : t('اكتب هنا...', 'Type here...')}
-      onChange={e => change(e.target.value)} />
-    <button type="submit" disabled={!q.trim() || busy} aria-label={t('أرسل', 'Send')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button>
-  </form>;
-}
-
-function offersInCategory(db:DB,mall:string,cat:string,now:number) {
-  const cfg=db.ai.find(x=>x.mallId===mall);
-  return cfg?.enabled && visibleOffers(db,mall,now).some(o=>{
-    const store=db.stores.find(s=>s.id===o.storeId);
-    return store?.catId===cat&&!blockerOf(db,store,cfg,now);
-  });
+function offersInCategory(db: DB, mall: string, cat: string, now: number) {
+  const cfg = db.ai.find((x) => x.mallId === mall);
+  return (
+    cfg?.enabled &&
+    visibleOffers(db, mall, now).some((o) => {
+      const store = db.stores.find((s) => s.id === o.storeId);
+      return store?.catId === cat && !blockerOf(db, store, cfg, now);
+    })
+  );
 }
 function Chat() {
-  const [compact, setCompact] = useState(() => window.matchMedia('(max-height:500px)').matches);
-  useEffect(() => {
-    const query = window.matchMedia('(max-height:500px)');
-    const update = () => setCompact(query.matches);
-    update();
-    query.addEventListener('change', update);
-    return () => query.removeEventListener('change', update);
-  }, []);
-  const { db, v, mall, session, now } = useV(), [busy, setBusy] = useState(false), box = useRef<HTMLDivElement>(null), once = useRef(false);
-  const conv = db.convs.find((c) => c.id === v.convId), msgs = conv?.msgs ?? [], cfg = db.ai.find((a) => a.mallId === mall.id)!;
+  const compact = useChatViewport();
+  const active = useRef<symbol | null>(null),
+    message = useRef('');
+  const { db, v, mall, session, now } = useV(),
+    [busy, setBusy] = useState(false),
+    box = useRef<HTMLDivElement>(null),
+    once = useRef(false);
+  const conv = db.convs.find((c) => c.id === v.convId),
+    msgs = conv?.msgs ?? [],
+    cfg = db.ai.find((a) => a.mallId === mall.id)!;
   const send = async (text: string, retry?: string) => {
     if (!text.trim() || busy) return;
-    setBusy(true);
+    if (active.current) return;
     const id = visitor.push(text.trim(), retry);
-    try { await wait(220); await call(() => visitor.reply(text.trim(), id)); } catch { visitor.failMsg(id); } finally { setBusy(false); }
+    const token = Symbol();
+    active.current = token;
+    message.current = id;
+    setBusy(true);
+    try {
+      await wait(360);
+      if (active.current === token)
+        await call(() => {
+          if (active.current === token) visitor.reply(text.trim(), id);
+        });
+    } catch {
+      if (active.current === token) visitor.failMsg(id);
+    } finally {
+      if (active.current === token) {
+        active.current = null;
+        setBusy(false);
+      }
+    }
+  };
+  const stop = () => {
+    if (!active.current) return;
+    visitor.failMsg(message.current, true);
+    active.current = null;
+    setBusy(false);
   };
   const scope = JSON.stringify(['chat', session.userId, v.id, v.convId]);
-  const run = useRef(send); run.current = send;
-  useEffect(() => { if (!once.current && pending) { once.current = true; const p = pending; pending = ''; void run.current(p); } }, []);
-  const [above,setAbove] = useState(false);
+  const run = useRef(send);
+  run.current = send;
+  useEffect(() => {
+    if (!once.current && pending) {
+      once.current = true;
+      const p = pending;
+      pending = '';
+      void run.current(p);
+    }
+  }, []);
+  const [above, setAbove] = useState(false);
   const toEnd = () => {
-    const log=box.current;
-    if(log){log.scrollTop=log.scrollHeight;log.focus({preventScroll:true});}
+    const log = box.current;
+    if (log) {
+      log.scrollTop = log.scrollHeight;
+      log.focus({ preventScroll: true });
+    }
   };
   useEffect(() => {
     const log = box.current;
     if (!log) return;
     const reply = log.querySelector<HTMLElement>(':scope > .bot:last-child');
-    const start = reply ? reply.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop - 10 : log.scrollHeight;
+    const start = reply
+      ? reply.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop - 10
+      : log.scrollHeight;
     log.scrollTop = msgs.length ? start : 0;
-    setAbove(log.scrollHeight-log.clientHeight-log.scrollTop>45);
+    setAbove(log.scrollHeight - log.clientHeight - log.scrollTop > 12);
+    const observer = new ResizeObserver(() => {
+      if (reply && log.scrollTop <= start + 1) {
+        const top = reply.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop;
+        if (top >= log.scrollTop && top - log.scrollTop > 12) log.scrollTop = top - 10;
+      }
+      setAbove(log.scrollHeight - log.clientHeight - log.scrollTop > 12);
+    });
+    observer.observe(log);
+    return () => observer.disconnect();
   }, [conv?.id, msgs.length, busy]);
-  const last = msgs.filter((m) => !m.me).at(-1), chips = last?.chips ?? [];
-  const suggestions = chips.length > 0 && <div className="chips">{chips.map((c) => <button key={c} type="button" onClick={() => send(c)}>{c}</button>)}</div>;
-  return <div className="chat"><div className="row between" style={{ background: 'var(--yellow)', padding: '4px 20px 10px' }}><span className="grow"><h2>{msgs.length ? t('كمّل معي', 'Keep going') : t('اسألني', 'Ask me')}</h2>{cfg.enabled ? <Here /> : <span className="mute">{t('المساعد متوقف، والبحث شغال', 'Assistant is off, search works')}</span>}</span><Btn sm kind="text" onClick={() => go('v-history')}>{t('محادثاتي', 'My chats')}</Btn>{msgs.length > 0 && <><Btn sm kind="text" disabled={busy} onClick={() => act(() => visitor.newChat())}>{t('محادثة جديدة', 'New chat')}</Btn><Btn sm kind="text" disabled={busy} onClick={() => ask({ title: t('تحذف هذه المحادثة؟', 'Delete this chat?'), body: t('لن تستطيع إرجاعها.', 'This cannot be undone.'), yes: t('احذف', 'Delete'), danger: true }, () => visitor.clearChat(), t('حُذفت المحادثة', 'Chat deleted'))}>{t('احذفها', 'Delete')}</Btn></>}</div>
-    <div className="log" ref={box} onScroll={({currentTarget:el})=>setAbove(el.scrollHeight-el.clientHeight-el.scrollTop>45)} role="log" aria-label={t('المحادثة', 'Conversation')} tabIndex={0}>{!msgs.length && <div className="chat-intro">
-      <span className="intro-mark"><Logo s={32} eye="var(--yellow)" /></span>
-      <p className="bot">{t('احكيلي شو بدك وكم معك، وأنا أقترح عليك من محلات المول.', 'Ask about stores or offers. I will suggest from the stores in this mall.')}</p>
-      <Suggestions onChoose={send} />
-    </div>}
-      {msgs.map((m, index) => m.me ? <div key={m.id} style={{ display: 'contents' }}><p className="me">{m.text}</p>{m.failed && <div className="row" style={{ alignSelf: 'flex-end' }} role="alert"><span className="mute">{t('لم تصل الرسالة', 'Message not sent')}</span><Btn sm kind="main" onClick={() => send(m.text, m.id)}>{t('جرّب مرة ثانية', 'Retry')}</Btn></div>}</div>
-        : <div key={m.id} className={`bot ${now - m.at < 2000 ? 'fresh' : ''}`}><p dir="auto">{m.text}</p>{mall.id==='m1' && m.source?.match(/^v-tour-[0-5]-[0-9]+$/) && <div className="row"><Btn sm kind="dark" onClick={()=>go(m.source!+'-route')}>{t('خذني إليه','Take me there')}</Btn><Btn sm onClick={()=>go(m.source!)}>{t('شاهد الموقع على المجسّم','Show in 3D')}</Btn></div>}{m.cards.length>1 && <small className="swipe-note">{t('اسحب لعرض بقية الخيارات','Swipe for more options')} · {m.cards.length}</small>}{m.steps.length > 0 && <ol className="steps" style={{ marginTop: 10, fontSize: 16 }}>{m.steps.map((s) => <li key={s}>{s}</li>)}</ol>}{m.cards.length > 0 && <div className="rail">{m.cards.map((c) => <CardView key={c.id} c={c} db={db} />)}</div>}{m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now) === 'ok' && <div style={{ marginTop: 10 }}><ClaimBtn id={m.cards[0].id} /></div>}{(m.browse || m.needLoc) && <div className="row" style={{ marginTop: 10 }}>{m.needLoc && !v.loc && <Btn sm kind="main" onClick={() => locate(() => void send(t('الأقرب لي', 'Nearest to me')))}>{t('حدد مكاني', 'Set my location')}</Btn>}{m.browse && m.directoryCategory && offersInCategory(db,mall.id,m.directoryCategory,now) && <Btn sm onClick={()=>go('v-offers',{cat:m.directoryCategory})}>{t('استكشف عروض الفئة','Explore category offers')}</Btn>}{m.browse && <Btn sm kind={m.needLoc ? '' : 'dark'} onClick={() => go(m.directoryCategory ? 'v-stores-cat-' + m.directoryCategory : 'v-stores',
-          m.directoryCategory && msgs[index - 1]?.me ? { q: searchTerms(msgs[index - 1].text).join(' ') } : {})}>{t('تصفّح الدليل', 'Browse directory')}</Btn>}</div>}<div className="tools2"><button type="button" onClick={() => copy(m.text)}>{t('انسخ', 'Copy')}</button>{m.reported ? <span className="mute" style={{ paddingTop: 5 }}>{t('وصل بلاغك للإدارة', 'Reported to management')}</span> : <button type="button" onClick={() => ui.form({ title: t('شو الغلط بالجواب؟', 'What is wrong with this answer?'), fields: [{ k: 'note', label: t('احكيلنا باختصار', 'Tell us briefly'), type: 'area', req: true }], submit: t('أرسل البلاغ', 'Send report'), done: t('شكرًا، وصل للإدارة', 'Thank you, sent to management'), run: (x) => visitor.report(m.id, String(x.note)) })}>{t('الجواب غلط؟', 'Wrong answer?')}</button>}</div></div>)}
-      {busy && <div className="typing" role="status" aria-label={t('المساعد يكتب', 'The assistant is typing')}><i /><i /><i /></div>}{compact && suggestions}</div>
-    <div className="ask">{above && msgs.length>0 && <button type="button" className="jump-last" onClick={toEnd} aria-label={t('انتقل إلى آخر رسالة','Jump to latest message')}>↓</button>}{!compact && suggestions}<ChatInput key={scope} scope={scope} busy={busy} offline={session.offline} send={send} /></div></div>;
+  const last = msgs.at(-1),
+    spot = visitorSpot(db, v);
+  const single = last?.cards.length === 1 ? last.cards[0] : null;
+  const storeId =
+    single?.kind === 'offer'
+      ? db.offers.find((o) => o.id === single.id)?.storeId
+      : single?.kind === 'product'
+        ? db.products.find((p) => p.id === single.id)?.storeId
+        : single?.id;
+  const destination =
+    single && cardState(db, single, now) === 'ok' ? db.stores.find((s) => s.id === storeId && s.mallId === mall.id) : null;
+  const chips =
+    cfg.enabled && last && !last.me && last.source === 'recommendation'
+      ? single
+        ? [t('شو في غيره؟', 'What else?')]
+        : last.chips
+      : [];
+  const suggestions = (chips.length > 0 || destination) && !busy && (
+    <div className="chips">
+      {destination && (
+        <button
+          className="agent-route"
+          onClick={() =>
+            go(slotFor(destination) ? 'v-tour-' + destination.id + '-route' : 'v-way-' + destination.id, { fromAgent: true })
+          }
+        >
+          {t('خذني إليه', 'Take me there')}
+        </button>
+      )}
+      {chips.map((c) => (
+        <button key={c} type="button" onClick={() => send(c)}>
+          {c}
+        </button>
+      ))}
+    </div>
+  );
+  const more = () =>
+    ui.show(
+      t('المهام وخيارات المحادثة', 'Tasks and chat options'),
+      <div className="agent-panel">
+        {cfg.enabled && <TaskGrid inSheet send={send} />}
+        <Btn
+          kind="text"
+          onClick={() => {
+            ui.close();
+            void ask(
+              {
+                title: t('تحذف هذه المحادثة؟', 'Delete this chat?'),
+                body: t('لن تستطيع إرجاعها.', 'This cannot be undone.'),
+                yes: t('احذف', 'Delete'),
+                danger: true,
+              },
+              () => visitor.clearChat(),
+              t('حُذفت المحادثة', 'Chat deleted'),
+            );
+          }}
+        >
+          {t('احذف المحادثة', 'Delete chat')}
+        </Btn>
+      </div>,
+    );
+  return (
+    <div className={'chat agent' + (compact ? ' compact' : '') + (msgs.length ? ' ongoing' : '')}>
+      {(msgs.length > 0 || !cfg.enabled) && <h1 className="vh">{t('مساعد المول', 'Mall assistant')}</h1>}
+      <div className="agent-bar">
+        {cfg.enabled ? (
+          <button className="agent-location" onClick={() => locate()}>
+            <AgentIcon name="pin" />
+            <span>{spot ? n(spot.label) : t('حدد مكانك', 'Set your location')}</span>
+          </button>
+        ) : (
+          <span className="mute">{t('المساعد متوقف، والبحث شغال', 'Search only')}</span>
+        )}
+        <button className="agent-history" aria-label={t('محادثاتي', 'My chats')} onClick={() => go('v-history')}>
+          <AgentIcon name="history" />
+          {!msgs.length && t('محادثاتي', 'My chats')}
+        </button>
+        {msgs.length > 0 && (
+          <>
+            <button
+              className="agent-new"
+              disabled={busy}
+              aria-label={t('محادثة جديدة', 'New chat')}
+              onClick={() => act(() => visitor.newChat())}
+            >
+              <AgentIcon name="plus" />
+            </button>
+            <button className="agent-actions" disabled={busy} onClick={more}>
+              <AgentIcon name="tasks" />
+              {t('المهام', 'Tasks')}
+            </button>
+          </>
+        )}
+      </div>
+      <div
+        className="log"
+        ref={box}
+        onScroll={({ currentTarget: el }) => setAbove(el.scrollHeight - el.clientHeight - el.scrollTop > 12)}
+        role="log"
+        aria-label={t('المحادثة', 'Conversation')}
+        tabIndex={0}
+      >
+        {!msgs.length &&
+          (cfg.enabled ? (
+            <AgentStart send={send} />
+          ) : (
+            <button className="agent-run" onClick={() => go('v-stores')}>
+              {t('تصفّح الدليل', 'Browse directory')}
+            </button>
+          ))}
+        {msgs.map((m, index) =>
+          m.me ? (
+            <div key={m.id} style={{ display: 'contents' }}>
+              <p className="me" dir="auto">
+                {m.text}
+              </p>
+              {m.failed && (
+                <div className={m.cancelled ? 'row agent-cancelled' : 'row'} style={{ alignSelf: 'flex-end' }} role="alert">
+                  <span className="mute">
+                    {m.cancelled ? t('أوقفت الطلب', 'Request stopped') : t('لم تصل الرسالة', 'Message not sent')}
+                  </span>
+                  <Btn sm kind="main" onClick={() => send(m.text, m.id)}>
+                    {t('جرّب مرة ثانية', 'Retry')}
+                  </Btn>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div key={m.id} className={`bot ${now - m.at < 2000 ? 'fresh' : ''}`}>
+              <p dir="auto">{m.text}</p>
+              {mall.id === 'm1' && m.source?.match(/^v-tour-[0-5]-[0-9]+$/) && (
+                <div className="row">
+                  <Btn sm kind="dark" onClick={() => go(m.source! + '-route', { fromAgent: true })}>
+                    {t('خذني إليه', 'Take me there')}
+                  </Btn>
+                  <Btn sm onClick={() => go(m.source!, { fromAgent: true })}>
+                    {t('شاهد الموقع على المجسّم', 'Show in 3D')}
+                  </Btn>
+                </div>
+              )}
+              {m.cards.length > 1 && (
+                <small className="swipe-note">
+                  {t('اسحب لعرض بقية الخيارات', 'Swipe for more options')} · {m.cards.length}
+                </small>
+              )}
+              {m.steps.length > 0 && (
+                <ol className="steps" style={{ marginTop: 10, fontSize: 16 }}>
+                  {m.steps.map((s) => (
+                    <li key={s}>{s}</li>
+                  ))}
+                </ol>
+              )}
+              {m.cards.length > 0 && (
+                <div className="rail">
+                  {m.cards.map((c) => (
+                    <CardView key={c.id} c={c} db={db} />
+                  ))}
+                </div>
+              )}
+              {m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now) === 'ok' && (
+                <div className="agent-claim">
+                  <ClaimBtn id={m.cards[0].id} />
+                </div>
+              )}
+              {(m.browse || m.needLoc) && (
+                <div className="row" style={{ marginTop: 10 }}>
+                  {m.needLoc && !v.loc && (
+                    <Btn sm kind="main" onClick={() => locate(() => void send(t('الأقرب لي', 'Nearest to me')))}>
+                      {t('حدد مكاني', 'Set my location')}
+                    </Btn>
+                  )}
+                  {m.browse && m.directoryCategory && offersInCategory(db, mall.id, m.directoryCategory, now) && (
+                    <Btn sm onClick={() => go('v-offers', { cat: m.directoryCategory })}>
+                      {t('استكشف عروض الفئة', 'Explore category offers')}
+                    </Btn>
+                  )}
+                  {m.browse && (
+                    <Btn
+                      sm
+                      kind={m.needLoc ? '' : 'dark'}
+                      onClick={() =>
+                        go(
+                          m.directoryCategory ? 'v-stores-cat-' + m.directoryCategory : 'v-stores',
+                          m.directoryCategory && msgs[index - 1]?.me
+                            ? { q: searchTerms(msgs[index - 1].text).join(' ') }
+                            : {},
+                        )
+                      }
+                    >
+                      {t('تصفّح الدليل', 'Browse directory')}
+                    </Btn>
+                  )}
+                </div>
+              )}
+              <div className="tools2">
+                <button type="button" onClick={() => copy(m.text)}>
+                  {t('انسخ', 'Copy')}
+                </button>
+                {m.reported ? (
+                  <span className="mute" style={{ paddingTop: 5 }}>
+                    {t('وصل بلاغك للإدارة', 'Reported to management')}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      ui.form({
+                        title: t('شو الغلط بالجواب؟', 'What is wrong with this answer?'),
+                        fields: [{ k: 'note', label: t('احكيلنا باختصار', 'Tell us briefly'), type: 'area', req: true }],
+                        submit: t('أرسل البلاغ', 'Send report'),
+                        done: t('شكرًا، وصل للإدارة', 'Thank you, sent to management'),
+                        run: (x) => visitor.report(m.id, String(x.note)),
+                      })
+                    }
+                  >
+                    {t('الجواب غلط؟', 'Wrong answer?')}
+                  </button>
+                )}
+              </div>
+            </div>
+          ),
+        )}
+        {busy && (
+          <div className="typing" role="status">
+            {t('براجع طلبك', 'Checking your request')}
+            <i />
+            <i />
+            <i />
+          </div>
+        )}
+        {compact && suggestions}
+      </div>
+      <div className="ask">
+        {above && msgs.length > 0 && (
+          <button
+            type="button"
+            className="jump-last"
+            onClick={toEnd}
+            aria-label={t('انتقل إلى آخر رسالة', 'Jump to latest message')}
+          >
+            ↓
+          </button>
+        )}
+        {!compact && suggestions}
+        <AgentInput stop={stop} key={scope} scope={scope} busy={busy} offline={session.offline} send={send} />
+      </div>
+    </div>
+  );
 }

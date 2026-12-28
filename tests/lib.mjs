@@ -2,7 +2,7 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 export const PORT = Number(process.env.PORT ?? 4199), URL0 = `http://127.0.0.1:${PORT}/`;
-const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css' };
+const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
 export const serve = () => new Promise((ok) => { const s = createServer(async (q, r) => { const p = q.url.split(/[?#]/)[0]; try { const f = p === '/' ? 'index.html' : p.slice(1); r.setHeader('content-type', mime[f.split('.').pop()] ?? 'text/plain'); r.end(await readFile(new URL(`../dist/${f}`, import.meta.url))); } catch { r.statusCode = 404; r.end(); } }); s.listen(PORT, () => ok(s)); });
 export const launch = () => chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--no-sandbox'] });
 export async function open(b, { user = null, lang = 'ar', w = 1440, h = 900, extra = {}, path = '' } = {}) {
