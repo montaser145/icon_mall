@@ -11,7 +11,8 @@ import { Life, lifeName, LIFES, offerTag, StoreBadge, storeStName, SubBadge, sub
 import { actName, AuditList, entName } from './audit';
 import { Invoices, subAct, subForm, SubPanel } from './money';
 import { daily, Statement, sumStat } from './shared';
-import { OfferTile, StorePeek } from './visitor';
+import { OfferTile } from './visitorCards';
+import { StorePeek } from './visitorPages';
 
 export const useM = () => {
   const a = useApp(), mall = useMall(), db = a.db, in_ = <T extends { mallId: string | null }>(l: T[]) => l.filter((x) => x.mallId === mall.id), cfg = db.ai.find((x) => x.mallId === mall.id)!;

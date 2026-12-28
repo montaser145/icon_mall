@@ -1,16 +1,16 @@
+import { Qr } from '../ui/Qr';
 import { useState } from 'react';
 import { DAY, dayKey, dueOf, isPro, ROLE_PERMS, subState } from '../domain/rules';
 import type { Mall, Perm, Role, Store, Txt, User } from '../domain/types';
-import { d, date, left, n, num, t, usd, when } from '../i18n';
+import { d, date, left, n, num, t, usd } from '../i18n';
 import { MallModel } from '../ui/art';
-import { act, ask, Badge, Bars, bi, blank, Btn, Days, Empty, Form, go, Grid, opts, Page, printDoc, Qr, linkTo, saveFile, Stat, Tabs, ui, type Field, type V } from '../ui/kit';
+import { act, ask, Badge, Bars, bi, blank, Btn, Days, Empty, Form, go, Grid, opts, Page, printDoc, linkTo, saveFile, Stat, Tabs, ui, type Field, type V } from '../ui/kit';
 import { FloorPlan, SLOTS } from '../ui/plan';
 import { admin, visitor } from '../data/services';
 import { permName, roleName } from '../ui/labels';
 import { sName, useM } from './admin';
 import { AuditList } from './audit';
-import { daily, Period, sumStat, usePeriod } from './shared';
-import { miss } from './shop';
+import { miss, daily, Period, sumStat, usePeriod } from './shared';
 
 /* ---------- هيكل المول ---------- */
 type Part = 'qrs' | 'floors' | 'facilities' | 'entrances' | 'zones';
@@ -82,13 +82,4 @@ export function AdminSettings() {
     <div className="col" style={{ gap: 22 }}>{P(t('الدوام', 'Hours'), ['hours'], [tm('open', t('يفتح', 'Opens')), tm('close', t('يغلق', 'Closes')), tm('friOpen', t('الجمعة يفتح', 'Friday opens')), tm('friClose', t('الجمعة يغلق', 'Friday closes'))])}{P(t('الشعار واللغات', 'Logo and languages'), ['logo', 'langs', 'currency', 'timezone'], [{ k: 'logo', label: t('شعار المول', 'Mall logo'), type: 'image' }, { k: 'langs', label: t('لغات صفحة الزائر', 'Visitor languages'), type: 'checks', req: true, options: [['ar', 'العربية'], ['en', 'English']] }, { k: 'currency', label: t('العملة', 'Currency'), type: 'select', req: true, half: true, options: [['ILS', t('شيكل', 'ILS')]] }, { k: 'timezone', label: t('المنطقة الزمنية', 'Time zone'), type: 'select', req: true, half: true, options: ['Asia/Hebron', 'Asia/Gaza', 'Asia/Amman'].map((x) => [x, x]) }])}</div>
     <div className="col" style={{ gap: 22 }}>{P(t('نبّهني عن', 'Notify me about'), ['notify'], ([['approvals', t('طلبات الموافقة', 'Approval requests')], ['payments', t('الدفعات', 'Payments')], ['budget', t('ميزانية المساعد', 'Assistant budget')], ['complaints', t('الشكاوى والبلاغات', 'Complaints and reports')]] as [string, string][]).map(([k, l]) => ({ k: `notify.${k}`, label: l, type: 'check' })))}{P(t('الخصوصية', 'Privacy'), ['privacy'], [{ k: 'privacy.keepDays', label: t('كم يومًا نحفظ المحادثات؟', 'Keep conversations for (days)'), type: 'number', min: 7, max: 365, req: true }])}
       <div className="card col"><h2>{t('اشتراك المول في المنصة', 'Platform subscription')}</h2><p>{t('حتى', 'Until')} {date(mall.saasEnd)}{t('، ', ', ')}{left(mall.saasEnd, now)}</p>{bill.map((b) => <p key={b.id} className="row between"><span className="ltr">{b.no}</span>{usd(b.amount)}<Badge tone={b.paidAt ? 'good' : 'warn'}>{b.paidAt ? t('مدفوعة', 'Paid') : t('غير مدفوعة', 'Unpaid')}</Badge></p>)}</div></div></div></Page>;
-}
-export function Tickets({ scope }: { scope: 'admin' | 'platform' }) {
-  const { db, mall } = useM(), list = db.tickets.filter((k) => (scope === 'platform' ? k.to === 'platform' : k.mallId === mall.id)), kn = { support: t('طلب دعم', 'Support'), complaint: t('ملاحظة زائر', 'Visitor feedback'), upgrade: t('طلب اشتراك', 'Upgrade'), renewal: t('طلب تجديد', 'Renewal') }, st = (s: string) => (s === 'open' ? t('مفتوح', 'Open') : t('مغلق', 'Closed'));
-  const open = (id: string) => {
-    const k = db.tickets.find((x) => x.id === id)!, body = <div className="col"><p style={{ color: 'var(--wine)', fontSize: 16 }}>{d(k.body || k.subject)}</p><span className="mute">{d(k.from)}{t('، ', ', ')}{when(k.at)}</span>{k.replies.map((r) => <p key={r.at} className="tint"><b>{d(r.by)}:</b> {d(r.text)}</p>)}</div>;
-    if (scope === 'admin' && k.to === 'platform') { ui.show(d(k.subject), body); return; }
-    ui.form({ id, title: d(k.subject), note: body, fields: [{ k: 'text', label: k.storeId || scope === 'platform' ? t('ردك', 'Your reply') : t('ملاحظة داخلية، فالزائر مجهول', 'Internal note, the visitor is anonymous'), type: 'area', req: true }], submit: t('أرسل وأغلق', 'Send and close'), done: t('أُغلق الطلب', 'Ticket closed'), run: (v) => admin.reply(id, String(v.text), true), also: { label: t('أرسل وأبقه مفتوحًا', 'Send, keep open'), done: t('أُرسل الرد', 'Reply sent'), run: (v) => admin.reply(id, String(v.text), false) } });
-  };
-  return <Page title={scope === 'platform' ? t('مين محتاجك؟', 'Customer support') : t('شو بيشتكوا؟', 'Support and complaints')} actions={scope === 'admin' && <Btn onClick={() => ui.form({ title: t('طلب من المنصة', 'Ask the platform'), fields: [{ k: 's', label: t('الموضوع', 'Subject'), req: true }, { k: 'b', label: t('التفاصيل', 'Details'), type: 'area', req: true }], submit: t('أرسل', 'Send'), done: t('وصل الطلب للمنصة', 'Sent'), run: (v) => admin.askPlatform(String(v.s), String(v.b)) })}>{t('اطلب دعم المنصة', 'Contact platform')}</Btn>}><Grid rows={list} sort={['a', -1]} onRow={(k) => open(k.id)} empty={<Empty title={t('لا طلبات', 'No tickets')} />} filters={[{ k: 's', label: t('الحالة', 'Status'), options: [['open', st('open')], ['done', st('done')]], test: (k, v) => k.status === v }, { k: 'k', label: t('النوع', 'Type'), options: Object.entries(kn), test: (k, v) => k.kind === v }]} cols={[{ k: 't', label: t('الموضوع', 'Subject'), val: (k) => d(k.subject) }, { k: 'k', label: t('النوع', 'Type'), val: (k) => (k.to === 'platform' && scope === 'admin' ? t('طلبنا من المنصة', 'To platform') : kn[k.kind]) }, { k: 'f', label: t('من', 'From'), val: (k) => d(k.from) }, { k: 's', label: t('الحالة', 'Status'), val: (k) => st(k.status), cell: (k) => <Badge tone={k.status === 'open' ? 'warn' : 'good'}>{st(k.status)}</Badge> }, { k: 'a', label: t('متى', 'When'), val: (k) => k.at, cell: (k) => <span>{when(k.at)}</span> }]} /></Page>;
 }
