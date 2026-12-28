@@ -25,7 +25,7 @@ function CardView({ c, db }: { c: Card; db: DB }) {
 }
 
 /* ---------- الهيكل ---------- */
-const NAV = (): [string, string, string][] => [['home', t('الرئيسية', 'Home'), 'home'], ['offers', t('العروض', 'Offers'), 'tag'], ['chat', t('المساعد', 'Assistant'), 'chat'], ['stores', t('الدليل', 'Directory'), 'map'], ['coupons', t('كوبوناتي', 'My coupons'), 'ticket']];
+const NAV = (): [string, string, string][] => [['home', t('الرئيسية', 'Home'), 'home'], ['offers', t('العروض', 'Offers'), 'tag'], ['chat', t('المساعد', 'Assistant'), 'chat'], ['stores', t('الدليل', 'Directory'), 'map'], ['coupons', t('كوبوناتي', 'Coupons'), 'ticket']];
 const mallOf = (db: DB, page: string, id: string) => (page === 'store' || page === 'way' ? db.stores : page === 'offer' ? db.offers : page === 'product' ? db.products : page === 'event' ? db.events : []).find((x) => x.id === id)?.mallId;
 export function VisitorApp({ page, id, dev }: { page: string; id: string; dev: React.ReactNode }) {
   useRouteFocus(page, id);
@@ -45,11 +45,20 @@ export function VisitorApp({ page, id, dev }: { page: string; id: string; dev: R
 }
 const startAsk = (q: string) => { if (!q.trim()) { go('v-chat'); return; } pending = q; go('v-chat'); };
 let pending = '';
-const SUGG = () => [t('غدا لشخصين بأقل من 80 شيكل', 'Lunch for two under 80 ILS'), t('معي 200، بدي حذاء رياضي', 'I have 200, need running shoes'), t('شو في للأولاد اليوم؟', 'What is there for kids today?')];
+const SUGG = () => [t('أكل لشخصين بأقل من 80 شيكل', 'Lunch for two under 80 ILS'), t('معي 200، بدي حذاء رياضي', 'Running shoes under 200 ILS'), t('شو في للأولاد اليوم؟', 'What is there for kids today?')];
+
+function Suggestions({ onChoose }: { onChoose: (question: string) => void }) {
+  return <div className="sugg">{SUGG().map((question, i) =>
+    <button type="button" key={question} onClick={() => onChoose(question)}>
+      <Art k={['pizza', 'shoes', 'kids'][i]} w={40} />
+      <span>{question}</span>
+    </button>
+  )}</div>;
+}
 
 function HomeQuestion() {
   const [q, setQ] = useState('');
-  return (<form className="say" onSubmit={(e) => { e.preventDefault(); startAsk(q); }}><label className="vh" htmlFor="hq">{t('اسأل المساعد', 'Ask the assistant')}</label><input id="hq" value={q} autoComplete="off" placeholder={t('احكيلي شو بدك وكم معك', 'Tell me what you need and your budget')} onChange={(e) => setQ(e.target.value)} /><button type="submit" aria-label={t('اسأل', 'Ask')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button></form>);
+  return (<form className="say" onSubmit={(e) => { e.preventDefault(); startAsk(q); }}><label className="vh" htmlFor="hq">{t('اسأل المساعد', 'Ask the assistant')}</label><input id="hq" enterKeyHint="send" value={q} autoComplete="off" placeholder={t('احكيلي شو بدك وكم معك', 'Ask about stores or offers')} onChange={(e) => setQ(e.target.value)} /><button type="submit" aria-label={t('اسأل', 'Ask')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button></form>);
 }
 
 function Home() {
@@ -62,11 +71,17 @@ function Home() {
   const cats = db.categories.filter((c) => c.mallId === mall.id && c.active && !c.parentId).sort((a, b) => a.order - b.order), pro = stores.filter((s) => entitled(db, s.id, 'profile', now)), events = db.events.filter((e) => e.mallId === mall.id && e.active && e.end > now).sort((a, b) => a.start - b.start), fac = db.facilities.filter((f) => f.mallId === mall.id && f.active);
   const recent = v.recent.map((r) => (r.kind === 'offer' ? offers.find((o) => o.id === r.id) : stores.find((s) => s.id === r.id))).filter(Boolean).slice(0, 4), today = todayOffers(db, mall.id, now).slice(0, 6), trend = [...offers].sort((a, b) => (views.get(b.id) ?? 0) - (views.get(a.id) ?? 0)).slice(0, 5);
   return <>
-    <section className="vw hero"><div className="col" style={{ gap: 14 }}><p className="mute" style={{ paddingTop: 6 }}>{n(mall.name)}{t('، ', ', ')}{n(mall.city)}. <Here /></p><h1>{t('شو بدك اليوم؟', 'What do you need today?')}</h1>
+    <section className="vw hero">
+      <div className="hero-place">
+        <span><Icon k="map" s={18} />{n(mall.name)}{t('، ', ', ')}{n(mall.city)}</span>
+        <Here />
+      </div>
+      <h1>{t('شو بدك اليوم؟', 'What do you need?')}</h1>
+      <div className="m"><MallModel lit={litOf(pro, lvl)} floor={spot ? lvl(spot.floorId) : 2} /></div>
       <HomeQuestion />
-      <div className="sugg">{SUGG().map((s) => <button type="button" key={s} onClick={() => startAsk(s)}>{s}</button>)}</div></div>
-      <div className="m"><MallModel lit={litOf(pro, lvl)} floor={spot ? lvl(spot.floorId) : 2} /></div></section>
-    <section className="sec wine on-wine"><div className="vw"><div className="row between"><h2>{t('عروض اليوم', "Today's offers")}</h2><Btn sm onClick={() => go('v-offers')}>{t(`كل العروض (${offers.length})`, `All offers (${offers.length})`)}</Btn></div>{today.length ? <div className="rail">{today.map((o) => <OfferTile key={o.id} o={o} db={db} />)}</div> : <Empty title={t('لا عروض الآن', 'No offers right now')} body={t('العروض الجديدة تظهر هنا فور نشرها.', 'New offers appear here as soon as they are published.')} />}</div></section>
+      <Suggestions onChoose={startAsk} />
+    </section>
+    <section className="sec wine on-wine"><div className="vw"><div className="row between"><h2>{t('عروض اليوم', "Today's offers")}</h2><Btn sm onClick={() => go('v-offers')}>{t(`كل العروض (${offers.length})`, `All offers (${offers.length})`)}</Btn></div>{today.length ? <div className="rail today-rail">{today.map((o) => <OfferTile key={o.id} o={o} db={db} saved={mall.flags.favorites ? v.favOffers.includes(o.id) : undefined} />)}</div> : <Empty title={t('لا عروض الآن', 'No offers right now')} body={t('العروض الجديدة تظهر هنا فور نشرها.', 'New offers appear here as soon as they are published.')} />}</div></section>
     <section className="sec paper"><div className="vw"><h2 style={{ marginBottom: 14 }}>{t('شو بتدوّر عليه؟', 'What are you looking for?')}</h2><div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(134px,1fr))' }}>{cats.map((c) => <button type="button" key={c.id} style={{ background: 'var(--yellow)', padding: 12, textAlign: 'center' }} onClick={() => go(`v-stores-cat-${c.id}`)}><Art k={c.icon} w="100%" /><h3>{n(c.name)}</h3><span className="mute">{shops(stores.filter((s) => s.catId === c.id).length)}</span></button>)}</div></div></section>
     <section className="sec paper" style={{ paddingTop: 0 }}><div className="vw cols"><div><h2 style={{ marginBottom: 12 }}>{t('الأكثر مشاهدة هذا الأسبوع', 'Trending this week')}</h2><div className="lines">{trend.map((o) => <button type="button" className="li" key={o.id} onClick={() => go(`v-offer-${o.id}`)}><span style={{ width: 74, flex: 'none' }}><Art k={o.image} w={74} /></span><span className="grow"><h3>{n(o.title)}</h3><span className="mute">{n(stores.find((s) => s.id === o.storeId)?.name)}</span></span><b className="d n" style={{ fontSize: 28 }}>{num(o.after, 2)}</b></button>)}</div></div>
       <div><h2 style={{ marginBottom: 12 }}>{t('محلات اليوم', 'Featured stores')}</h2><div className="lines">{pro.slice().sort((a, b) => (a.id + dayKey(now) > b.id + dayKey(now) ? 1 : -1) * (new Date(now).getDate() % 2 ? 1 : -1)).slice(0, 5).map((s) => <StoreLine key={s.id} s={s} />)}</div></div></div></section>
@@ -87,12 +102,16 @@ function Chat() {
   };
   const run = useRef(send); run.current = send;
   useEffect(() => { if (!once.current && pending) { once.current = true; const p = pending; pending = ''; void run.current(p); } }, []);
-  useEffect(() => { box.current?.scrollTo({ top: box.current.scrollHeight }); }, [msgs.length, busy]);
-  const last = msgs.filter((m) => !m.me).at(-1), chips = msgs.length ? last?.chips ?? [] : SUGG();
+  useEffect(() => { box.current?.scrollTo({ top: msgs.length ? box.current.scrollHeight : 0 }); }, [msgs.length, busy]);
+  const last = msgs.filter((m) => !m.me).at(-1), chips = last?.chips ?? [];
   return <div className="chat"><div className="row between" style={{ background: 'var(--yellow)', padding: '4px 20px 10px' }}><span className="grow"><h2>{msgs.length ? t('كمّل معي', 'Keep going') : t('اسألني', 'Ask me')}</h2>{cfg.enabled ? <Here /> : <span className="mute">{t('المساعد متوقف، والبحث شغال', 'Assistant is off, search works')}</span>}</span><Btn sm kind="text" onClick={() => go('v-history')}>{t('محادثاتي', 'My chats')}</Btn>{msgs.length > 0 && <><Btn sm kind="text" disabled={busy} onClick={() => act(() => visitor.newChat())}>{t('محادثة جديدة', 'New chat')}</Btn><Btn sm kind="text" disabled={busy} onClick={() => ask({ title: t('تحذف هذه المحادثة؟', 'Delete this chat?'), body: t('لن تستطيع إرجاعها.', 'This cannot be undone.'), yes: t('احذف', 'Delete'), danger: true }, () => visitor.clearChat(), t('حُذفت المحادثة', 'Chat deleted'))}>{t('احذفها', 'Delete')}</Btn></>}</div>
-    <div className="log" ref={box} role="log" aria-label={t('المحادثة', 'Conversation')} tabIndex={0}>{!msgs.length && <p className="bot">{t('احكيلي شو بدك وكم معك، وأنا أقترح عليك من محلات المول.', 'Tell me what you need and your budget. I will suggest from the stores in this mall.')}</p>}
+    <div className="log" ref={box} role="log" aria-label={t('المحادثة', 'Conversation')} tabIndex={0}>{!msgs.length && <div className="chat-intro">
+      <span className="intro-mark"><Logo s={32} eye="var(--yellow)" /></span>
+      <p className="bot">{t('احكيلي شو بدك وكم معك، وأنا أقترح عليك من محلات المول.', 'Ask about stores or offers. I will suggest from the stores in this mall.')}</p>
+      <Suggestions onChoose={send} />
+    </div>}
       {msgs.map((m) => m.me ? <div key={m.id} style={{ display: 'contents' }}><p className="me">{m.text}</p>{m.failed && <div className="row" style={{ alignSelf: 'flex-end' }} role="alert"><span className="mute">{t('لم تصل الرسالة', 'Message not sent')}</span><Btn sm kind="main" onClick={() => send(m.text, m.id)}>{t('جرّب مرة ثانية', 'Retry')}</Btn></div>}</div>
         : <div key={m.id} className="bot"><p>{m.text}</p>{m.steps.length > 0 && <ol className="steps" style={{ marginTop: 10, fontSize: 16 }}>{m.steps.map((s) => <li key={s}>{s}</li>)}</ol>}{m.cards.length > 0 && <div className="rail">{m.cards.map((c) => <CardView key={c.id} c={c} db={db} />)}</div>}{m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now) === 'ok' && <div style={{ marginTop: 10 }}><ClaimBtn id={m.cards[0].id} /></div>}{(m.browse || m.needLoc) && <div className="row" style={{ marginTop: 10 }}>{m.needLoc && !v.loc && <Btn sm kind="main" onClick={() => locate(() => void send(t('الأقرب لي', 'Nearest to me')))}>{t('حدد مكاني', 'Set my location')}</Btn>}{m.browse && <Btn sm kind={m.needLoc ? '' : 'dark'} onClick={() => go(m.directoryCategory ? 'v-stores-cat-' + m.directoryCategory : 'v-stores')}>{t('تصفّح الدليل', 'Browse directory')}</Btn>}</div>}<div className="tools2"><button type="button" onClick={() => copy(m.text)}>{t('انسخ', 'Copy')}</button>{m.reported ? <span className="mute" style={{ paddingTop: 5 }}>{t('وصل بلاغك للإدارة', 'Reported to management')}</span> : <button type="button" onClick={() => ui.form({ title: t('شو الغلط بالجواب؟', 'What is wrong with this answer?'), fields: [{ k: 'note', label: t('احكيلنا باختصار', 'Tell us briefly'), type: 'area', req: true }], submit: t('أرسل البلاغ', 'Send report'), done: t('شكرًا، وصل للإدارة', 'Thank you, sent to management'), run: (x) => visitor.report(m.id, String(x.note)) })}>{t('الجواب غلط؟', 'Wrong answer?')}</button>}</div></div>)}
       {busy && <div className="typing" role="status" aria-label={t('المساعد يكتب', 'The assistant is typing')}><i /><i /><i /></div>}</div>
-    <div className="ask"><div className="chips">{chips.map((c) => <button key={c} type="button" onClick={() => send(c)}>{c}</button>)}</div><form className="say" onSubmit={(e) => { e.preventDefault(); void send(q); }}><label className="vh" htmlFor="cq">{t('رسالتك', 'Your message')}</label><input id="cq" value={q} autoComplete="off" placeholder={session.offline ? t('النت فصل', 'You are offline') : t('اكتب هنا...', 'Type here...')} onChange={(e) => setQ(e.target.value)} /><button type="submit" disabled={!q.trim() || busy} aria-label={t('أرسل', 'Send')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button></form></div></div>;
+    <div className="ask">{chips.length > 0 && <div className="chips">{chips.map((c) => <button key={c} type="button" onClick={() => send(c)}>{c}</button>)}</div>}<form className="say" onSubmit={(e) => { e.preventDefault(); void send(q); }}><label className="vh" htmlFor="cq">{t('رسالتك', 'Your message')}</label><input id="cq" enterKeyHint="send" value={q} autoComplete="off" placeholder={session.offline ? t('النت فصل', 'You are offline') : t('اكتب هنا...', 'Type here...')} onChange={(e) => setQ(e.target.value)} /><button type="submit" disabled={!q.trim() || busy} aria-label={t('أرسل', 'Send')}><Icon k={getLang() === 'ar' ? 'send' : 'sendr'} /></button></form></div></div>;
 }

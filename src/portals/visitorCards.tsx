@@ -16,9 +16,28 @@ export const useV = () => { const a = useApp(), mall = useMall(), v = visitorOf(
 const claim = (id: string) => act(() => visitor.claim(id), t('الكوبون صار معك', 'Coupon claimed')).then((c) => { if (c) go(`v-coupons-${c}`); });
 export const Fav = ({ kind, id, on }: { kind: 'favStores' | 'favProducts' | 'favOffers'; id: string; on: boolean }) => <button type="button" className="ib" aria-pressed={on} aria-label={on ? t('أزل من المفضلة', 'Remove from favourites') : t('أضف إلى المفضلة', 'Add to favourites')} onClick={() => act(() => visitor.favorite(kind, id))}><Icon k="heart" fill={on} /></button>;
 
-export function OfferTile({ o, db, spon }: { o: Offer; db: DB; spon?: boolean }) {
-  const s = db.stores.find((x) => x.id === o.storeId)!;
-  return <button type="button" className="tile" onClick={() => go(`v-offer-${o.id}`)}><span className="tag">{offerTag(o)}</span>{spon && <span className="tag spon">{t('ممول', 'Sponsored')}</span>}<span className="pic"><Art k={o.image} w={isPhoto(o.image) ? '100%' : 150} /></span><span className="tx"><h3>{n(o.title)}</h3><span className="mute">{n(s.name)}</span><span className="price n">{num(o.after, 2)}<small>{t('شيكل', 'ILS')} {o.before > o.after && <s>{num(o.before, 2)}</s>}</small></span></span></button>;
+export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boolean; saved?: boolean }) {
+  const store = db.stores.find((x) => x.id === o.storeId)!, title = n(o.title);
+  const card = <button type="button" className="tile" onClick={() => go(`v-offer-${o.id}`)}>
+    <span className="tag">{offerTag(o)}</span>
+    {spon && <span className="tag spon">{t('ممول', 'Sponsored')}</span>}
+    <span className="pic"><Art k={o.image} w={isPhoto(o.image) ? '100%' : 150} /></span>
+    <span className="tx">
+      <h3>{title}</h3>
+      <span className="mute">{n(store.name)}</span>
+      <span className="price n"><bdi>{num(o.after, 2)}</bdi> <small>{t('شيكل', 'ILS')} {o.before > o.after && <s><bdi>{num(o.before, 2)}</bdi></s>}</small></span>
+    </span>
+  </button>;
+  // Only the visitor's home and offer list enable quick save. Previews stay read-only.
+  if (saved === undefined || spon) return card;
+  return <div className="offer-card">
+    {card}
+    <button type="button" className="ib quick-save" aria-pressed={saved}
+      aria-label={t(`حفظ ${title} في المفضلة`, `Save ${title} to favourites`)}
+      onClick={() => act(() => visitor.favorite('favOffers', o.id))}>
+      <Icon k="heart" s={20} fill={saved} />
+    </button>
+  </div>;
 }
 export const ProductTile = ({ p, db }: { p: Product; db: DB }) => <button type="button" className="tile" onClick={() => go(`v-product-${p.id}`)}><span className="pic"><Art k={p.image} w={isPhoto(p.image) ? '100%' : 150} /></span><span className="tx"><h3>{n(p.name)}</h3><span className="mute">{p.stock === 'out' ? t('خلص اليوم', 'Out of stock') : n(db.stores.find((s) => s.id === p.storeId)?.name)}</span><span className="price n">{num(p.price, 2)}<small>{t('شيكل', 'ILS')}</small></span></span></button>;
 /** الصورة تُكبَّر، والمنتج له صفحة */

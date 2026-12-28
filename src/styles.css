@@ -96,10 +96,32 @@ textarea.inp{min-height:96px;resize:vertical;line-height:1.6}select.inp{appearan
 .vn button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px;font-weight:500}.vn button{position:relative}.vn [aria-current]{color:var(--yellow);font-weight:600}.vn [aria-current]::before{content:'';position:absolute;top:0;inset-inline:18%;height:4px;background:var(--yellow)}.vn .ai[aria-current]::before{inset-inline:0;height:6px}.vn .ai{background:var(--red);color:var(--ink);height:84px;margin-top:-16px;font:900 18px/1 var(--disp)}
 .vtop{display:none}
 @media(min-width:960px){.vn{display:none}.v{padding-bottom:0}.vtop{display:flex;gap:6px;margin-inline:auto}.vtop button{min-height:44px;padding:0 14px;font:700 20px/1 var(--disp)}.vtop [aria-current]{box-shadow:inset 0 -3px var(--wine);font-weight:900}.vtop .ai{background:var(--red);color:var(--ink);font-weight:900}.toasts{bottom:24px}}
-.hero{display:grid;grid-template-columns:minmax(0,1fr);gap:0}.hero h1{font-size:clamp(56px,17.5vw,76px)}.hero .m{margin-block:-6px 0;justify-self:center;width:min(100%,390px)}
-@media(min-width:960px){.hero{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;padding-block:24px 40px;gap:40px}.hero .m{width:min(100%,520px);grid-row:1;grid-column:2}.hero h1{font-size:clamp(76px,8vw,112px)}}
+.hero{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 39%;grid-template-areas:"place place" "title model" "input input" "prompts prompts";gap:10px 12px;padding-block:2px 22px}
+.hero-place{grid-area:place;display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:0 12px;font-size:15px;font-weight:500}
+.hero-place span{display:flex;align-items:center;gap:7px}
+.hero-place svg{flex:none}
+.hero-place button{text-align:start}
+.hero h1{grid-area:title;font-size:clamp(2.7rem,13.4vw,4.5rem);line-height:1.04}
+.hero .m{grid-area:model;width:100%;max-width:310px;justify-self:center}
+.hero .say{grid-area:input;border:2px solid var(--wine);box-shadow:0 4px var(--wine);margin-block:6px}
+.hero .say input{color:var(--wine)}
+.hero .say input::placeholder{color:var(--soft);opacity:1}
+.hero .say button{color:var(--ink);border-inline-start:2px solid var(--wine)}
+.hero .say:focus-within{box-shadow:0 4px var(--red)}
+.hero .say input:focus{box-shadow:none}
+.sugg{grid-area:prompts}
+.sugg button{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding-block:6px;font:700 1.25rem/1.25 var(--disp);border-bottom:1px solid #4B0D2240}
+.sugg button:last-child{border:0}
+.sugg svg{flex:none}
+@media(min-width:680px){
+  .hero{grid-template-areas:"place model" "title model" "input model" "prompts model";grid-template-columns:minmax(0,1fr) 43%;gap:14px 28px;padding-block:24px 40px;align-content:center}
+  .hero-place{align-self:end;justify-content:flex-start;gap:16px}
+  .hero .m{max-width:480px}
+  .hero h1{font-size:clamp(3.5rem,6.5vw,5.75rem);line-height:1.12}
+  .hero .sugg{align-self:start}
+  .sugg button{min-height:52px;font-size:1.375rem}
+}
 .say{display:flex;background:var(--paper);height:58px}.say input{flex:1;border:0;background:transparent;padding:0 16px;font-size:16px}.say input:focus{outline:none;box-shadow:inset 0 -4px 0 var(--red)}.say button{width:58px;background:var(--red);color:#fff;display:grid;place-items:center;flex:none}
-.sugg button{display:block;width:100%;min-height:44px;font:700 21px/1.1 var(--disp);border-bottom:1.5px solid var(--line);word-spacing:.06em}
 .sec{padding-block:30px}.sec.wine{background:var(--wine);color:#fff}.sec.paper{background:var(--paper)}.sec>.vw>.row:first-child{margin-bottom:14px}
 .rail{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;margin-inline:calc(-1*clamp(16px,4vw,48px));padding-inline:clamp(16px,4vw,48px);scroll-padding-inline:clamp(16px,4vw,48px)}.rail>*{flex:none;scroll-snap-align:start}
 .tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,164px),1fr));gap:12px}@media(max-width:400px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -126,3 +148,68 @@ textarea.inp{min-height:96px;resize:vertical;line-height:1.6}select.inp{appearan
 .sim{display:inline-block;background:var(--yellow);color:var(--wine);font-size:13px;font-weight:600;padding:1px 8px}
 .vs{display:grid;grid-template-columns:1fr 1fr;gap:14px}.vs>div{background:var(--yellow);padding:12px;text-align:center}.vs>div:first-child{background:#EFE3E4}
 .peek{border:8px solid var(--wine);max-height:62vh;overflow-y:auto;background:var(--yellow)}
+
+/* Visitor offer cards and search */
+.offer-card{position:relative;display:grid;isolation:isolate}
+.today-rail{--count:2;margin-inline:0;padding-inline:0;scroll-padding-inline:0;display:grid;grid-auto-flow:column;grid-auto-columns:calc((100% + 12px) / var(--count) - 12px);scrollbar-width:thin;scrollbar-color:var(--pink) var(--wine);padding-block-end:8px}
+@media(min-width:540px){.today-rail{--count:3}}
+@media(min-width:760px){.today-rail{--count:4}}
+@media(min-width:960px){.today-rail{--count:5}}
+@media(min-width:1140px){.today-rail{--count:6}}
+.today-rail .tile{width:100%}
+.offer-card .pic{height:142px;padding-top:16px}
+.offer-card .pic:has(img){padding:0}
+.offer-card .tile .tx{gap:4px;padding:12px 14px 14px}
+.offer-card .tx h3{line-height:1.25;overflow-wrap:anywhere}
+.offer-card .tx .price{display:flex;align-items:baseline;flex-wrap:wrap;row-gap:4px;font-size:2rem;line-height:1.1}
+.offer-card .price small{line-height:1.4}
+.offer-card .price s{color:var(--soft);margin-inline-start:4px}
+.offer-card .tag{max-width:calc(100% - 48px);line-height:1.2;overflow-wrap:anywhere}
+.quick-save{position:absolute;z-index:2;inset-block-start:0;inset-inline-end:0;color:var(--wine);background:var(--paper)}
+.quick-save:hover{background:#fff;color:var(--wine)}
+.quick-save[aria-pressed=true]{background:var(--wine);color:var(--yellow)}
+.offer-card :focus-visible{outline:3px solid var(--wine);outline-offset:-4px;box-shadow:inset 0 0 0 6px var(--paper)}
+.offer-card .quick-save[aria-pressed=true]:focus-visible{outline-color:var(--yellow);box-shadow:none}
+.offer-heading{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;padding-block:14px}
+.offer-search{display:flex;align-items:center;background:var(--paper);border:1.5px solid var(--wine);gap:10px;padding-inline-start:12px;flex:1 1 280px;max-width:460px}
+.offer-search:focus-within{box-shadow:0 3px var(--wine)}
+.offer-search input{border:0;flex:1;background:transparent;min-height:46px;padding:0;outline:none}
+.offer-search input::placeholder{color:var(--soft);opacity:1}
+.offer-search input::-webkit-search-cancel-button{display:none}
+.offer-browser .tools{margin-bottom:0}
+.offer-count{min-height:46px;font-size:0.9375rem;font-weight:600}
+.reset-offers{text-decoration:underline;text-underline-offset:4px;min-height:44px}
+.chat-intro{margin:auto;max-width:480px;width:100%;padding-block:16px}
+.chat-intro .bot{font-weight:500;font-size:1.125rem;line-height:1.65;margin:16px 0 20px}
+.chat-intro .sugg{border-top:1px solid #4B0D2240}
+.chat-intro .sugg button{min-height:60px}
+.intro-mark{display:grid;place-items:center;background:var(--yellow);width:56px;height:56px}
+.v .ask input{color:var(--wine)}
+.v .ask input::placeholder{color:var(--soft);opacity:1}
+.v .ask .say button:disabled{background:var(--pink);color:var(--wine)}
+@media(max-width:959px){
+  .v{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
+  .vn{height:calc(68px + env(safe-area-inset-bottom));padding-bottom:env(safe-area-inset-bottom)}
+  .chat{height:calc(100dvh - 126px - env(safe-area-inset-bottom))}
+  .v:has(.chat){padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+  .v .ask{padding-bottom:22px}
+}
+@media(max-width:679px){
+  .offer-search{max-width:none}
+  .v .sec{padding-block:22px}
+  .v .rail .offer-card .pic{height:126px}
+  .vn button:not(.ai){font-size:0.875rem}
+  :lang(en) .vn button{text-align:center;font-size:0.875rem}
+  :lang(en) .hero h1{font-size:clamp(2rem,10vw,3.75rem)}
+  :lang(en) .sugg button{font-size:1.125rem}
+  .hero .say input{padding-inline:12px}
+  .offer-card .tx h3{font-size:1.1875rem}
+}
+@media(prefers-reduced-motion:no-preference){
+  .v .tile .pic svg,.sugg svg,.quick-save svg,.v .say button{transition:transform .18s ease}
+  .v .say button:active,.quick-save:active svg{transform:scale(.92)}
+  @media(hover:hover){
+    .v .tile:hover .pic svg,.sugg button:hover svg{transform:scale(1.055)}
+    .sugg button:hover span{text-decoration:underline;text-underline-offset:5px}
+  }
+}

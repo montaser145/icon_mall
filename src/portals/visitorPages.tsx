@@ -3,11 +3,11 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { searchStores } from '../domain/assistant';
 import { couponState, DAY, discountOf, entitled, isOpen, productVisible, remaining } from '../domain/rules';
 import { listedStores, todayOffers, visibleProducts } from '../domain/selectors';
-import type { Coupon, Offer, Store } from '../domain/types';
+import type { Coupon, Store } from '../domain/types';
 import { d, date, daysAr, ils, left, n, norm, num, t, when } from '../i18n';
 import { setSession } from '../data/store';
 import { visitor } from '../data/visitorServices';
-import { Art, isPhoto, litOf, MallModel, ShopFront } from '../ui/art';
+import { Art, Icon, isPhoto, litOf, MallModel, ShopFront } from '../ui/art';
 import { act, ask, back, Badge, Btn, copy, Empty, go, saveFile, share, Tabs, ui, useKept } from '../ui/kit';
 import { offerTag } from '../ui/labels';
 import { Here, legsTo, WayPage } from './places';
@@ -47,12 +47,44 @@ function StorePage({ id }: { id: string }) {
 
 /* ---------- العروض ---------- */
 function Offers() {
-  const { db, offers, mall, now } = useV(), [tab, setTab] = useKept<'all' | 'today' | 'soon'>('tab', 'all'), [cat, setCat] = useKept('cat', ''), [max, setMax] = useKept('max', ''), [disc, setDisc] = useKept('disc', ''), [sort, setSort] = useKept('sort', 'new'), today = new Set(todayOffers(db, mall.id, now).map((o) => o.id));
-  const catOf = (o: Offer) => db.stores.find((s) => s.id === o.storeId)?.catId, list = offers.filter((o) => (tab === 'all' || (tab === 'today' ? today.has(o.id) : o.end - now < 3 * DAY)) && (!cat || catOf(o) === cat) && (!max || o.after <= Number(max)) && (!disc || discountOf(o) >= Number(disc)));
+  const { db, offers, mall, now, v } = useV(), [query, setQuery] = useKept('query', ''), [tab, setTab] = useKept<'all' | 'today' | 'soon'>('tab', 'all'), [cat, setCat] = useKept('cat', ''), [max, setMax] = useKept('max', ''), [disc, setDisc] = useKept('disc', ''), [sort, setSort] = useKept('sort', 'new'), today = new Set(todayOffers(db, mall.id, now).map((o) => o.id));
+  const terms = norm(query).split(' ').filter(Boolean);
+  const stores = new Map(db.stores.filter(s => s.mallId === mall.id).map(s => [s.id, s]));
+  const list = offers.filter(o => {
+    const store = stores.get(o.storeId);
+    if (tab === 'today' && !today.has(o.id)) return false;
+    if (tab === 'soon' && o.end - now >= 3 * DAY) return false;
+    if (cat && store?.catId !== cat) return false;
+    if ((max && o.after > Number(max)) || (disc && discountOf(o) < Number(disc))) return false;
+    if (!terms.length) return true;
+    const text = norm([o.title.ar, o.title.en, store?.name.ar, store?.name.en].join(' '));
+    return terms.every(term => text.includes(term));
+  });
   list.sort((a, b) => ({ new: b.start - a.start, price: a.after - b.after, disc: discountOf(b) - discountOf(a), end: a.end - b.end })[sort] ?? 0);
-  const any = cat || max || disc || tab !== 'all', S = ({ id, l, v, set, o }: { id: string; l: string; v: string; set: (x: string) => void; o: [string, string][] }) => <div className="f" style={{ flex: '1 1 140px', maxWidth: 220 }}><label htmlFor={id} style={{ fontSize: 13 }}>{l}</label><select id={id} className="inp" value={v} onChange={(e) => set(e.target.value)}>{o.map(([a, b]) => <option key={a} value={a}>{b}</option>)}</select></div>;
-  return <div className="vw" style={{ paddingBottom: 44 }}><h1 style={{ padding: '10px 0 8px' }}>{t('شو عليه خصم؟', "What's on offer?")}</h1><Tabs label={t('العروض', 'Offers')} value={tab} set={setTab} items={[['all', t('كل العروض', 'All offers')], ['today', t('اليوم', 'Today')], ['soon', t('تنتهي قريبًا', 'Ending soon')]]} /><div className="tools" style={{ marginTop: 12 }}>{S({ id: 'oc', l: t('التصنيف', 'Category'), v: cat, set: setCat, o: [['', t('الكل', 'All')], ...db.categories.filter((c) => c.mallId === mall.id && c.active).map((c) => [c.id, n(c.name)] as [string, string])] })}{S({ id: 'op', l: t('السعر', 'Price'), v: max, set: setMax, o: [['', t('أي سعر', 'Any')], ['30', t('حتى 30', 'Up to 30')], ['80', t('حتى 80', 'Up to 80')], ['200', t('حتى 200', 'Up to 200')]] })}{S({ id: 'od', l: t('الخصم', 'Discount'), v: disc, set: setDisc, o: [['', t('أي خصم', 'Any')], ['20', t('20% أو أكثر', '20%+')], ['40', t('40% أو أكثر', '40%+')]] })}{S({ id: 'os', l: t('الترتيب', 'Sort'), v: sort, set: setSort, o: [['new', t('الأحدث', 'Newest')], ['price', t('الأرخص', 'Cheapest')], ['disc', t('أعلى خصم', 'Biggest discount')], ['end', t('ينتهي أولًا', 'Ending first')]] })}{any && <Btn sm kind="text" onClick={() => { setTab('all'); setCat(''); setMax(''); setDisc(''); }}>{t('امسح التصفية', 'Clear filters')}</Btn>}</div>
-    {list.length ? <div className="tiles">{list.map((o) => <OfferTile key={o.id} o={o} db={db} />)}</div> : <Empty title={t('لا عروض بهذه التصفية', 'No offers match')} body={t('وسّع السعر أو التصنيف.', 'Widen the price or category.')} />}</div>;
+  const any = query || cat || max || disc || tab !== 'all' || sort !== 'new';
+  const reset = () => { setQuery(''); setTab('all'); setCat(''); setMax(''); setDisc(''); setSort('new'); };
+  const S = ({ id, l, v, set, o }: { id: string; l: string; v: string; set: (x: string) => void; o: [string, string][] }) => <div className="f" style={{ flex: '1 1 140px', maxWidth: 220 }}><label htmlFor={id} style={{ fontSize: 14 }}>{l}</label><select id={id} className="inp" value={v} onChange={(e) => set(e.target.value)}>{o.map(([a, b]) => <option key={a} value={a}>{b}</option>)}</select></div>;
+  return <div className="vw offer-browser" style={{ paddingBottom: 44 }}>
+    <div className="offer-heading"><h1>{t('شو عليه خصم؟', "What's on offer?")}</h1>
+      <div className="offer-search">
+        <Icon k="search" s={20} />
+        <input id="offer-search" type="search" autoComplete="off" value={query}
+          aria-label={t('ابحث باسم العرض أو المحل', 'Search by offer or store')}
+          placeholder={t('ابحث باسم العرض أو المحل', 'Search by offer or store')}
+          onChange={e => setQuery(e.target.value)} />
+        {query && <button type="button" className="ib" aria-label={t('مسح البحث', 'Clear search')}
+          onClick={() => { setQuery(''); document.getElementById('offer-search')?.focus(); }}><Icon k="x" s={18} /></button>}
+      </div>
+    </div>
+    <Tabs label={t('العروض', 'Offers')} value={tab} set={setTab} items={[['all', t('كل العروض', 'All offers')], ['today', t('اليوم', 'Today')], ['soon', t('تنتهي قريبًا', 'Ending soon')]]} /><div className="tools" style={{ marginTop: 12 }}>{S({ id: 'oc', l: t('التصنيف', 'Category'), v: cat, set: setCat, o: [['', t('الكل', 'All')], ...db.categories.filter((c) => c.mallId === mall.id && c.active).map((c) => [c.id, n(c.name)] as [string, string])] })}{S({ id: 'op', l: t('السعر', 'Price'), v: max, set: setMax, o: [['', t('أي سعر', 'Any')], ['30', t('حتى 30', 'Up to 30')], ['80', t('حتى 80', 'Up to 80')], ['200', t('حتى 200', 'Up to 200')]] })}{S({ id: 'od', l: t('الخصم', 'Discount'), v: disc, set: setDisc, o: [['', t('أي خصم', 'Any')], ['20', t('20% أو أكثر', '20%+')], ['40', t('40% أو أكثر', '40%+')]] })}{S({ id: 'os', l: t('الترتيب', 'Sort'), v: sort, set: setSort, o: [['new', t('الأحدث', 'Newest')], ['price', t('الأرخص', 'Cheapest')], ['disc', t('أعلى خصم', 'Biggest discount')], ['end', t('ينتهي أولًا', 'Ending first')]] })}</div>
+    <div className="row between offer-count">
+      <span role="status">{t(`عدد العروض: ${list.length}`, `Offers: ${list.length}`)}</span>
+      {any && <button type="button" className="reset-offers" onClick={reset}>{t('مسح الكل', 'Reset all')}</button>}
+    </div>
+    {list.length ? <div className="tiles">{list.map((o) => <OfferTile key={o.id} o={o} db={db} saved={mall.flags.favorites ? v.favOffers.includes(o.id) : undefined} />)}</div> : <div className="offers-empty"><Empty
+      title={any ? t('ما لقينا عروض مطابقة', 'No matching offers') : t('لا عروض الآن', 'No offers right now')}
+      body={any ? t('جرّب اسمًا آخر أو غيّر التصفية.', 'Try a different name or change the filters.') : t('تظهر العروض الجديدة هنا عند نشرها.', 'New offers will appear here.')}
+      action={<Btn onClick={() => go('v-stores')}>{t('تصفّح الدليل', 'Browse directory')}</Btn>} /></div>}</div>;
 }
 function OfferPage({ id }: { id: string }) {
   const { db, offers, v, now, flo, mall } = useV(), o = offers.find((x) => x.id === id), seen = useRef('');
