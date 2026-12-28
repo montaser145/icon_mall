@@ -1,20 +1,64 @@
-import { useRef, useState } from 'react';
-import { balanceOf, DAY, dayKey, dueOf, invState, paidOf } from '../domain/rules';
+import { useRef } from 'react';
+import { balanceOf, DAY, dayKey, startOfMonth, dueOf, invState, paidOf } from '../domain/rules';
 import type { Stat, StatType } from '../domain/types';
 import { inboxOf, system } from '../data/services';
 import { useApp } from '../data/store';
 import { d, date, ils, n, t, when } from '../i18n';
 import { Logo } from '../ui/art';
-import { act, Badge, Btn, Empty, fromLocal, go, Page, printDoc, toLocal, ui } from '../ui/kit';
+import { act, Badge, Btn, Empty, fromLocal, go, Page, printDoc, ui, useKept } from '../ui/kit';
 import { InvBadge } from '../ui/labels';
 
 export const sumStat = (l: Stat[], type: StatType, refs: string[], from: string, to: string) => { const s = new Set(refs); let a = 0; for (const x of l) if (x.type === type && s.has(x.ref) && x.d >= from && x.d <= to) a += x.n; return a; };
-export const daily = (l: Stat[], type: StatType, refs: string[], from: string, to: string): [string, number][] => { const o: [string, number][] = []; for (let x = fromLocal(from); dayKey(x) <= to && o.length < 120; x += DAY) { const k = dayKey(x + 36e5); if (o.at(-1)?.[0] !== k) o.push([k, sumStat(l, type, refs, k, k)]); } return o; };
-export function usePeriod(now: number) {
-  const [d, setD] = useState(7), [a, setA] = useState(''), [b, setB] = useState(''), custom = d === 0 && a && b && a <= b, to = custom ? b : dayKey(now), from = custom ? a : dayKey(now - ((d || 7) - 1) * DAY), len = Math.round((fromLocal(to) - fromLocal(from)) / DAY) + 1;
-  return { d, setD, a, setA, b, setB, from, to, pf: dayKey(fromLocal(from) - len * DAY + 36e5), pt: dayKey(fromLocal(from) - DAY + 36e5), ft: fromLocal(from), tt: fromLocal(to) + DAY, now };
+// Use local calendar boundaries, including the days when clocks change.
+export function shiftDay(ts: number, delta: number) {
+  const date = new Date(ts);
+  date.setDate(date.getDate() + delta);
+  return date.setHours(0, 0, 0, 0);
 }
-export const Period = ({ p }: { p: ReturnType<typeof usePeriod> }) => <div className="row"><div className="picks" role="group" aria-label={t('الفترة', 'Period')}>{([[1, t('اليوم', 'Today')], [7, t('7 أيام', '7 days')], [30, t('30 يومًا', '30 days')], [0, t('من وإلى', 'Custom')]] as [number, string][]).map(([v, l]) => <button key={v} type="button" className="pick" aria-pressed={p.d === v} onClick={() => { if (v === 0 && !p.a) { p.setA(toLocal(p.now - 13 * DAY, false)); p.setB(toLocal(p.now, false)); } p.setD(v); }}>{l}</button>)}</div>{p.d === 0 && <><input type="date" className="inp" style={{ width: 160 }} aria-label={t('من', 'From')} value={p.a} max={p.b} onChange={(e) => p.setA(e.target.value)} /><input type="date" className="inp" style={{ width: 160 }} aria-label={t('إلى', 'To')} value={p.b} min={p.a} onChange={(e) => p.setB(e.target.value)} /></>}</div>;
+export const daily = (l: Stat[], type: StatType, refs: string[], from: string, to: string): [string, number][] => {
+  const result: [string, number][] = [];
+  for (let x = fromLocal(from); dayKey(x) <= to && result.length < 120; x = shiftDay(x, 1)) {
+    const key = dayKey(x);
+    result.push([key, sumStat(l, type, refs, key, key)]);
+  }
+  return result;
+};
+
+type Range = 1 | 7 | 30 | 'month' | 0;
+export function usePeriod(now: number, initial: Range = 7) {
+  const [d, setD] = useKept<Range>('period', initial);
+  const [a, setA] = useKept('period-from', ''), [b, setB] = useKept('period-to', '');
+  const from = d === 0 ? a : dayKey(d === 'month' ? startOfMonth(now) : shiftDay(now, 1 - d));
+  const to = d === 0 ? b : dayKey(now);
+  const ft = fromLocal(from), tt = shiftDay(fromLocal(to), 1);
+  const valid = Number.isFinite(ft) && Number.isFinite(tt) && ft < tt;
+  const len = Math.round((tt - ft) / DAY);
+  return { d, setD, a, setA, b, setB, from, to, pf: dayKey(shiftDay(ft, -len)), pt: dayKey(shiftDay(ft, -1)),
+    ft, tt, valid, len, now, monthly: initial === 'month' };
+}
+
+export function Period({ p }: { p: ReturnType<typeof usePeriod> }) {
+  const options: [Range, string][] = [[1, t('اليوم', 'Today')], [7, t('7 أيام', '7 days')], [30, t('30 يومًا', '30 days')]];
+  if (p.monthly) options.push(['month', t('هذا الشهر', 'This month')]);
+  options.push([0, t('من وإلى', 'Custom')]);
+  const select = (value: Range) => {
+    if (value === 0 && !p.a && !p.b) {
+      p.setA(dayKey(shiftDay(p.now, -13)));
+      p.setB(dayKey(p.now));
+    }
+    p.setD(value);
+  };
+  return <div className="row">
+    <div className="picks" role="group" aria-label={t('الفترة', 'Period')}>
+      {options.map(([v, label]) => <button key={v} type="button" className="pick" aria-pressed={p.d === v} onClick={() => select(v)}>{label}</button>)}
+    </div>
+    {p.d === 0 && <>
+      <label>{t('من', 'From')} <input type="date" className="inp" style={{ width: 160 }} aria-invalid={!p.valid} value={p.a} max={p.b} onChange={e => p.setA(e.target.value)} /></label>
+      <label>{t('إلى', 'To')} <input type="date" className="inp" style={{ width: 160 }} aria-invalid={!p.valid} value={p.b} min={p.a} onChange={e => p.setB(e.target.value)} /></label>
+      {!p.valid && <p className="err" role="alert">{!p.a || !p.b ? t('أدخل تاريخ البداية والنهاية.', 'Enter both dates.') : t('تاريخ البداية يجب ألا يتجاوز تاريخ النهاية.', 'The start date must be on or before the end date.')}</p>}
+    </>}
+  </div>;
+}
 
 const PrintFoot = ({ title, get }: { title: string; get: () => HTMLElement | null }) => <div className="row" style={{ marginTop: 18 }}><Btn onClick={() => printDoc(title, get())}>{t('اطبع أو احفظ', 'Print or save')}</Btn></div>;
 function Doc({ title, children }: { title: string; children: React.ReactNode }) { const r = useRef<HTMLDivElement>(null); return <><div ref={r} style={{ background: '#fff', padding: 22 }}>{children}</div><PrintFoot title={title} get={() => r.current} /></>; }

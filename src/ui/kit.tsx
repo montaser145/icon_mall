@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { getSession, useApp } from '../data/store';
+import { getSession, me, useApp } from '../data/store';
 import { AppError, call } from '../data/tx';
 import type { Txt } from '../domain/types';
 import { norm, t } from '../i18n';
@@ -12,8 +12,8 @@ setGuard((move) => { void ui.confirm({ title: t('عندك تعديلات لم ت
 
 /* ---------- الإشعارات والنوافذ ---------- */
 export type V = Record<string, unknown>;
-export interface Field { k: string; label: string; type?: 'text' | 'area' | 'number' | 'select' | 'check' | 'checks' | 'date' | 'datetime' | 'time' | 'color' | 'image' | 'phone' | 'password' | 'email'; req?: boolean; options?: [string, string][]; hint?: string; ph?: string; min?: number; max?: number; half?: boolean; ltr?: boolean; show?: (v: V) => boolean; check?: (x: unknown, v: V) => string }
-export interface FormSpec { title: string; fields: Field[] | ((v: V) => Field[]); initial?: V; submit?: string; done?: string; run: (v: V) => unknown; also?: { label: string; done?: string; run: (v: V) => unknown }; note?: ReactNode; aside?: (v: V) => ReactNode; /** مفتاح المسودة، لتمييز عنصر عن آخر */ id?: string; wide?: boolean; onChange?: (v: V, k: string) => V }
+export interface Field { k: string; label: string; type?: 'text' | 'area' | 'number' | 'select' | 'check' | 'checks' | 'date' | 'datetime' | 'time' | 'color' | 'image' | 'phone' | 'password' | 'email'; req?: boolean; options?: [string, string][]; hint?: string; ph?: string; min?: number; max?: number; integer?: boolean; half?: boolean; ltr?: boolean; show?: (v: V) => boolean; check?: (x: unknown, v: V) => string }
+export interface FormSpec { title: string; fields: Field[] | ((v: V) => Field[]); initial?: V; submit?: string; done?: string; run: (v: V) => unknown; also?: { label: string; done?: string; run: (v: V) => unknown }; note?: ReactNode; aside?: (v: V) => ReactNode; /** مفتاح المسودة، لتمييز عنصر عن آخر */ id?: string; wide?: boolean; onChange?: (v: V, k: string, previous: V) => V }
 interface Ask { title: string; body?: ReactNode; yes?: string; danger?: boolean; reason?: string }
 type Dlg = { id: number; kind: 'form'; spec: FormSpec } | { id: number; kind: 'ask'; spec: Ask; done: (r: string | null) => void } | { id: number; kind: 'show'; title: string; node: ReactNode; wide?: boolean; foot?: ReactNode };
 let dlgs: Dlg[] = [], toasts: { id: number; text: string; bad: boolean }[] = [], seq = 0, ver = 0;
@@ -60,10 +60,17 @@ function Control({ f, v, set, id, bad }: { f: Field; v: unknown; set: (x: unknow
   if (f.type === 'color') return <div className="picks" id={id} role="group" aria-label={f.label}>{[['#F0381B', t('أحمر', 'Red')], ['#1F6B57', t('أخضر', 'Green')], ['#8A2645', t('خمري', 'Wine')], ['#C9761C', t('برتقالي', 'Orange')], ['#275D8C', t('أزرق', 'Blue')], ['#5E4A55', t('رمادي', 'Grey')]].map(([c, l]) => <button key={c} type="button" className="sw" style={{ background: c }} aria-label={l} aria-pressed={s === c} onClick={() => set(c)} />)}</div>;
   if (f.type === 'image') return <ImagePick id={id} f={f} s={s} set={set} />;
   const type = ({ number: 'number', date: 'date', datetime: 'datetime-local', time: 'time', password: 'password', phone: 'tel', email: 'email' } as Record<string, string>)[f.type ?? ''] ?? 'text';
-  return <input {...p} type={type} dir={f.type === 'phone' || f.type === 'email' ? 'ltr' : p.dir} autoComplete="off" min={f.min} max={f.max} step={f.type === 'number' ? 'any' : undefined} inputMode={f.type === 'number' ? 'decimal' : undefined} value={s} onChange={(e) => set(f.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value)} />;
+  return <input {...p} type={type} dir={f.type === 'phone' || f.type === 'email' ? 'ltr' : p.dir} autoComplete="off" min={f.min} max={f.max} step={f.integer ? 1 : f.type === 'number' ? 'any' : undefined} inputMode={f.integer ? 'numeric' : f.type === 'number' ? 'decimal' : undefined} value={s} onChange={(e) => set(f.type === 'number' ? (e.target.value === '' ? '' : Number(e.target.value)) : e.target.value)} />;
 }
 export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () => void; page?: boolean; wine?: boolean }) {
-  const [dk] = useState(() => { const l = typeof spec.fields === 'function' ? spec.fields(spec.initial ?? {}) : spec.fields; return l.some((f) => f.type === 'password') ? '' : `${route()}|${spec.id ?? ''}|${l.map((f) => f.k).join()}`; }), [old] = useState(() => (dk ? draft.get(dk) : undefined));
+  const [dk] = useState(() => {
+    const fields = typeof spec.fields === 'function' ? spec.fields(spec.initial ?? {}) : spec.fields;
+    if (fields.some(f => f.type === 'password')) return '';
+    const user = me(), session = getSession();
+    return JSON.stringify([session.ro?.back, user?.id ?? session.visitorId, user?.mallId ?? session.mallId,
+      user?.storeId, route(), spec.id, fields.map(f => f.k)]);
+  });
+  const [old] = useState(() => dk ? draft.get(dk) : undefined);
   const [v, setV] = useState<V>(old ?? spec.initial ?? {}), [kept, setKept] = useState(!!old), [er, setEr] = useState<Record<string, string>>({}), [top, setTop] = useState(''), [busy, setBusy] = useState(false), [touched, setTouched] = useState(!!old), id = useId();
   const all = typeof spec.fields === 'function' ? spec.fields(v) : spec.fields, fields = all.filter((f) => !f.show || f.show(v));
   const forget = () => { if (dk) draft.clear(dk); };
@@ -74,6 +81,7 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
     for (const f of fields) {
       const x = get(v, f.k), blank = x === undefined || x === null || x === '' || (Array.isArray(x) && !x.length) || (typeof x === 'string' && !x.trim());
       if (f.req && blank) e[f.k] = t('هذا الحقل مطلوب', 'This field is required');
+      else if (!blank && f.integer && !Number.isSafeInteger(Number(x))) e[f.k] = t('أدخل عددًا صحيحًا', 'Enter a whole number');
       else if (!blank && f.type === 'number' && (Number.isNaN(Number(x)) || (f.min !== undefined && Number(x) < f.min) || (f.max !== undefined && Number(x) > f.max))) e[f.k] = f.max !== undefined ? t(`الرقم بين ${f.min ?? 0} و${f.max}`, `Between ${f.min ?? 0} and ${f.max}`) : t(`الرقم ${f.min ?? 0} أو أكثر`, `${f.min ?? 0} or more`);
       else if (!blank && f.type === 'phone' && !/^05\d{8}$/.test(norm(String(x)).replace(/\D/g, ''))) e[f.k] = t('10 أرقام ويبدأ بـ05', '10 digits starting with 05');
       else if (!blank && f.type === 'email' && !/^\S+@\S+\.\S+$/.test(String(x))) e[f.k] = t('البريد غير صحيح', 'Invalid email');
@@ -93,7 +101,7 @@ export function Form({ spec, close, page, wine }: { spec: FormSpec; close?: () =
     {kept && <div className="tint row between" role="status" style={{ marginBottom: 14, padding: 12 }}><span>{t('رجّعنا ما كتبته قبل أن تحفظه.', 'We restored what you typed before saving.')}</span><Btn sm onClick={() => { forget(); setKept(false); setTouched(false); setV(spec.initial ?? {}); }}>{t('ابدأ من جديد', 'Start over')}</Btn></div>}
     {spec.note && <div className="mute" style={{ marginBottom: 14 }}>{spec.note}</div>}
     {top && <p className="err" role="alert" style={{ marginBottom: 14 }}>{top}</p>}
-    <div className="fs">{fields.map((f) => { const fid = `${id}-${f.k}`, set = (x: unknown) => { setTouched(true); setEr((e) => ({ ...e, [f.k]: '' })); setV((o) => { const nv = put(o, f.k, x); return spec.onChange ? spec.onChange(nv, f.k) : nv; }); };
+    <div className="fs">{fields.map((f) => { const fid = `${id}-${f.k}`, set = (x: unknown) => { setTouched(true); setEr((e) => ({ ...e, [f.k]: '' })); setV((o) => { const nv = put(o, f.k, x); return spec.onChange ? spec.onChange(nv, f.k, o) : nv; }); };
       if (f.type === 'check') return <div key={f.k} className={`f ${f.half ? 'half' : ''}`}><label className="chk"><input id={fid} type="checkbox" checked={!!get(v, f.k)} onChange={(e) => set(e.target.checked)} />{f.label}</label>{f.hint && <small>{f.hint}</small>}</div>;
       return <div key={f.k} className={`f ${f.half ? 'half' : ''}`}><label htmlFor={fid} style={{ fontSize: 14, fontWeight: 500 }}>{f.label}{!f.req && !['checks', 'color'].includes(f.type ?? '') && <span className="mute"> {t('(اختياري)', '(optional)')}</span>}</label><Control f={f} v={get(v, f.k)} set={set} id={fid} bad={!!er[f.k]} /><small id={`${fid}-h`} className={er[f.k] ? 'er' : ''}>{er[f.k] || f.hint}</small></div>; })}</div>
     {spec.aside && <div style={{ marginTop: 16 }}>{spec.aside(v)}</div>}</>;
@@ -141,7 +149,7 @@ export function Load({ children }: { children: ReactNode }) {
   useEffect(() => { if (!ready) { const x = setTimeout(() => set(true), 1100); return () => clearTimeout(x); } }, [ready]);
   return ready ? <>{children}</> : <div className="body" role="status" aria-label={t('جارٍ التحميل', 'Loading')}><div className="sk" style={{ height: 104 }} />{[1, 2, 3, 4].map((i) => <div key={i} className="sk" style={{ height: 46, width: `${100 - i * 9}%` }} />)}</div>;
 }
-export const Stat = ({ v, label, to, hot, small }: { v: ReactNode; label: string; to?: string; hot?: boolean; small?: string }) => { const c = <><b className="n">{v}</b><span>{label}{small && <><br /><small>{small}</small></>}</span></>; return to ? <button type="button" className={`stat ${hot ? 'hot' : ''}`} onClick={() => go(to)}>{c}</button> : <div className={`stat ${hot ? 'hot' : ''}`}>{c}</div>; };
+export const Stat = ({ v, label, to, hot, small }: { v: ReactNode; label: string; to?: string | (() => void); hot?: boolean; small?: string }) => { const c = <><b className="n">{v}</b><span>{label}{small && <><br /><small>{small}</small></>}</span></>; return to ? <button type="button" className={`stat ${hot ? 'hot' : ''}`} onClick={typeof to === 'string' ? () => go(to) : to}>{c}</button> : <div className={`stat ${hot ? 'hot' : ''}`}>{c}</div>; };
 export const Bars = ({ rows, empty }: { rows: [string, number, string?][]; empty?: string }) => { const m = Math.max(1, ...rows.map((r) => r[1])); return rows.length ? <div>{rows.map(([l, x, s]) => <div className="bar" key={l}><span>{l}</span><i style={{ width: `${Math.max(1, (x / m) * 100)}%` }} /><b className="n">{s ?? x.toLocaleString('en-US')}</b></div>)}</div> : <p className="mute">{empty ?? t('لا بيانات في هذه الفترة', 'No data in this period')}</p>; };
 export const Days = ({ data, label }: { data: [string, number][]; label: string }) => { const m = Math.max(1, ...data.map((d) => d[1])), top = data.findIndex((d) => d[1] === m); return <figure><div className="days" role="img" aria-label={label}>{data.map((d, i) => <i key={d[0]} title={`${d[0]}: ${d[1]}`} className={i === top ? 'hi' : ''} style={{ height: `${(d[1] / m) * 100}%` }} />)}</div><figcaption className="row between mute ltr" style={{ marginTop: 6 }}><span>{data[0]?.[0]}</span><span>{data.at(-1)?.[0]}</span></figcaption></figure>; };
 export const Meter = ({ ratio, mark }: { ratio: number; mark?: number }) => <div className="meter" role="meter" aria-label={t('نسبة الصرف من الحد', 'Share of limit spent')} aria-valuenow={Math.round(ratio * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${Math.min(100, ratio * 100)}%` }} />{mark !== undefined && <u style={{ insetInlineStart: `${mark}%` }} />}</div>;
@@ -150,6 +158,7 @@ export const Meter = ({ ratio, mark }: { ratio: number; mark?: number }) => <div
 export interface Col<R> { k: string; label: string; val: (r: R) => string | number; cell?: (r: R) => ReactNode }
 export interface Filter<R> { k: string; label: string; options: [string, string][]; test: (r: R, v: string) => boolean }
 export function Grid<R extends { id: string }>({ rows, cols, filters = [], actions, onRow, empty, per = 10, file, start, search = true, sort: s0 }: { rows: R[]; cols: Col<R>[]; filters?: Filter<R>[]; actions?: (r: R) => ReactNode; onRow?: (r: R) => void; empty: ReactNode; per?: number; file?: string; start?: Record<string, string>; search?: boolean; sort?: [string, 1 | -1] }) {
+  const results = useRef<HTMLDivElement>(null);
   const gk = cols.map((c) => c.k).join(''), [q, setQ] = useKept(`${gk}q`, ''), [fv, setFv] = useKept<Record<string, string>>(`${gk}f`, start ?? {}), [sort, setSort] = useKept<[string, 1 | -1] | null>(`${gk}s`, s0 ?? null), [page, setPage] = useKept(`${gk}p`, 0), id = useId();
   const k = JSON.stringify(start ?? {}); const [k0, setK0] = useState(k); if (k !== k0) { setK0(k); setFv(start ?? {}); setPage(0); }
   const nq = norm(q);
@@ -158,6 +167,15 @@ export function Grid<R extends { id: string }>({ rows, cols, filters = [], actio
   if (sc) list = [...list].sort((a, b) => { const x = sc.val(a), y = sc.val(b); return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'ar')) * sort[1]; });
   const pages = Math.max(1, Math.ceil(list.length / per)), p = Math.min(page, pages - 1), view = list.slice(p * per, p * per + per), active = !!nq || Object.values(fv).some(Boolean);
   const clear = () => { setQ(''); setFv({}); setPage(0); };
+  const turnPage = (index: number) => {
+    setPage(index);
+    requestAnimationFrame(() => {
+      const table = results.current;
+      if (!table) return;
+      table.focus({ preventScroll: true });
+      table.scrollIntoView({ block: 'start' });
+    });
+  };
   if (!rows.length) return <>{empty}</>;
   return <section>
     {(search || filters.length > 0 || file) && <div className="tools">
@@ -166,9 +184,20 @@ export function Grid<R extends { id: string }>({ rows, cols, filters = [], actio
       {active && <Btn kind="text" sm onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>}
       {file && <span className="end"><Btn sm onClick={() => saveFile(`${file}.csv`, `\ufeff${[cols.map((c) => c.label), ...list.map((r) => cols.map((c) => c.val(r)))].map((r) => r.map((x) => `"${String(x).replace(/^([=+\-@])(?=\D)/, "'$1").replace(/"/g, '""')}"`).join(',')).join('\n')}`, 'text/csv')}>{t(`نزّل CSV (${list.length})`, `Export CSV (${list.length})`)}</Btn></span>}
     </div>}
-    {!list.length ? <Empty title={t('لا نتائج', 'No results')} body={t('جرّب كلمة أقصر أو امسح التصفية.', 'Try a shorter word or clear the filters.')} action={<Btn onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>} /> : <div className="tw"><table className="grid"><thead><tr>{cols.map((c) => <th key={c.k} aria-sort={sort?.[0] === c.k ? (sort[1] === 1 ? 'ascending' : 'descending') : undefined}><button type="button" onClick={() => setSort(sort?.[0] === c.k ? [c.k, sort[1] === 1 ? -1 : 1] : [c.k, 1])}>{c.label}{sort?.[0] === c.k ? (sort[1] === 1 ? ' ↑' : ' ↓') : ''}</button></th>)}{actions && <th><span className="vh">{t('إجراءات', 'Actions')}</span></th>}</tr></thead>
+    {active && <p className="mute" role="status">{t(`النتائج: ${list.length} من ${rows.length}`, `Showing ${list.length} of ${rows.length}`)}</p>}
+    {list.length > 1 && <div className="mobile-sort">
+      <select className="inp" value={sc ? sc.k : ''} aria-label={t('رتّب حسب', 'Sort by')}
+        onChange={e => { setSort(e.target.value ? [e.target.value, 1] : null); setPage(0); }}>
+        <option value="">{t('الترتيب الافتراضي', 'Default order')}</option>
+        {cols.map(c => <option key={c.k} value={c.k}>{c.label}</option>)}
+      </select>
+      {sort && sc && <Btn sm onClick={() => { setSort([sc.k, sort[1] === 1 ? -1 : 1]); setPage(0); }}>
+        {sort[1] === 1 ? t('تصاعدي ↑', 'Ascending ↑') : t('تنازلي ↓', 'Descending ↓')}
+      </Btn>}
+    </div>}
+    {!list.length ? <Empty title={t('لا نتائج', 'No results')} body={t('جرّب كلمة أقصر أو امسح التصفية.', 'Try a shorter word or clear the filters.')} action={<Btn onClick={clear}>{t('امسح التصفية', 'Clear filters')}</Btn>} /> : <div className="tw" ref={results} tabIndex={-1} role="group" aria-label={t(`صفحة ${p + 1} من ${pages}`, `Page ${p + 1} of ${pages}`)}><table className="grid"><thead><tr>{cols.map((c) => <th key={c.k} aria-sort={sort?.[0] === c.k ? (sort[1] === 1 ? 'ascending' : 'descending') : undefined}><button type="button" onClick={() => { setSort(sort?.[0] === c.k ? [c.k, sort[1] === 1 ? -1 : 1] : [c.k, 1]); setPage(0); }}>{c.label}{sort?.[0] === c.k ? (sort[1] === 1 ? ' ↑' : ' ↓') : ''}</button></th>)}{actions && <th><span className="vh">{t('إجراءات', 'Actions')}</span></th>}</tr></thead>
       <tbody>{view.map((r) => <tr key={r.id} className={onRow ? 'go' : ''} onClick={onRow ? () => onRow(r) : undefined}>{cols.map((c, i) => <td key={c.k} data-l={c.label}>{i === 0 ? (onRow ? <button type="button" className="t" onClick={(e) => { e.stopPropagation(); onRow(r); }}>{c.cell ? c.cell(r) : c.val(r)}</button> : <div className="t">{c.cell ? c.cell(r) : c.val(r)}</div>) : c.cell ? c.cell(r) : <span className="n">{c.val(r)}</span>}</td>)}{actions && <td className="x"><div className="acts">{actions(r)}</div></td>}</tr>)}</tbody></table></div>}
-    {pages > 1 && <div className="pager"><Btn sm disabled={p === 0} onClick={() => setPage(p - 1)}>{t('السابق', 'Previous')}</Btn><span className="n">{t(`صفحة ${p + 1} من ${pages}`, `Page ${p + 1} of ${pages}`)}</span><Btn sm disabled={p >= pages - 1} onClick={() => setPage(p + 1)}>{t('التالي', 'Next')}</Btn></div>}
+    {pages > 1 && <div className="pager"><Btn sm disabled={p === 0} onClick={() => turnPage(p - 1)}>{t('السابق', 'Previous')}</Btn><span className="n">{t(`صفحة ${p + 1} من ${pages}`, `Page ${p + 1} of ${pages}`)}</span><Btn sm disabled={p >= pages - 1} onClick={() => turnPage(p + 1)}>{t('التالي', 'Next')}</Btn></div>}
   </section>;
 }
 

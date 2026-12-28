@@ -8,7 +8,7 @@ import { auth, inboxOf, queueOf } from './data/services';
 import { setSession, useApp } from './data/store';
 import { d, getLang, n, t } from './i18n';
 import { Icon, Logo } from './ui/art';
-import { Btn, go, Page, useMall } from './ui/kit';
+import { Btn, go, Page, route, useMall } from './ui/kit';
 import { roleName } from './ui/labels';
 import { Account } from './portals/auth';
 import { Inbox } from './portals/shared';
@@ -48,6 +48,17 @@ export function Staff({ portal, page, id, navigation }: StaffProps & { navigatio
     : portal === 'admin' ? ['home', 'moderation', 'stores', 'finance', 'content', 'subs', 'reports']
     : ['home', 'offers', 'products', 'redeem'];
   const available = links.flatMap(group => group.items);
+  // Resolve a sign-in return link against the same permissions as the menu.
+  const returning = session.next === route();
+  const denied = !view || !!view.perm && !can(u, view.perm);
+  const fallback = available.find(x => `${portal}-${x.k}` === homeOf(u)) ?? available[0];
+  const redirect = returning && denied && fallback ? `${portal}-${fallback.k}` : '';
+  useEffect(() => {
+    if (!returning) return;
+    setSession({ next: '' });
+    if (redirect) go(redirect);
+  }, [returning, redirect]);
+  if (redirect) return null;
   const dock = shortcuts.flatMap(k => available.filter(x => x.k === k)).slice(0, 4);
   const navigate = (k: string) => { setMenu(false); go(`${portal}-${k}`); };
   const shortLabel = (x: View) => ({

@@ -5,14 +5,19 @@ import { getDB, setSession, useApp } from '../data/store';
 import { call } from '../data/tx';
 import { d, getLang, t } from '../i18n';
 import { Logo, ShopFront } from '../ui/art';
-import { Btn, errText, Form, go, Page, ui } from '../ui/kit';
+import { Btn, errText, Form, go, Page, route, ui } from '../ui/kit';
 import { roleName } from '../ui/labels';
 import { homeOf, logout } from '../access';
 
 export function Login({ expired }: { expired?: boolean }) {
   const { session } = useApp(), [step, setStep] = useState<'phone' | 'code' | 'pw' | 'recover' | 'new'>('phone'), [phone, setPhone] = useState(''), [x, setX] = useState(''), [er, setEr] = useState(''), [wait, setWait] = useState(0), [busy, setBusy] = useState(false);
   useEffect(() => { if (wait <= 0) return; const i = setTimeout(() => setWait(wait - 1), 1000); return () => clearTimeout(i); }, [wait]);
-  const enter = (u: User) => { const n = session.next; setSession({ next: '' }); go(n && n.split('-')[0] === homeOf(u).split('-')[0] ? n : homeOf(u)); };
+  const enter = (u: User) => {
+    const home = homeOf(u);
+    const target = session.next === route() && session.next.split('-')[0] === home.split('-')[0] ? session.next : home;
+    setSession({ next: target });
+    go(target);
+  };
   const to = (s: typeof step) => { setStep(s); setX(''); setEr(''); };
   const run = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setEr('');
