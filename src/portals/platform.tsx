@@ -5,7 +5,7 @@ import { auth, platform } from '../data/services';
 import { setSession, useApp } from '../data/store';
 import { wait } from '../data/tx';
 import { d, date, left, n, num, t, usd, when } from '../i18n';
-import { act, ask, Badge, Bars, bi, blank, Btn, Empty, Form, go, Grid, opts, Page, Stat, ui, type Field, type V } from '../ui/kit';
+import { act, ask, Badge, Meter, bi, blank, Btn, Empty, Form, go, Grid, opts, Page, Stat, ui, type Field, type V } from '../ui/kit';
 import { roleName } from '../ui/labels';
 import { AuditList } from './audit';
 import { Features, MallImpact, Sim } from './consumption';
@@ -19,8 +19,41 @@ function mallForm(m?: Mall) {
 const preview = (m: Mall) => act(() => { auth.preview(m.id, `platform-mall-${m.id}`); go('admin-home'); });
 export function PlatformHome() {
   const { db, now, all, of, asks } = useP(), c = db.platform.ceiling, unpaid = db.saas.filter((s) => !s.paidAt), live = db.malls.filter((m) => m.status === 'active'), model = db.models.find((m) => m.id === db.platform.primary), P = db.providers.find((p) => p.id === model?.providerId)!, up = db.platform.services.filter((s) => s.status === 'up').length;
-  return <Page title={t('كيف منصتك اليوم؟', 'Your platform today')} sub={date(now)} actions={<Btn kind="main" onClick={() => mallForm()}>{t('أضف مولًا', 'Add mall')}</Btn>}><div className="stats"><Stat v={live.length} label={t('مولات فعّالة', 'active malls')} to="platform-malls" /><Stat v={num(live.reduce((a, m) => a + m.annualFee, 0))} label={t('دولار سنويًا من الاشتراكات', 'US dollars a year')} to="platform-billing" /><Stat hot={unpaid.length > 0} v={num(unpaid.reduce((a, s) => a + s.amount, 0))} label={t('دولار غير مدفوعة', 'US dollars unpaid')} to="platform-billing" /><Stat v={num(asks())} label={t('سؤالًا هذا الشهر', 'questions this month')} to="platform-usage" /><Stat v={num(all, 2)} label={t(`دولار ذكاء من ${num(c)}`, `AI dollars of ${num(c)}`)} to="platform-usage" /><Stat hot={up < db.platform.services.length} v={<span className="ltr">{up}/{db.platform.services.length}</span>} label={t('خدمات سليمة', 'healthy services')} to="platform-health" /></div>
-    <div className="cols"><section><h2 style={{ marginBottom: 10 }}>{t('صرف الذكاء لكل مول', 'AI cost by mall')}</h2><Sim /><Bars rows={db.malls.map((m) => [n(m.name), of(m.id), usd(of(m.id))])} /></section><section><h2 style={{ marginBottom: 10 }}>{t('ربط الذكاء الاصطناعي', 'AI connection')}</h2><div className="panel on-wine col"><h3><span className="ltr">{P.name}</span> <span className="mute">{d(model?.name ?? '')}</span></h3><Conn p={P} /><Btn onClick={() => go('platform-ai')}>{t('المفتاح والنموذج', 'Key and model')}</Btn></div></section><section><h2 style={{ marginBottom: 10 }}>{t('تنتهي اشتراكاتهم', 'Renewals')}</h2><div className="lines">{[...db.malls].sort((a, b) => a.saasEnd - b.saasEnd).map((m) => <button type="button" className="li" key={m.id} onClick={() => go(`platform-mall-${m.id}`)}><span className="grow"><h3>{n(m.name)}</h3></span><span className="mute">{date(m.saasEnd)}</span></button>)}</div></section></div></Page>;
+  const costs = db.malls.map(mall => ({ mall, cost: of(mall.id) })).sort((a, b) => b.cost - a.cost);
+  const maxCost = costs[0]?.cost ?? 0;
+  const remaining = Math.max(0, c - all);
+  return <Page title={t('كيف منصتك اليوم؟', 'Your platform today')} sub={date(now)}
+    actions={<Btn kind="main" onClick={() => mallForm()}>{t('أضف مولًا', 'Add mall')}</Btn>}>
+    <div className="platform-overview">
+      <section className="panel on-wine platform-budget">
+        <div className="row between"><h2>{t('صرف الذكاء هذا الشهر', 'AI spend this month')}</h2><Sim /></div>
+        <div className="budget-amount n">
+          <bdi>{usd(all)}</bdi> <span>{t('من', 'of')} <bdi>{usd(c)}</bdi></span>
+        </div>
+        <Meter ratio={c > 0 ? Math.min(1, all / c) : 1} />
+        <div className="row between">
+          <span>{t('المتبقي', 'Remaining')} <bdi className="n">{usd(remaining)}</bdi></span>
+          {all >= c && <Badge tone="warn">{t('بلغت الحد', 'Limit reached')}</Badge>}
+        </div>
+        <Btn sm onClick={() => go('platform-usage')}>{t('تفاصيل الاستهلاك', 'View usage')}</Btn>
+      </section>
+      <section className="mall-costs">
+        <h2>{t('صرف الذكاء لكل مول', 'AI cost by mall')}</h2>
+        {costs.map(({ mall, cost }) => <button type="button" key={mall.id} onClick={() => go(`platform-mall-${mall.id}`)}>
+          <span className="row between"><b>{n(mall.name)}</b><bdi className="n">{usd(cost)}</bdi></span>
+          <span className="cost-track" aria-hidden="true"><i style={{ width: `${maxCost ? 100 * cost / maxCost : 0}%` }} /></span>
+        </button>)}
+        {!costs.length && <p className="mute">{t('لا مولات بعد', 'No malls yet')}</p>}
+      </section>
+    </div>
+    <div className="stats platform-summary">
+      <Stat v={live.length} label={t('مولات فعّالة', 'active malls')} to="platform-malls" />
+      <Stat v={num(live.reduce((a, m) => a + m.annualFee, 0))} label={t('دولار سنويًا من الاشتراكات', 'US dollars a year')} to="platform-billing" />
+      <Stat hot={unpaid.length > 0} v={num(unpaid.reduce((a, s) => a + s.amount, 0))} label={t('دولار غير مدفوعة', 'US dollars unpaid')} to="platform-billing" />
+      <Stat v={num(asks())} label={t('سؤالًا هذا الشهر', 'questions this month')} to="platform-usage" />
+      <Stat hot={up < db.platform.services.length} v={<span className="ltr">{up}/{db.platform.services.length}</span>} label={t('خدمات سليمة', 'healthy services')} to="platform-health" />
+    </div>
+    <div className="cols summary-sections"><section><h2 style={{ marginBottom: 10 }}>{t('ربط الذكاء الاصطناعي', 'AI connection')}</h2><div className="panel on-wine col"><h3><span className="ltr">{P.name}</span> <span className="mute">{d(model?.name ?? '')}</span></h3><Conn p={P} /><Btn onClick={() => go('platform-ai')}>{t('المفتاح والنموذج', 'Key and model')}</Btn></div></section><section><h2 style={{ marginBottom: 10 }}>{t('تنتهي اشتراكاتهم', 'Renewals')}</h2><div className="lines">{[...db.malls].sort((a, b) => a.saasEnd - b.saasEnd).map((m) => <button type="button" className="li" key={m.id} onClick={() => go(`platform-mall-${m.id}`)}><span className="grow"><h3>{n(m.name)}</h3></span><span className="mute">{date(m.saasEnd)}</span></button>)}</div></section></div></Page>;
 }
 export function Malls() {
   const { db, now, of } = useP(), stN = (m: Mall) => (m.status === 'active' ? t('فعّال', 'Active') : t('موقوف', 'Suspended'));

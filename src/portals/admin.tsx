@@ -24,11 +24,39 @@ export const sName = (db: ReturnType<typeof useApp>['db'], id: string) => n(db.s
 export function AdminHome() {
   const { db, mall, stores, q, now, budget, in_, cats, floors, can } = useM();
   const shown = stores.filter((s) => s.status === 'active'), pro = shown.filter((s) => isPro(db, s.id, now)), offers = visibleOffers(db, mall.id, now), from = dayKey(now - 6 * DAY), to = dayKey(now), kept = stores.filter((s) => s.status !== 'archived').length;
-  const soon = pro.filter((s) => subOf(db, s.id)!.end - now < 10 * DAY), due = in_(db.invoices).reduce((a, i) => a + dueOf(db, i), 0), month = in_(db.payments).filter((p) => p.at > now - 30 * DAY).reduce((a, p) => a + p.amount, 0), qr = in_(db.qrs).map((x) => x.id), lvl = (id: string) => floors.find((f) => f.id === id)?.level ?? 0, first = q[0];
+  const soon = pro.filter((s) => subOf(db, s.id)!.end - now < 10 * DAY), due = in_(db.invoices).reduce((a, i) => a + dueOf(db, i), 0), month = in_(db.payments).filter((p) => p.at > now - 30 * DAY).reduce((a, p) => a + p.amount, 0), qr = in_(db.qrs).map((x) => x.id), lvl = (id: string) => floors.find((f) => f.id === id)?.level ?? 0;
+  const [selection, setSelection] = useState('');
+  const index = Math.max(0, q.findIndex(item => `${item.kind}:${item.id}` === selection));
+  const current = q[index];
+  const advance = () => {
+    const next = q[(index + 1) % q.length];
+    setSelection(`${next.kind}:${next.id}`);
+  };
   const L = (p: Perm, to_: string) => (can(p) ? to_ : undefined);
   return <Page title={t('شو صاير بالمول؟', "What's happening?")} sub={`${n(mall.name)}${t('، ', ', ')}${date(now)}`}>
-    <div className="two"><div className="col" style={{ gap: 20 }}>
-      {can('moderation') && <div className="panel on-wine">{first ? <><div className="row between"><h2>{t(`${q.length} بانتظارك`, `${q.length} awaiting you`)}</h2><Btn sm onClick={() => go('admin-moderation')}>{t('كل الموافقات', 'All approvals')}</Btn></div><div className="row between" style={{ marginTop: 16 }}><div><h3>{n(first.title)}</h3><span className="mute">{kindName(first.kind)}{t('، ', ', ')}{sName(db, first.storeId)}</span></div><Btn kind="main" onClick={() => review(first.kind, first.id)}>{t('راجع الآن', 'Review now')}</Btn></div></> : <><h2>{t('لا شيء بانتظارك', 'Nothing is waiting')}</h2><p className="mute">{t('كل العروض والمنتجات تمت مراجعتها.', 'All offers and products are reviewed.')}</p></>}</div>}
+    <div className="mall-overview">
+      <div className="mall-summary">
+        {can('moderation') && <section className="panel on-wine queue">
+          {current ? <>
+            <div className="row between">
+              <h2>{t(`${q.length} بانتظارك`, `${q.length} awaiting you`)}</h2>
+              <Btn sm onClick={() => go('admin-moderation')}>{t('كل الموافقات', 'All approvals')}</Btn>
+            </div>
+            <div className="queue-item row between" aria-live="polite">
+              <div className="grow">
+                <span className="mute">{kindName(current.kind)}{t('، ', ', ')}{sName(db, current.storeId)}</span>
+                <h3>{n(current.title)}</h3>
+              </div>
+              <Btn kind="main" onClick={() => review(current.kind, current.id)}>{t('راجع الآن', 'Review now')}</Btn>
+            </div>
+            {q.length > 1 && <div className="row between queue-controls">
+              <span className="n">{t(`طلب ${index + 1} من ${q.length}`, `Request ${index + 1} of ${q.length}`)}</span>
+              <button type="button" className="next-review" onClick={advance}>
+                {index === q.length - 1 ? t('الطلب الأول', 'First request') : t('الطلب التالي', 'Next request')}
+              </button>
+            </div>}
+          </> : <><h2>{t('لا شيء بانتظارك', 'Nothing is waiting')}</h2><p className="mute">{t('كل العروض والمنتجات تمت مراجعتها.', 'All offers and products are reviewed.')}</p></>}
+        </section>}
       <div className="stats">
         <Stat v={shown.length} label={t('محلًا ظاهرًا', 'visible stores')} small={t(`من ${kept}`, `of ${kept}`)} to={L('stores', 'admin-stores-is-active')} />
         <Stat v={pro.length} label={t('مشتركًا', 'subscribed')} small={t(`${shown.length - pro.length} مجاني`, `${shown.length - pro.length} free`)} to={L('stores', 'admin-stores-is-pro')} />
@@ -39,8 +67,14 @@ export function AdminHome() {
         <Stat v={num(sumStat(db.stats, 'scan', qr, from, to))} label={t('مسحة رمز، 7 أيام', 'QR scans, 7 days')} to={L('structure', 'admin-structure-qrs')} />
         <Stat v={num(in_(db.usage).filter((u) => u.at > now - 7 * DAY).reduce((a, u) => a + u.n, 0))} label={t('سؤالًا للمساعد، 7 أيام', 'assistant questions, 7 days')} to={L('convs', 'admin-convs')} />
       </div></div>
-      <div style={{ maxWidth: 430, width: '100%', justifySelf: 'center' }}><MallModel lit={litOf(pro, lvl)} floor={2} /><p className="mute" style={{ textAlign: 'center' }}>{t('المضيء مشترك الآن', 'Lit stores are subscribed')}</p></div></div>
-    <div className="cols">
+      <section className="mall-figure">
+        <h2>{t('المحلات في المول', 'Stores in the mall')}</h2>
+        <MallModel lit={litOf(pro, lvl)} floor={2} />
+        <p className="mute">{t('المحلات المضاءة مشتركة حاليًا', 'Lit stores have active plans')}</p>
+        {can('structure') && <Btn sm onClick={() => go('admin-structure')}>{t('افتح مخطط الطوابق', 'Open floor plan')}</Btn>}
+      </section>
+    </div>
+    <div className="cols summary-sections">
       <section><h2 style={{ marginBottom: 8 }}>{t('شو يطلبوا أكثر؟', 'Most requested')}</h2><Bars rows={cats.map((c) => [n(c.name), sumStat(db.stats, 'ask', [c.id], from, to)] as [string, number]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6)} /></section>
       <section><h2 style={{ marginBottom: 8 }}>{t('صرف المساعد هذا الشهر', 'Assistant spending this month')}</h2><BudgetView b={budget} />{can('ai') && <Btn sm onClick={() => go('admin-ai')}>{t('الحد والتنبيهات', 'Limits and alerts')}</Btn>}</section>
       <section><h2 style={{ marginBottom: 8 }}>{t('آخر التغييرات', 'Recent activity')}</h2><div className="lines">{in_(db.audit).slice(0, 5).map((a) => <div key={a.id}><span className="grow"><b>{d(a.by)}</b>: {actName(a.action)} {entName(a.entity)}<br /><span className="mute">{when(a.at)}</span></span></div>)}</div></section>
