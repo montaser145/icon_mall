@@ -64,8 +64,11 @@ export function createViewer(
       if (
         x < width ||
         x > w - width ||
-        y < 23 ||
-        y > h - 77 ||
+        y < 24 ||
+        (y < 87 && (x - width < 144 || x + width > w - 75)) ||
+        (y > h - 125 && x - width < 76) ||
+        y > h - 24 ||
+        (y > h - 85 && x + width > w - 76) ||
         used.some(([cx, cy, r]) => Math.abs(y - cy) < 46 && Math.abs(x - cx) < width + r + 4)
       )
         continue;
@@ -134,8 +137,15 @@ export function createViewer(
         at.copy(right).multiplyScalar(center.x).addScaledVector(up, center.y);
         if (focus) at.lerp(focus.clone().add(new T.Vector3(0, level * gallery.spacing, 0)), approach);
       }
-      const half = (Math.max(width / aspect, (height * h) / (h - 61)) * 0.535) / zoom;
-      iso.setViewOffset(w, h, -pan.x, 26 - pan.y, w, h);
+      // Fit the projected building, reserving room for floating controls even on short screens.
+      const border = h < 360 && w > 310 ? 51 : 65;
+      const clearance = all && w < 500 && h > 350 ? 18 : 0;
+      const available = Math.max(h * 0.5, h - border * 2 - clearance);
+      const half = Math.max(width / (aspect * 0.935), (height * h) / available) / (2 * zoom);
+      const dx = Math.max(0, ((width * h) / (half * 2) - w) / 2);
+      const dy = Math.max(0, ((height * h) / (half * 2) - available) / 2);
+      pan.set(clamp(pan.x, -dx, dx), clamp(pan.y, -dy, dy));
+      iso.setViewOffset(w, h, -pan.x, clearance / 2 - pan.y, w, h);
       iso.left = -half * aspect;
       iso.right = half * aspect;
       iso.top = half;
@@ -150,7 +160,7 @@ export function createViewer(
       if (pin && focus) {
         const xy = m.marker.position.clone().project(iso);
         pin.style.left = clamp(((xy.x + 1) * w) / 2, pin.offsetWidth / 2, w - pin.offsetWidth / 2) + 'px';
-        pin.style.bottom = clamp(((1 + xy.y) * h) / 2 + 34, 57, h - 47) + 'px';
+        pin.style.bottom = clamp(((1 + xy.y) * h) / 2 + 28, 48, Math.max(48, h - 101)) + 'px';
       }
     }
     canvas.dataset.rendered = inside ? 'hall' : view.exterior ? 'exterior' : 'model';
@@ -179,7 +189,7 @@ export function createViewer(
       : view.exterior
         ? 0.49
         : view.level < 0
-          ? 0.56
+          ? 0.29
           : view.place
             ? -0.42
             : 0.28;
@@ -194,7 +204,7 @@ export function createViewer(
       : view.level < 0
         ? view.exterior
           ? 0.49
-          : 0.366
+          : 0.305
         : view.place
           ? 0.48
           : 0.84;
@@ -252,7 +262,7 @@ export function createViewer(
     return a
       .clone()
       .lerp(b, 0.5)
-      .sub(new T.Vector2(r.left + r.width / 2, r.top + r.height / 2 - 26));
+      .sub(new T.Vector2(r.left + r.width / 2, r.top + r.height / 2));
   }
   function down(e: PointerEvent) {
     stopApproach();

@@ -55,7 +55,7 @@ try {
             [...document.querySelectorAll('.tour-head button,.tour-levels button,.tour-find')].every(
               (el) => el.scrollWidth <= el.clientWidth + 1,
             ) &&
-            ['.tour-find', '.tour-tools', '.tour-levels', '.tour-hint'].every((sel) => {
+            ['.tour-find', '.tour-tools', '.tour-levels', '.tour-options'].every((sel) => {
               const b = document.querySelector(sel)?.getBoundingClientRect();
               return b?.width && b.y >= 0 && b.bottom <= bottom;
             })
@@ -78,7 +78,11 @@ try {
     await input.fill('KFC');
     await at('.tour-search section button').tap();
     check(await at('.tour-find').isVisible(), 'persistent search');
+    await at('.tour-options').tap();
+    await at('.tour-hint').waitFor();
     await at('.tour-modes button').nth(1).tap();
+    await at('.tour-options').tap();
+    await at('.tour-hint').waitFor();
     await at('.tour-modes button').first().tap();
     check(await at('.tour-pin').isVisible(), 'preserve selection');
     if (!(await at('.tour-pin').isVisible())) await at('.tour-levels button').last().tap();

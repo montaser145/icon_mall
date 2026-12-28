@@ -23,9 +23,11 @@ try {
     const canvas = p.locator('.tour-stage canvas');
     await p.locator('[data-rendered=model]').waitFor();
     const original = await canvas.screenshot();
+    await p.locator('.tour-options').click();
     await p.locator('.tour-modes button').nth(1).click();
     await p.locator('[data-rendered=exterior]').waitFor();
     assert.ok(!original.equals(await canvas.screenshot()), 'exterior is a separate view');
+    await p.locator('.tour-options').click();
     await p.locator('.tour-modes button').first().click();
     await p.locator('[data-rendered=model]').waitFor();
     await p.locator('.tour-find').click();
@@ -38,7 +40,7 @@ try {
     await p.locator('.tour-search section button').click();
     assert.equal(await p.locator('.tour-choices select').inputValue(), 'KFC');
     assert.equal(await p.locator('.tour-levels button').last().getAttribute('aria-pressed'), 'true');
-    await p.locator('.tour-choices button').first().click();
+    await p.locator('.floor-all').first().click();
     const box = await canvas.boundingBox();
     const x = box.x + box.width / 2,
       y = box.y + box.height / 2 - 26;
@@ -49,13 +51,13 @@ try {
     assert.ok(!original.equals(await canvas.screenshot()), 'drag rotates the model');
     const tools = p.locator('.tour-tools button');
     await tools.nth(2).click();
-    await tools.nth(3).click();
+    await p.locator('[data-action=in]').click();
     assert.ok(!original.equals(await canvas.screenshot()), 'zoom changes the model');
     await tools.nth(2).click();
     await p.mouse.click(x, y);
     const levels = p.locator('.tour-levels button');
     await p.locator('.tour-levels button[aria-pressed=true]').waitFor();
-    await p.locator('.tour-choices button').first().click();
+    await p.locator('.floor-all').first().click();
     let count = 0;
     for (let i = 0; i < 6; i++) {
       await levels.nth(i).click();
@@ -88,6 +90,7 @@ try {
         [],
       );
     await check();
+    await p.locator('.tour-options').click();
     await p.locator('.tour-modes button').last().click();
     await p.locator('[data-rendered=hall]').waitFor();
     let last = await canvas.screenshot();

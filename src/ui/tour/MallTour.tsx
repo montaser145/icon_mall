@@ -1,3 +1,7 @@
+import { setSession } from '../../data/store';
+import { Logo } from '../art';
+import { MapIcon } from './MapIcon';
+import { SheetGrip } from './SheetGrip';
 import { FindPlace } from './FindPlace';
 import { useEffect, useRef, useState } from 'react';
 import { getLang, n, t } from '../../i18n';
@@ -14,7 +18,7 @@ import './tour.css';
 const initial: View = { level: -1, inside: false, place: '' };
 type Screen = View & { flat?: boolean; routing?: boolean; query?: string };
 export default function MallTour({ id = '', exit }: { id?: string; exit?: () => void }) {
-  const { db, stores, offers, now } = useV();
+  const { db, stores, offers, now, mall } = useV();
   const floors =
     getLang() === 'en'
       ? ['Ground', 'First', 'Second', 'Third', 'Fourth', 'Fifth']
@@ -34,7 +38,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
   const previousMode = useRef({ inside: false, exterior: false });
   const [error, setError] = useState(false),
     [full, setFull] = useState(false),
-    [fold, setFold] = useState(false);
+    [listOpen, setListOpen] = useState(false);
   const { inside, exterior } = screen;
   const level = error ? Math.max(0, screen.level) : screen.level;
   const current = destinations.find((d) => d.level === level && d.place === screen.place);
@@ -52,6 +56,8 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
     const rank = (v: Screen) => (v.routing ? 3 : v.place ? 2 : v.level >= 0 ? 1 : 0);
     if (rank(next) > rank(screen)) save(next);
     else history.replaceState({ ...history.state, mallScreen: next }, '');
+    setListOpen(false);
+    if (next.place || next.routing) setFull(false);
     setScreen(next);
   }
   function choose(level: number, place: string, stayFlat = false) {
@@ -74,13 +80,16 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
     return () => window.removeEventListener('popstate', pop);
   }, [id, fromLink]);
   useEffect(() => {
-    if (!full) return;
+    if (!full && !listOpen) return;
     function key(e: KeyboardEvent) {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setFull(false);
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
+        setFull(false);
+        setListOpen(false);
+      }
     }
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
-  }, [full]);
+  }, [full, listOpen]);
   useEffect(() => {
     if (error || !canvas.current || !labels.current) return;
     try {
@@ -104,60 +113,71 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
   }, [level, place, inside, exterior, flat, error]);
   const label = level < 0 ? t('كل الطوابق', 'All floors') : t('الطابق ' + floors[level], floors[level] + ' floor');
   const mode = exterior ? t('الواجهة', 'Exterior') : inside ? t('البهو', 'Atrium') : t('المجسّم', 'Model');
-  const tools = [
-    ['left', '↶', t('تدوير لليسار', 'Rotate left')],
-    ['out', '−', t('إبعاد', 'Zoom out')],
-    ['reset', '⟲', t('إعادة ضبط الكاميرا', 'Reset camera')],
-    ['in', '+', t('تقريب', 'Zoom in')],
-    ['right', '↷', t('تدوير لليمين', 'Rotate right')],
-    ['top', '▤', t('من الأعلى', 'Top view')],
-  ];
+  const options = useRef<HTMLDialogElement>(null);
   const expand = full ? t('إنهاء ملء الشاشة', 'Exit full screen') : t('ملء الشاشة', 'Full screen');
   const buttons = [t('المجسّم', 'Model'), t('الواجهة', 'Exterior'), t('داخل المول', 'Atrium')];
   const active = flat ? -1 : exterior ? 1 : inside ? 2 : 0;
-  const showPlan = () =>
-    move({ ...screen, inside: false, exterior: false, flat: true, routing: false, level: Math.max(level, 0) });
+  const toDirectory = () => go('v-stores');
+  const backStep = () => {
+    if (full) setFull(false);
+    else if (listOpen) setListOpen(false);
+    else if (history.state?.depth && !inside && !exterior && (place || (level >= 0 && !error))) history.back();
+    else if (routing) move({ ...screen, routing: false });
+    else if (place) choose(level, '', true);
+    else if (inside || exterior) move({ ...initial, level });
+    else if (level >= 0 && !error) move(initial);
+    else if (!history.state?.depth && exit) exit();
+    else toDirectory();
+  };
+  const setMode = (index: number) => {
+    options.current?.close();
+    move({ level, place, inside: index === 2, exterior: index === 1 });
+  };
+  const toggleMap = () => {
+    if (error) {
+      setError(false);
+      move({ ...screen, ...previousMode.current, flat: false, routing: false });
+      return;
+    }
+    if (flat) move({ level, place, inside: false });
+    else move({ ...screen, inside: false, exterior: false, flat: true, routing: false, level: Math.max(level, 0) });
+  };
+  const allPlaces = level < 0 || (error && screen.level < 0 && listOpen);
+  const list = destinations.filter((d) => allPlaces || d.level === level);
+  const all = () => {
+    move({ ...initial, inside: inside && !flat, flat: error });
+    if (error) setListOpen(true);
+  };
+  const zoomTools = [
+    ['in', t('تقريب', 'Zoom in')],
+    ['out', t('إبعاد', 'Zoom out')],
+    ['reset', t('إعادة ضبط الكاميرا', 'Reset camera')],
+  ] as const;
   return (
     <section
-      className={'mall-tour' + (full ? ' expanded' : '') + (fold ? ' folded' : '') + (flat ? ' flat' : '')}
-      aria-label={t('جولة آيكون مول', 'Icon Mall tour')}
+      className={
+        'mall-tour' +
+        (full ? ' expanded' : '') +
+        (flat ? ' flat' : '') +
+        (place ? ' has-place' : '') +
+        (listOpen ? ' list-open' : '')
+      }
+      aria-label={t('خريطة آيكون مول', 'Icon Mall map')}
     >
-      <div className="tour-head">
-        <div className="tour-modes">
-          {buttons.map((name, i) => (
-            <button
-              key={i}
-              disabled={error}
-              aria-pressed={active === i}
-              onClick={() => {
-                if (active !== i) move({ place, level, inside: i === 2, exterior: i === 1 });
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-        <button
-          className="map-toggle"
-          onClick={flat ? () => move({ level, place, inside: false }) : showPlan}
-          disabled={error}
-          aria-pressed={flat}
-        >
-          {flat && !error ? '3D' : '2D'}
+      <header className="tour-head">
+        <button className="tour-back" aria-label={t('رجوع', 'Back')} onClick={backStep}>
+          <MapIcon name="back" size={26} />
         </button>
+        <h1>{t('خريطة المول', 'Mall map')}</h1>
         <button
-          className="tour-full"
-          aria-label={expand}
-          title={expand}
-          aria-pressed={full}
-          onClick={() => {
-            setFull(!full);
-            setFold(innerWidth < 342);
-          }}
+          className="tour-brand"
+          dir="ltr"
+          aria-label={t('ICON AI · الرئيسية', 'ICON AI · Home')}
+          onClick={() => go('v-home')}
         >
-          {full ? '×' : '⛶'}
+          ICON AI <Logo s={27} eye="#fff8f1" />
         </button>
-      </div>
+      </header>
       <div className="tour-command">
         <FindPlace
           mapResults={(level, query) => move({ ...initial, level, flat: true, query })}
@@ -165,183 +185,283 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
           destinations={destinations}
           choose={choose}
         />
-        <span className="tour-hint">
-          {flat
-            ? routing
-              ? t('مسار تجريبي', 'Demo route')
-              : t('اختر وجهتك', 'Pick a place')
-            : t('اسحب للتدوير · قرّب بإصبعين', 'Drag to rotate · Pinch to zoom')}
-        </span>
-      </div>
-      {error && (
-        <div className="tour-error" role="status">
-          <span>{t('نعرض المخطط لتعذّر تشغيل 3D', '3D unavailable · Showing map')}</span>
-          <button
-            onClick={() => {
-              setError(false);
-              move({ ...screen, ...previousMode.current, flat: false, routing: false });
-            }}
-          >
-            {t('حاول ثانية', 'Retry')}
-          </button>
-        </div>
-      )}
-      {!error && (
-        <div className="tour-stage" hidden={flat}>
-          <canvas ref={canvas} role="img" aria-label={[mode, label, !inside && title].filter(Boolean).join(' · ')} />
-          <div ref={labels} className="tour-labels">
-            {level >= 0 &&
-              !inside &&
-              !exterior &&
-              !place &&
-              destinations
-                .filter((d) => d.level === level)
-                .map((d) => (
-                  <button key={d.place} data-key={d.place} dir="auto" hidden onClick={() => choose(level, d.place)}>
-                    {d.title}
-                  </button>
-                ))}
-          </div>
-          {place && !inside && !exterior && (
-            <button
-              className="tour-pin"
-              dir="auto"
-              onClick={() => choose(level, '')}
-              aria-label={t('إلغاء اختيار ', 'Clear selection ') + title}
-            >
-              {title} ×
-            </button>
-          )}
-          <div className="tour-tools" dir="ltr">
-            {tools.map(([a, s, name]) =>
-              a === 'top' && inside ? null : (
-                <button key={a} data-action={a} aria-label={name} title={name} onClick={() => api.current?.act(a)}>
-                  {s}
-                </button>
-              ),
-            )}
-          </div>
-        </div>
-      )}
-      {flat && (
-        <TourMap
-          key={place + String(routing)}
-          level={Math.max(0, level)}
-          place={place}
-          destinations={destinations}
-          floors={floors}
-          query={screen.query}
-          routing={routing}
-          choose={(l, p) => choose(l, p, true)}
-        />
-      )}
-      <div className="tour-rail">
-        <button className="fold" aria-expanded={!fold} onClick={() => setFold(!fold)}>
-          {fold ? t('الطوابق', 'Floors') : t('إخفاء', 'Hide')}
+        <button
+          className="tour-options"
+          aria-haspopup="dialog"
+          aria-label={t('خيارات الخريطة', 'Map options')}
+          onClick={() => options.current?.showModal()}
+        >
+          <MapIcon name="settings" size={24} />
         </button>
-        <div className="tour-levels" role="group" aria-label={t('اختر طابقاً', 'Choose a floor')}>
-          {floors.map((name, i) => (
-            <button
-              key={i}
-              aria-pressed={level === i}
-              onClick={() =>
-                move({ inside: inside && !flat, flat, query: screen.query, level: level === i && !flat ? -1 : i, place: '' })
-              }
-            >
+      </div>
+      <dialog ref={options} className="tour-settings" aria-label={t('خيارات الخريطة', 'Map options')}>
+        <header>
+          <h2>{t('خيارات الخريطة', 'Map options')}</h2>
+          <button aria-label={t('إغلاق', 'Close')} onClick={() => options.current?.close()}>
+            <MapIcon name="close" />
+          </button>
+        </header>
+        <div className="tour-modes">
+          {buttons.map((name, i) => (
+            <button key={i} disabled={error} aria-pressed={active === i} onClick={() => setMode(i)}>
               {name}
             </button>
           ))}
         </div>
-      </div>
-      <div className="tour-detail">
-        <div className="tour-choices" aria-live="polite">
-          {level >= 0 && (
-            <>
-              {!error && (
-                <button onClick={() => move({ ...initial, inside: inside && !flat })}>
-                  {t('كل الطوابق', 'All floors')}
-                </button>
+        {!flat && (
+          <>
+            <div className="camera-actions">
+              {(
+                [
+                  ['left', t('تدوير لليسار', 'Rotate left')],
+                  ['right', t('تدوير لليمين', 'Rotate right')],
+                  ['top', t('من الأعلى', 'Top view')],
+                ] as const
+              ).map(([a, name]) =>
+                a === 'top' && inside ? null : (
+                  <button
+                    key={a}
+                    data-action={a}
+                    onClick={() => {
+                      options.current?.close();
+                      api.current?.act(a);
+                    }}
+                  >
+                    {name}
+                  </button>
+                ),
               )}
-              {!inside || flat ? (
-                <select
-                  aria-label={t('المحلات والمعالم', 'Stores and landmarks')}
-                  dir="auto"
-                  value={place}
-                  onChange={(e) => choose(level, e.target.value, true)}
-                >
-                  <option value="">{t('اختر وجهتك', 'Pick a place')}</option>
-                  {places[level].map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                  {tenants
-                    .filter((d) => d.level === level)
-                    .map((d) => (
-                      <option key={d.place} value={d.place}>
-                        {d.title}
-                      </option>
-                    ))}
-                </select>
-              ) : (
-                <button onClick={() => choose(level, place)}>{t('محلات الطابق', 'Floor stores')}</button>
+            </div>
+            <p className="tour-hint">
+              {t(
+                'اسحب للتدوير، واستخدم إصبعين للتقريب أو التحريك.',
+                'Drag to rotate. Pinch or slide two fingers to zoom or pan.',
               )}
-            </>
-          )}
-        </div>
-        {place && (
-          <section className="tour-card">
-            <header>
-              <strong>
-                <bdi>{title}</bdi>
-              </strong>
-              <span>{label}</span>
-            </header>
-            <div>
+            </p>
+          </>
+        )}
+        {mall.langs.includes('en') && mall.flags.english && (
+          <button
+            className="map-language"
+            onClick={() => {
+              options.current?.close();
+              setSession({ lang: getLang() === 'ar' ? 'en' : 'ar' });
+            }}
+          >
+            {t('English', 'العربية')}
+          </button>
+        )}
+        <p>{t('مجسّم ومسارات تجريبية حسب المخططات المتاحة.', 'Illustrative model and routes based on available plans.')}</p>
+      </dialog>
+      <div className={'tour-scene' + (inside && !flat ? ' in-hall' : '')}>
+        <div className="scene-bar">
+          <div className="tour-switch" dir="ltr">
+            {['3D', '2D'].map((name, i) => (
               <button
-                className="route-action"
-                onClick={() => move({ level, place, inside: false, flat: true, routing: !routing })}
-              >
-                {routing ? t('إنهاء المسار', 'End route') : t('كيف أوصل؟', 'Directions')}
-              </button>
-              <button
+                key={name}
+                className={flat === (i === 0) ? 'map-toggle' : undefined}
+                aria-pressed={flat === (i === 1)}
                 onClick={() => {
-                  setFull(false);
-                  share(title, tourLink(level, place));
+                  if (flat === (i === 0)) toggleMap();
                 }}
               >
-                {t('شارك الموقع', 'Share location')}
+                {name}
               </button>
-            </div>
-            {tenant && pro && (
-              <div className="tour-profile">
-                <p>
-                  {isOpen(tenant, now) ? t('مفتوح الآن', 'Open now') : t('مغلق الآن', 'Closed now')} ·{' '}
-                  <bdi>
-                    {tenant.hours.open}–{tenant.hours.close}
-                  </bdi>{' '}
-                  · {t('الجمعة', 'Fri')}{' '}
-                  <bdi>
-                    {tenant.hours.friOpen}–{tenant.hours.friClose}
-                  </bdi>
-                </p>
-                {offers
-                  .filter((o) => o.storeId === tenant.id)
-                  .map((o) => (
-                    <button key={o.id} onClick={() => go('v-offer-' + o.id)}>
-                      {n(o.title)}
-                    </button>
-                  ))}
-                <button onClick={() => go('v-store-' + tenant.id)}>{t('صفحة المحل', 'Store page')}</button>
-              </div>
-            )}
-          </section>
-        )}
-        <div className="tour-foot">
-          <small>{t('تصوّر تقريبي حسب المخططات المتاحة', 'Illustrative model based on available plans')}</small>
-          {exit && (
-            <button onClick={() => (history.state?.depth ? go('v-stores') : exit())}>
-              {t('رجوع للدليل', 'Back to directory')}
+            ))}
+          </div>
+          {!flat && (inside || exterior) && (
+            <button className="mode-name" onClick={() => setMode(0)}>
+              {mode}
+              <MapIcon name="close" size={16} />
             </button>
           )}
+          <button
+            className="tour-full"
+            aria-label={expand}
+            title={expand}
+            aria-pressed={full}
+            onClick={() => {
+              setFull(!full);
+              setListOpen(false);
+            }}
+          >
+            <MapIcon name={full ? 'contract' : 'expand'} size={24} />
+          </button>
+        </div>
+        {error && (
+          <div className="tour-error" role="status">
+            <span>{t('المخطط متاح، وتعذّر عرض 3D', '3D unavailable · Showing map')}</span>
+            <button onClick={toggleMap}>{t('حاول ثانية', 'Retry')}</button>
+          </div>
+        )}
+        {!error && (
+          <div className="tour-stage" hidden={flat}>
+            <canvas ref={canvas} role="img" aria-label={[mode, label, !inside && title].filter(Boolean).join(' · ')} />
+            <div ref={labels} className="tour-labels">
+              {level >= 0 &&
+                !inside &&
+                !exterior &&
+                !place &&
+                destinations
+                  .filter((d) => d.level === level)
+                  .map((d) => (
+                    <button key={d.place} data-key={d.place} dir="auto" hidden onClick={() => choose(level, d.place)}>
+                      {d.title}
+                    </button>
+                  ))}
+            </div>
+            {place && !inside && !exterior && (
+              <button
+                className="tour-pin"
+                dir="auto"
+                onClick={() => choose(level, '')}
+                aria-label={t('إلغاء اختيار ', 'Clear selection ') + title}
+              >
+                {title} ×
+              </button>
+            )}
+            <div className="tour-tools" dir="ltr">
+              {zoomTools.map(([a, name]) => (
+                <button key={a} data-action={a} aria-label={name} title={name} onClick={() => api.current?.act(a)}>
+                  <MapIcon name={a} size={a === 'reset' ? 24 : 21} />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {flat && (
+          <TourMap
+            key={place + String(routing)}
+            level={Math.max(level, 0)}
+            place={place}
+            destinations={destinations}
+            floors={floors}
+            query={screen.query}
+            routing={routing}
+            choose={(l, p) => choose(l, p, true)}
+          />
+        )}
+      </div>
+      <div className="tour-sheet" hidden={full}>
+        <SheetGrip open={listOpen} change={setListOpen} />
+        <div className="floor-row" role="group" aria-label={t('اختر الطابق', 'Choose a floor')}>
+          <button className="floor-all" aria-pressed={allPlaces} onClick={all}>
+            {t('الكل', 'All')}
+          </button>
+          <div className="tour-levels">
+            {floors.map((name, i) => (
+              <button
+                key={i}
+                aria-label={(i || 'G') + ' · ' + name}
+                title={name}
+                aria-pressed={level === i && !allPlaces}
+                onClick={() =>
+                  move({
+                    inside: inside && !flat,
+                    flat,
+                    query: screen.query,
+                    level: level === i && !flat ? -1 : i,
+                    place: '',
+                  })
+                }
+              >
+                {i || 'G'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div id="tour-floor-list" className="sheet-list" hidden={!listOpen}>
+          {listOpen &&
+            list.map((d) => (
+              <button key={d.level + d.place} onClick={() => choose(d.level, d.place, true)}>
+                <bdi>{d.title}</bdi>
+                <span>{floors[d.level]}</span>
+              </button>
+            ))}
+        </div>
+        <div className="tour-detail" hidden={listOpen}>
+          <div className="tour-choices" aria-live="polite">
+            {level >= 0 && (
+              <>
+                {!inside || flat ? (
+                  <select
+                    aria-label={t('المحلات والمعالم', 'Stores and landmarks')}
+                    dir="auto"
+                    value={place}
+                    onChange={(e) => choose(level, e.target.value, true)}
+                  >
+                    <option value="">{t('اختر وجهتك', 'Pick a place')}</option>
+                    {places[level].map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                    {tenants
+                      .filter((d) => d.level === level)
+                      .map((d) => (
+                        <option key={d.place} value={d.place}>
+                          {d.title}
+                        </option>
+                      ))}
+                  </select>
+                ) : (
+                  <button onClick={() => choose(level, place)}>{t('محلات الطابق', 'Floor stores')}</button>
+                )}
+              </>
+            )}
+          </div>
+          {place && (
+            <section className="tour-card">
+              <header>
+                <strong>
+                  <bdi>{title}</bdi>
+                </strong>
+                <span>{label}</span>
+              </header>
+              <div>
+                <button
+                  className="route-action"
+                  onClick={() => move({ level, place, inside: false, flat: true, routing: !routing })}
+                >
+                  {routing ? t('إنهاء المسار', 'End route') : t('كيف أوصل؟', 'Directions')}
+                </button>
+                <button
+                  onClick={() => {
+                    setFull(false);
+                    share(title, tourLink(level, place));
+                  }}
+                >
+                  {t('شارك الموقع', 'Share location')}
+                </button>
+              </div>
+              {tenant && pro && (
+                <div className="tour-profile">
+                  <p>
+                    {isOpen(tenant, now) ? t('مفتوح الآن', 'Open now') : t('مغلق الآن', 'Closed now')} ·{' '}
+                    <bdi>
+                      {tenant.hours.open}–{tenant.hours.close}
+                    </bdi>{' '}
+                    · {t('الجمعة', 'Fri')}{' '}
+                    <bdi>
+                      {tenant.hours.friOpen}–{tenant.hours.friClose}
+                    </bdi>
+                  </p>
+                  {offers
+                    .filter((o) => o.storeId === tenant.id)
+                    .map((o) => (
+                      <button key={o.id} onClick={() => go('v-offer-' + o.id)}>
+                        {n(o.title)}
+                      </button>
+                    ))}
+                  <button onClick={() => go('v-store-' + tenant.id)}>{t('صفحة المحل', 'Store page')}</button>
+                </div>
+              )}
+            </section>
+          )}
+          <div className="tour-foot">
+            <button onClick={toDirectory}>
+              <MapIcon name="store" size={23} />
+              {t('تصفّح دليل المحلات', 'Browse store directory')}
+            </button>
+          </div>
         </div>
       </div>
     </section>

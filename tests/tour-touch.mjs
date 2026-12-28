@@ -68,9 +68,9 @@ try {
     );
   await axe();
   await tap('.map-toggle');
-  await tap('.tour-choices button');
+  await tap('.floor-all');
   await tap('.tour-full');
-  await tap('.fold');
+  await at('.tour-sheet').waitFor({state:'hidden'});
   assert.equal(await at('.vn').isVisible(), false);
   const c = await p.context().newCDPSession(p);
   const touch = (type, coords) =>
@@ -112,19 +112,23 @@ try {
   }
   await changed('double tap');
   assert.equal(await at('.tour-choices select').count(), 0);
+  await tap('.tour-full');
+  await tap('.tour-options');
+  previous = await snap();
   await tap('[data-action=top]');
   await changed('top');
   await tap('[data-action=reset]');
   await changed('reset');
-  await tap('.tour-full');
-  assert.equal(await at('.vn').isVisible(), true);
+  assert.equal(await at('.vn').isVisible(), false);
+  assert.equal(await at('.tour-sheet').isVisible(), true);
   await p.setViewportSize({ width: 320, height: 568 });
-  await pause();
+  previous = await snap();
   await touch('touchStart', [[140, 330]]);
   for (let k = 1; k <= 5; k++) await touch('touchMove', [[140, 330 - 24 * k]]);
   await touch('touchEnd', []);
   await pause();
-  assert.ok(await p.evaluate(() => window.scrollY > 0), 'page should scroll from canvas');
+  await changed('vertical tilt');
+  assert.equal(await p.evaluate(() => window.scrollY), 0, 'immersive map stays put');
   await p.goto(URL0 + '#v-tour-s11');
   await at('.tour-card').waitFor();
   assert.equal(await at('.tour-profile').count(), 0);

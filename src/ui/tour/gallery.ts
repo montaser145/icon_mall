@@ -63,8 +63,8 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
   }
   function rail(a: T.Vector2, b: T.Vector2, y: number) {
     const pos = (v: T.Vector2, h: number): Point => [v.x, y + h, v.y];
-    quad(pos(a, 0), pos(a, 1.4), pos(b, 1.4), pos(b, 0), '#6dbfc9');
-    rod(pos(a, 1.4), pos(b, 1.4), 0.074, '#804337');
+    quad(pos(a, 0), pos(a, 1.4), pos(b, 1.4), pos(b, 0), '#4faaa7');
+    rod(pos(a, 1.4), pos(b, 1.4), 0.074, '#966042');
     const bays = Math.ceil(a.distanceTo(b) / 2.6);
     for (let i = 0; i < bays; i++) {
       const v = a.clone().lerp(b, i / bays);
@@ -121,13 +121,13 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
       block(5, 3.21, 12.58, 9, 0.38, 3.65, '#6ba4a3');
       sign(5, 3.62, 14.4, 9.2, 1.58);
     }
-    slab(base, -1.22, 0.3, wine);
+    slab(base, -1.22, 0.3, '#ae7151');
     slab(base, -0.92, 0.89, cream);
     face(base, 0, white, true);
     base.forEach((a, i) => {
       const b = base[(i + 1) % base.length];
       if (a.distanceTo(b) < 0.3) return;
-      rod([a.x, -0.65, a.y], [b.x, -0.65, b.y], 0.063, '#ffd89c', 'light');
+      rod([a.x, -0.65, a.y], [b.x, -0.65, b.y], 0.087, '#ffdc9c', 'light');
       if (k || a.x < 0 || a.x > 10) rail(a, b, 0);
     });
     const footprints: Polygon[] = [];
@@ -284,9 +284,9 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
         b = arch(i + 1, j),
         c = arch(i + 1, j + 1),
         d = arch(i, j + 1);
-      quad(a, b, c, d, '#57aabc');
-      rod(a, b, 0.062, cream);
-      rod(a, d, 0.062, cream);
+      quad(a, b, c, d, '#539caa');
+      rod(a, b, 0.076, '#eff8ef');
+      rod(a, d, 0.076, '#eff8ef');
       rod((i + j) % 2 ? a : b, (i + j) % 2 ? c : d, 0.055, white);
       if (j === 7) rod(c, d, 0.1, cream);
       if (i === 11) rod(b, c, 0.1, cream);

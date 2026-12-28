@@ -26,7 +26,15 @@ export function buildMall() {
     stone: new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.68, side }),
     window: new T.MeshBasicMaterial({ map: atlas, vertexColors: true, side }),
     light: new T.MeshBasicMaterial({ vertexColors: true, side }),
-    glass: new T.MeshBasicMaterial({ transparent: true, opacity: 0.43, depthWrite: false, vertexColors: true, side }),
+    glass: new T.MeshPhongMaterial({
+      transparent: true,
+      opacity: 0.52,
+      specular: '#fff3da',
+      shininess: 42,
+      depthWrite: false,
+      vertexColors: true,
+      side,
+    }),
     tile: new T.MeshStandardMaterial({ map: tile, roughness: 0.42, vertexColors: true, side }),
     shade: new T.MeshBasicMaterial({ map: soft, vertexColors: true, transparent: true, depthWrite: false, opacity: 0.43 }),
   };
@@ -573,9 +581,11 @@ export function buildMall() {
   marker.add(new T.Mesh(new T.SphereGeometry(0.48, 22, 16).translate(0, 1.67, 0), tag));
   marker.add(new T.Mesh(new T.TorusGeometry(0.84, 0.085, 10, 32).rotateX(Math.PI / 2).translate(0, 0.17, 0), tag));
   scene.add(marker);
-  const sun = new T.DirectionalLight('#fff5e4', 1.92);
+  const sun = new T.DirectionalLight('#fff2d9', 2.12);
   sun.position.set(-28, 43, 35);
-  scene.add(sun, new T.HemisphereLight('#fffaff', '#ffdcc2', 1.92));
+  const rim = new T.DirectionalLight('#fff2de', 0.56);
+  rim.position.set(26, 19, -35);
+  scene.add(sun, rim, new T.HemisphereLight('#fffbf6', '#ffd4ad', 1.66));
   return {
     scene,
     levels,
