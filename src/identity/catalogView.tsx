@@ -35,6 +35,7 @@ export type Item = {
   units: number | null;
   productName?: Label;
   approvedProductName?: Label;
+  priceChanged?: boolean;
   pub: string;
   state: string;
   storeName: string;
@@ -120,6 +121,11 @@ export function Details({
           {d.beforeMinor && d.type !== 'bogo' && <del>{money(d.beforeMinor)} ₪</del>}{' '}
           <b>{money(d.priceMinor)} ₪</b>
         </div>
+      )}
+      {staff && d.type && d.type !== 'bogo' && !d.productId && (
+        <small>
+          {t('السعر الأصلي أدخله المحل وغير مرتبط بمنتج معتمد.', 'The regular price was typed by the store, not taken from an approved product.')}
+        </small>
       )}
       {d.desc && <p dir="auto">{d.desc}</p>}
       {d.phone && (

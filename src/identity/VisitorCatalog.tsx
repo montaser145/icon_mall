@@ -33,10 +33,12 @@ export default function VisitorCatalog({
   });
   if (!stack.length) query.delete('after');
   const url = base + '/catalog?' + query;
-  const [result, set] = useState<{ url: string; page?: Page; error?: string }>();
-  const view = result?.url === url ? result : undefined;
+  const [result, set] = useState<{ url: string; page: Page }>();
+  const [failure, fail] = useState('');
+  const page = result?.url === url ? result.page : undefined;
   useEffect(() => {
     let controller: AbortController | undefined, timer: number;
+    let ends = Infinity;
     function update(clear = false) {
       window.clearTimeout(timer);
       controller?.abort();
@@ -49,17 +51,24 @@ export default function VisitorCatalog({
         .then((page) => {
           if (signal.aborted) return;
           const due = page.nextAt === null ? Infinity : page.nextAt - page.asOf - (performance.now() - start);
+          fail('');
+          ends = performance.now() + due;
           if (due > 0) set({ url, page });
           else set(undefined);
-          timer = window.setTimeout(() => update(due <= 15000), Math.max(75, Math.min(15000, due + 10)));
+          timer = window.setTimeout(() => update(due <= 60000), Math.max(75, Math.min(60000, due + 10)));
         })
         .catch((e) => {
           if (signal.aborted) return;
           if (e instanceof ApiFault && e.status === 401) expired();
-          else set({ url, error: errorText(e) });
+          else {
+            // Keep what is on screen through a dropped connection, but never past the end of an offer.
+            fail(errorText(e));
+            const left = ends - performance.now();
+            timer = window.setTimeout(() => update(left <= 15000), Math.max(1000, Math.min(15000, left)));
+          }
         });
     }
-    const resume = () => update(true);
+    const resume = () => update(performance.now() >= ends);
     update();
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('focus', resume);
@@ -72,7 +81,6 @@ export default function VisitorCatalog({
       window.removeEventListener('pageshow', resume);
     };
   }, [url, version, expired]);
-  const page = view?.page;
   return (
     <section className="catalog">
       <h1>{t('المنتجات والعروض', 'Products & offers')}</h1>
@@ -116,15 +124,16 @@ export default function VisitorCatalog({
           </button>
         ))}
       </div>
-      {view?.error ? (
+      {failure && (
         <div role="alert">
-          {view.error}{' '}
+          {failure}{' '}
           <button className="btn" onClick={() => reload((v) => v + 1)}>
             {t('إعادة المحاولة', 'Retry')}
           </button>
         </div>
-      ) : !page ? (
-        <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>
+      )}
+      {!page ? (
+        !failure && <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>
       ) : (
         <>
           {!page.items.length && (
