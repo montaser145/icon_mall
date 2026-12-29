@@ -201,7 +201,11 @@ export function answer(db: DB, a: Ask, now: number): Answer {
     return onlyOffers && !terms.length;
   });
   if (wanted !== undefined) hits = hits.filter(h => floors.some(f => f.id === h.store.floorId && f.level === wanted));
-  if (people && people > 1) hits = hits.filter(({card})=>{
+  const drinks=people&&people>1&&/قهو|coffee|لاتيه|latte/.test(topic)?people:0;
+  if(drinks) {
+    // Compare full group totals to the budget. Keep card quotes at their displayed unit prices.
+    hits=hits.filter(h=>h.card.kind==='product').map(h=>({...h,price:Math.round(h.price*drinks*100)/100}));
+  } else if (people && people > 1) hits = hits.filter(({card})=>{
     const id=card.kind==='offer'?offers.find(o=>o.id===card.id)?.productId:card.id;
     return (db.products.find(p=>p.id===id)?.serves??0)>=people;
   });
@@ -215,7 +219,7 @@ export function answer(db: DB, a: Ask, now: number): Answer {
   hits.sort((x, y) => (near ? dist(x.store) - dist(y.store) : 0) || (cheap ? x.price - y.price : 0) || y.score - x.score || (cfg.preferNear && known ? dist(x.store) - dist(y.store) : 0) || (cfg.fairRotation ? x.shown - y.shown : 0) || x.price - y.price);
   // خانة واحدة ممولة، من بين المؤهل للسؤال نفسه فقط، وبالدور
   const camp = near || cheap ? undefined : nextCampaign(db, liveCampaigns(db, mallId, now).filter((c) => hits.some((h) => h.card.id === c.offerId)), day);
-  let cards = hits.map(h=>({...h.card,quoted:h.price}));
+  let cards = hits.map(h=>({...h.card,quoted:drinks?db.products.find(p=>p.id===h.card.id)!.price:h.price}));
   if (camp) cards = [{ kind: 'offer', id: camp.offerId, quoted:hits.find(h=>h.card.id===camp.offerId)!.price, sponsored: true }, ...cards.filter((c) => c.id !== camp.offerId)];
   cards = cards.slice(0, cfg.max);
   if (cards.length) {
@@ -223,12 +227,13 @@ export function answer(db: DB, a: Ask, now: number): Answer {
     ctx.focus = cards.length===1 ? 0 : undefined;
     const k = cards.length, best = bestDiscount(cards.map((c) => db.offers.find((o) => o.id === c.id)).filter((o) => !!o)), nAr = k === 1 ? 'خيارًا واحدًا' : k === 2 ? 'خيارين' : `${k} خيارات`, bAr = budget ? `، ضمن ${budget} شيكل` : '', bEn = budget ? ` within ₪${budget}` : '', tail = best ? L(` أعلى خصم أمامك ${best}%.`, ` Best discount here is ${best}%.`) : '';
     const place = near && from ? (known ? L(` رتبتها من الأقرب إلى ${N(from.label)}.`, ` Sorted by distance from ${N(from.label)}.`) : L(` حسبتها من ${N(from.label)}. حدد مكانك لترتيب أدق.`, ` Measured from ${N(from.label)}. Set your location for a better order.`)) : tail;
-    return out({ text: say(`لقيت لك ${nAr}${bAr}.${place}`, `وجدت ${nAr}${bAr}.${place}`, `${nAr}${bAr}.${near ? place : ''}`, `I found ${k} option${k > 1 ? 's' : ''}${bEn}.${place}`), eligibleStores:[...new Set(hits.map(h=>h.store.id))], cards, chips: [L('في أرخص؟', 'Anything cheaper?'), L('شو في غيره؟', 'What else?'), L('الأقرب لي', 'Nearest to me')], ctx, catId: cat?.id ?? hits[0].store.catId, needLoc: near && !known, campaignId: camp && cards[0].id === camp.offerId ? camp.id : null, source: 'recommendation' });
+    const group=drinks?L(' · مجموع '+drinks+' مشروبات ابتداءً من ',' · Total for '+drinks+' drinks from ')+'₪'+Math.min(...hits.slice(0,k).map(h=>h.price)):'';
+    return out({ text: say(`لقيت لك ${nAr}${bAr}.${place}`, `وجدت ${nAr}${bAr}.${place}`, `${nAr}${bAr}.${near ? place : ''}`, `I found ${k} option${k > 1 ? 's' : ''}${bEn}.${place}`)+group, eligibleStores:[...new Set(hits.map(h=>h.store.id))], cards, chips: [L('في أرخص؟', 'Anything cheaper?'), L('شو في غيره؟', 'What else?'), L('الأقرب لي', 'Nearest to me')], ctx, catId: cat?.id ?? hits[0].store.catId, needLoc: near && !known, campaignId: camp && cards[0].id === camp.offerId ? camp.id : null, source: 'recommendation' });
   }
   // لا نخترع: نقول الأرخص الموجود، أو نعرض الدليل بلا أسعار
   if (pool.length && budget) { const min = Math.min(...pool.map((h) => h.price)); if (min > budget || (strict && min===budget)) return out({ text: strict && min===budget ? L(`أقل سعر متاح ${min} شيكل، وهو يساوي الحد اللي طلبت أقل منه.`,`The lowest price is ₪${min}, exactly your excluded limit.`) : say(`ما في إشي ضمن ${budget} شيكل. الأرخص المتوفر بـ${min} شيكل.`, `لا يوجد خيار ضمن ${budget} شيكل. الأقل سعرًا ${min} شيكل.`, `الأرخص ${min} شيكل.`, `Nothing within ₪${budget}. The cheapest available is ₪${min}.`), minimum: min, source: 'budget', ctx, catId: cat?.id ?? null, miss: true, browse: true }); }
   if(people && people>1 && !pool.length) return out({
-    text:L('ما لقيت وجبة مؤكدة لهذا العدد. جرّب تعديل العدد أو الطابق.','No meal with confirmed servings for this group. Try changing the size or floor.'),
+    text:drinks?L('ما لقيت مشروبات متاحة للعدد المطلوب.','No drinks available for this group.'):L('ما لقيت وجبة مؤكدة لهذا العدد. جرّب تعديل العدد أو الطابق.','No meal with confirmed servings for this group. Try changing the size or floor.'),
     ctx,miss:true,browse:true,source:'none',
   });
   if (cat || onlyOffers || (previous && !terms.length)) return out({

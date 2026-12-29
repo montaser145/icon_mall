@@ -61,14 +61,14 @@ export const shop = {
       if (!p.name.ar.trim()) fail('اكتب اسم المحل', 'Enter the store name');
       const patch = Object.fromEntries(Object.entries(p).filter(([k, v]) => k !== 'phone' && !same((s as unknown as Record<string, unknown>)[k], v)));
       const has = Object.keys(patch).length > 0;
-      t.set('stores', s.id, { phone: p.phone, ...(has ? { patch } : {}) });
+      t.set('stores', s.id, { phone: p.phone, ...(has ? { patch, patchAt:t.at } : {}) });
       if (has) t.notify('admin', s.mallId, 'approval', { ar: `${s.name.ar} عدّل بيانات محله، بانتظار الموافقة`, en: `${s.name.en || s.name.ar} edited its profile, awaiting approval` }, 'admin-moderation');
       t.audit('edit', 'store', s.id, { phone: s.phone }, { ...patch, logo: undefined, cover: undefined, phone: p.phone });
       return has;
     });
   },
   hours(p: Partial<Pick<Store, 'hours' | 'holidays' | 'closedUntil' | 'closedNote'>>) { tx((t) => { const s = shopOf(t, 'm.store'); t.set('stores', s.id, p); t.audit('hours', 'store', s.id, { closedUntil: s.closedUntil, hours: s.hours }, p); }); },
-  move(floorId: ID, unit: number, note: string) { tx((t) => { const s = shopOf(t, 'm.store'); t.set('stores', s.id, { move: { floorId, unit, note } }); t.notify('admin', s.mallId, 'approval', { ar: `${s.name.ar} يطلب تغيير موقعه`, en: `${s.name.en || s.name.ar} requests a new location` }, 'admin-moderation'); t.audit('move-request', 'store', s.id, `${s.floorId}/${s.unit}`, `${floorId}/${unit}`, note); }); },
+  move(floorId: ID, unit: number, note: string) { tx((t) => { const s = shopOf(t, 'm.store'); t.set('stores', s.id, { move: { floorId, unit, note, at:t.at } }); t.notify('admin', s.mallId, 'approval', { ar: `${s.name.ar} يطلب تغيير موقعه`, en: `${s.name.en || s.name.ar} requests a new location` }, 'admin-moderation'); t.audit('move-request', 'store', s.id, `${s.floorId}/${s.unit}`, `${floorId}/${unit}`, note); }); },
   product(id: ID | null, d: ProductInput, submit: boolean): ID {
     return tx((t) => {
       const s = shopOf(t, 'm.products');
@@ -151,8 +151,8 @@ export type ReviewKind = 'products' | 'offers' | 'profile' | 'move' | 'registrat
 export const queueOf = (db: ReturnType<typeof getDB>, mallId: ID) => [
   ...db.offers.filter((x) => x.mallId === mallId && x.pub !== 'archived' && (x.mod === 'pending' || (x.patch && !x.reason))).map((x) => ({ kind: 'offers' as ReviewKind, id: x.id, storeId: x.storeId, title: x.title, at: x.updatedAt })),
   ...db.products.filter((x) => x.mallId === mallId && x.pub !== 'archived' && (x.mod === 'pending' || (x.patch && !x.reason))).map((x) => ({ kind: 'products' as ReviewKind, id: x.id, storeId: x.storeId, title: x.name, at: x.updatedAt })),
-  ...db.stores.filter((x) => x.mallId === mallId && x.patch).map((x) => ({ kind: 'profile' as ReviewKind, id: x.id, storeId: x.id, title: x.name, at: x.createdAt })),
-  ...db.stores.filter((x) => x.mallId === mallId && x.move).map((x) => ({ kind: 'move' as ReviewKind, id: x.id, storeId: x.id, title: x.name, at: x.createdAt })),
+  ...db.stores.filter((x) => x.mallId === mallId && x.patch).map((x) => ({ kind: 'profile' as ReviewKind, id: x.id, storeId: x.id, title: x.name, at: x.patchAt??0 })),
+  ...db.stores.filter((x) => x.mallId === mallId && x.move).map((x) => ({ kind: 'move' as ReviewKind, id: x.id, storeId: x.id, title: x.name, at: x.move?.at??0 })),
   ...db.stores.filter((x) => x.mallId === mallId && x.status === 'pending').map((x) => ({ kind: 'registration' as ReviewKind, id: x.id, storeId: x.id, title: x.name, at: x.createdAt })),
 ];
 const owned = (t: Tx, p: Perm, row: { mallId: ID | null }) => t.need(p, { mallId: row.mallId });

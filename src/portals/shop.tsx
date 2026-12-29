@@ -33,6 +33,8 @@ export function ShopHome() {
   const ranking=offers.map(o=>({o,views:sumStat(db.stats,'view',[o.id],from,to)})).sort((a,b)=>b.views-a.views);
   const views = sumStat(db.stats,'view',mine,from,to);
   const act2 = inboxOf(me).slice(0, 5), live = visibleOffers(db, s.mallId, now).filter((o) => o.storeId === s.id);
+  const due=offers.filter(o=>o.pub!=='archived' && (o.mod==='rejected'||(o.reason&&!o.hold)||(live.includes(o)&&o.end-now<2*DAY)))
+    .sort((a,b)=>a.end-b.end);
   return <Page title={t('كيف محلك اليوم؟', 'How is your store today?')} sub={n(s.name)} actions={<><Btn kind="main" disabled={!pro} why={noPro()} onClick={() => quick(prods, now)}>{t('انشر عرضًا بدقيقة', 'Quick offer')}</Btn><Btn onClick={() => go('shop-redeem')}>{t('أكّد كوبونًا', 'Redeem a coupon')}</Btn></>}>
     {s.status !== 'active' && <p className="err">{t('الإدارة أخفت محلك عن الزوار. تواصل معها من صفحة الدعم.', 'Management hid your store. Contact them from Support.')}</p>}<ProGate what={t('العروض والمنتجات', 'Offers and products')} />
     <div className="stats store-snapshot">
@@ -42,10 +44,10 @@ export function ShopHome() {
         label={pro ? t('يومًا باقيًا في اشتراكك', 'days left in your plan') : t('اشتراكك غير فعّال', 'Subscription inactive')}
         to="shop-billing" />}
     </div>
-    {pro && can(me,'m.offers') && <div className="due-offers">
-      {offers.filter(o=>o.pub!=='archived' && (o.mod==='rejected'||(o.reason&&!o.hold)|| (live.includes(o)&&o.end-now<2*DAY)))
-        .sort((a,b)=>a.end-b.end).slice(0,3).map(o=><button key={o.id} type="button" className="row between" onClick={()=>go('shop-offer-'+o.id)}>
-          <b>{n(o.title)}</b><span>{o.reason||o.mod==='rejected'?t('راجع سبب الرفض','Review feedback'):left(o.end,now)} ←</span></button>)}
+    {pro && can(me,'m.offers') && due.length>0 && <div className="due-offers">
+      <h2>{t('بحاجة لمتابعتك','Needs your attention')} · {due.length}</h2>
+      {due.slice(0,3).map(o=><button key={o.id} type="button" className="row between" onClick={()=>go('shop-offer-'+o.id)}>
+          <b>{n(o.title)}</b><span>{o.reason||o.mod==='rejected'?t('راجع سبب الرفض','Review feedback'):t('ينتهي قريبًا · ','Ending soon · ')+left(o.end,now)} ←</span></button>)}
     </div>}
     {report && <section className="offer-performance">
       <div className="row between">
@@ -392,7 +394,7 @@ export function Redeem() {
             : t('ابدأ بحرف إنجليزي ثم أدخل خمسة أرقام.', 'Start with a letter followed by five digits.')
           : t(`أدخلت ${code.length} من 6`, `${code.length} of 6 entered`)}</span>
       </div>
-      <div className="row between"><div className="picks" role="group" aria-label={t('نوع اللوحة', 'Keypad type')}><button type="button" className="pick" aria-pressed={letters} onClick={() => setAbc(true)}>{t('أحرف', 'Letters')}</button><button type="button" className="pick" aria-pressed={!letters} onClick={() => setAbc(false)}>{t('أرقام', 'Digits')}</button></div><div className="row"><Btn sm label={t('احذف آخر خانة', 'Backspace')} disabled={!code} onClick={() => { setCode(code.slice(0, -1)); setAbc(null); }}>⌫</Btn><Btn sm disabled={!code} onClick={next}>{t('امسح', 'Clear')}</Btn></div></div>
+      <div className="row between"><div className="picks" role="group" aria-label={t('نوع اللوحة', 'Keypad type')}><button type="button" className="pick" aria-pressed={letters} onClick={() => setAbc(true)}>{t('أحرف', 'Letters')}</button><button type="button" className="pick" aria-pressed={!letters} onClick={() => setAbc(false)}>{t('أرقام', 'Digits')}</button></div><div className="row keypad-erase"><Btn sm label={t('احذف آخر خانة', 'Backspace')} disabled={!code} onClick={() => { setCode(code.slice(0, -1)); setAbc(null); }}>⌫</Btn><Btn sm disabled={!code} onClick={next}>{t('امسح', 'Clear')}</Btn></div></div>
       <div className={`pad ${letters ? 'abc' : ''}`} dir="ltr">{(letters ? LETTERS : ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']).map((k) => <button key={k} type="button" onClick={() => key(k)}>{k}</button>)}</div>
       <div className="row register-actions"><span className="grow" style={{ display: 'grid' }}><Btn type="submit" kind="main" disabled={!ready} why={code ? t('أكمل الرقم: حرف ثم 5 أرقام', 'Complete the code: one letter then 5 digits') : t('اكتب رقم الكوبون أولًا', 'Enter a coupon code first')}>{t('تحقق', 'Check')}</Btn></span><Btn onClick={scan}><StaffIcon name="redeem" />{t('امسح QR', 'Scan QR')}</Btn></div></form>
     : <div className="col check-result" tabIndex={-1} ref={result} data-result={res.done ? 'done' : res.r} role="status"><div className="result-message">{res.done && <span className="stamp hit" aria-hidden="true">{t('استُخدم', 'USED')}</span>}<span className="outcome" aria-hidden="true">{res.r==='valid'?(res.done?'✓':'◉'):'!'}</span><h1>{res.done ? t('تم. صحتين!', 'Done!') : m![0]}</h1><p style={{ marginTop: 8, fontWeight: 600 }}>{res.done ? t('استُخدم الكوبون ولا يعمل مرة ثانية.', 'The coupon is redeemed and cannot be used again.') : m![1]}</p>{res.r === 'used' && cp?.redeemedAt && <p>{t('استُخدم ', 'Used ')}{when(cp.redeemedAt)}</p>}{res.r === 'expired' && cp && <p>{t('انتهى ', 'Expired ')}{when(cp.expiresAt)}</p>}</div>{cp && o && <div className="row between"><div><h2>{n(o.title)}</h2><span className="mute ltr">{res.code}</span></div><span className="price n">{num(cp.price, 2)} <small>{t('شيكل', 'ILS')}</small></span></div>}

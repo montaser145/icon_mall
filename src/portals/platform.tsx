@@ -43,6 +43,11 @@ export function PlatformHome() {
           <span>{t('تقدير نهاية الشهر قبل السقف','Month-end projection before cap')} · <bdi>{usd(projection)}</bdi></span>
           <b>{warning?t('راجع حدود الصرف','Review spending limits'):t('ضمن السقف','Within cap')}</b>
         </div>
+        {maxCost>0&&all>0&&<a className="spend-lead" href={'#platform-mall-'+costs[0].mall.id}>
+          <span>{t('الأعلى استهلاكًا','Highest spend')} · {n(costs[0].mall.name)}</span>
+          <bdi>{Math.round(100*maxCost/all)}%</bdi>
+        </a>}
+        {projection>=c&&remaining>0&&all>0&&<p role="status">{t('بالوتيرة الحالية قد تبلغ السقف خلال','At this rate the cap may be reached in')} {Math.ceil(remaining*today.getDate()/all)} {t('يوم','day(s)')}</p>}
         <p className="capacity">{all>0&&asks()>0
           ?t(`حوالي ${num(Math.floor(remaining*asks()/all))} سؤال إضافي بمتوسط تكلفة هذا الشهر قبل حدود كل مول`,
             `About ${num(Math.floor(remaining*asks()/all))} more questions at this month’s average, before mall limits`)

@@ -39,7 +39,7 @@ export function OfferTile({ o, db, spon, saved }: { o: Offer; db: DB; spon?: boo
       <h3>{title}</h3>
       <span className="mute">{n(store.name)}</span>
       <span className="price n"><bdi>{num(o.after, 2)}</bdi> <small>{t('شيكل', 'ILS')} {o.before > o.after && <s><bdi>{num(o.before, 2)}</bdi></s>}</small></span>
-      <span className="stockline"><span className={o.end>now&&o.end-now<DAY?'ending-today':''}>{o.end>now&&o.end-now<DAY?t('ينتهي خلال 24 ساعة','Ends within 24h'):left(o.end,now)}</span>
+      <span className="stockline"><span className={o.end>now&&o.end-now<DAY?'ending-today':''}>{left(o.end,now)}</span>
         {remaining(db,o)===0 ? t('نفدت الكوبونات','No coupons left') : t(`${remaining(db,o)} كوبون`,`${remaining(db,o)} left`)}</span>
     </span>
   </button>;

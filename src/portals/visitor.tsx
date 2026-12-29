@@ -1,4 +1,4 @@
-import {readVisit,useJourney} from './journey';
+import {readVisit,useJourney,startAsk,takePending} from './journey';
 import {Suspense} from 'react';
 import { slotFor } from '../ui/tour/tenants';
 import { TourCover } from '../ui/TourCover';
@@ -50,8 +50,7 @@ export function VisitorApp({ page, id, dev }: { page: string; id: string; dev: R
     <main id="main" tabIndex={-1} style={{ outline: 'none' }} key={page + id}><Load><Deferred>{page === 'chat' ? <Chat /> : page === 'home' ? <Home /> : <VisitorPages page={page} id={id} startAsk={startAsk} fallback={<Home />} />}</Deferred></Load></main>
     <nav className="vn" aria-label={t('التنقل السفلي', 'Bottom navigation')}>{NAV().map(([k, l, i]) => <button key={k} type="button" className={k === 'chat' ? 'ai' : ''} aria-current={cur === k ? 'page' : undefined} onClick={() => go(`v-${k}`)}><Icon k={i} s={k === 'chat' ? 28 : 22} />{l}</button>)}</nav></div>;
 }
-const startAsk = (q: string) => { if (!q.trim()) { go('v-chat'); return; } pending = q; go('v-chat'); };
-let pending = '';
+
 const SUGG = () => [t('أكل لشخصين بأقل من 80 شيكل', 'Lunch for two under 80 ILS'), t('معي 200، بدي حذاء رياضي', 'Running shoes under 200 ILS'), t('شو في للأولاد اليوم؟', 'What is there for kids today?')];
 
 function Suggestions({ onChoose }: { onChoose: (question: string) => void }) {
@@ -99,7 +98,7 @@ function Home() {
   const cats = db.categories.filter((c) => c.mallId === mall.id && c.active && !c.parentId).sort((a, b) => a.order - b.order), pro = stores.filter((s) => entitled(db, s.id, 'profile', now)), events = db.events.filter((e) => e.mallId === mall.id && e.active && e.end > now).sort((a, b) => a.start - b.start), fac = db.facilities.filter((f) => f.mallId === mall.id && f.active);
   const recent = v.recent.map((r) => (r.kind === 'offer' ? offers.find((o) => o.id === r.id) : stores.find((s) => s.id === r.id))).filter(Boolean).slice(0, 4), today = todayOffers(db, mall.id, now).slice(0, 6), trend = [...offers].sort((a, b) => (views.get(b.id) ?? 0) - (views.get(a.id) ?? 0)).slice(0, 5);
   return <>
-    {!!journey?.stops.length&&<div className="vw"><Suspense fallback={null}><VisitBar open={()=>go('v-chat')}/></Suspense></div>}
+    {!!journey?.stops.length&&<div className="vw"><Suspense fallback={null}><VisitBar open={()=>openAgent('plan',t('خطة الزيارة','Visit plan'),startAsk)}/></Suspense></div>}
     <section className="vw hero">
       <div className="hero-place">
         <span><Icon k="map" s={18} />{n(mall.name)}{t('، ', ', ')}{n(mall.city)}</span>
@@ -168,7 +167,7 @@ function Chat() {
         await call(() => {
           if (active.current !== token) return;
           const plan=readVisit(v);
-          visitor.reply(text.trim(), id,visit&&plan?visit.visitReply(text,plan,()=>visit.project(getDB(),visitorOf(),currentTime(),plan)):undefined);
+          visitor.reply(text.trim(), id,visit&&plan?visit.visitReply(text,plan,()=>visit.project(getDB(),visitorOf(),currentTime(),plan)):undefined,plan?.revision);
         });
     } catch {
       if (active.current === token) visitor.failMsg(id);
@@ -189,10 +188,10 @@ function Chat() {
   const run = useRef(send);
   run.current = send;
   useEffect(() => {
-    if (!once.current && pending) {
+    if (!once.current) {
       once.current = true;
-      const p = pending;
-      pending = '';
+      const p = takePending();
+      if(!p)return;
       void run.current(p);
     }
   }, []);
@@ -239,7 +238,7 @@ function Chat() {
   const memory = cfg.enabled && conv?.ctx;
   const visitFocus=last?.source?.startsWith('visit');
   useEffect(()=>{
-    if(!journey||busy||requestId!==message.current||!last?.source?.startsWith('visit-route:'))return;
+    if(!journey||journey.revision!==last?.visitRevision||busy||requestId!==message.current||!last?.source?.startsWith('visit-route:'))return;
     const stop=last.source.split(':')[1];
     let cancelled=false;
     void import('./Visit').then(async mod=>{
@@ -385,9 +384,10 @@ function Chat() {
               <p dir="auto">{m.text}</p>
               {m.source==='coupon-select'&&<button className="agent-run" onClick={()=>go('v-offers')}>{t('تصفّح العروض','Browse offers')}</button>}
               {m.source==='visit'&&<button className="agent-run" onClick={()=>openAgent('plan:'+m.id+':'+msgs[index-1]?.text,t('خطة الزيارة','Visit plan'),send)}>{journey?.origin===m.id?t('كمّل خطة الزيارة','Resume visit plan'):t('راجع خطة الزيارة','Review visit plan')}</button>}
-              {m.source?.startsWith('visit-budget:')&&!!journey?.stops.length&&last===m&&<button className="agent-run"
+              {m.source?.startsWith('visit-budget:')&&journey?.revision===m.visitRevision&&!!journey?.stops.length&&last===m&&<button className="agent-run"
                 onClick={()=>openAgent(m.source!,t('عدّل ميزانية الزيارة','Edit visit budget'),send)}>{t('راجع التعديل','Review change')}</button>}
-              {m.source==='visit-summary'&&!!journey?.stops.length&&<button className="agent-run" onClick={resume}>{t('افتح خطتي','Open plan')}</button>}
+              {m.source==='visit-summary'&&(journey?.revision&&journey.revision===m.visitRevision?<button className="agent-run" onClick={resume}>{t('افتح خطتي','Open plan')}</button>:<small>{t('ملخّص سابق · تغيّرت الخطة','Earlier summary · plan changed')}</small>)}
+              {m.source?.startsWith('visit-change:')&&journey?.revision&&journey.revision===m.visitRevision&&last===m&&<button className="agent-run visit-change" onClick={()=>openAgent(m.source!,t('راجع التعديل','Review change'),send)}>{t('قارن الخطتين','Compare plans')}</button>}
               {mall.id === 'm1' && m.source?.match(/^v-tour-[0-5]-[0-9]+$/) && (
                 <div className="row">
                   <Btn sm kind="dark" onClick={() => go(m.source! + '-route', { fromAgent: true })}>

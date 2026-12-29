@@ -1,4 +1,5 @@
 import Plan from './Visit';
+import {useJourney} from './journey';
 import { priceText,validPrice } from '../domain/request';
 import { useEffect, useState } from 'react';
 import { visitor } from '../data/visitorServices';
@@ -229,6 +230,7 @@ function ImageSearch({ insert }: { insert: Finish }) {
 }
 function Memory({ run }: { run: Finish }) {
   const { db, v, mall, session } = useV();
+  const visit=useJourney(v),spot=visitorSpot(db,v);
   const ctx = db.convs.find(c => c.id === v.convId && c.mallId === mall.id && c.visitorId === session.visitorId)?.ctx;
   const [value, setValue] = useState(String(ctx?.budget || ''));
   const [subject,setSubject] = useState(ctx?subjectOf(ctx):'');
@@ -249,6 +251,16 @@ function Memory({ run }: { run: Finish }) {
   }}>
     <strong dir="auto">{query||t('اختار موضوع البحث','Choose a topic')}</strong>
     <small>{t('لهذه المحادثة فقط. الحفظ على الجهاز لا يغيّر نتائجك الحالية.','For this chat. Saving preferences does not change current results.')}</small>
+    <details className="memory-scopes">
+      <summary>{t('شو بتتذكّر عنّي؟','What do you remember?')}</summary>
+      <p>{t('الطلب الحالي','Current request')} · {queryFor(ctx)}</p>
+      <p>{t('الزيارة','Visit')} · {visit?.stops.length?
+        [Object.values(visit.done).filter(Boolean).length+'/'+visit.stops.length,
+          visit.budget?'₪'+visit.budget:t('بلا حدّ','No limit')].join(' · '):t('لا توجد خطة','No plan')}</p>
+      <p>{t('آخر موقع أكّدته','Last confirmed location')} · {spot?n(spot.label):t('غير محدد','Not set')}</p>
+      {spot&&<button type="button" onClick={()=>visitor.locate(null)}>{t('انسَ موقعي','Forget my location')}</button>}
+      <p>{t('المحفوظ على الجهاز','Saved on device')} · {v.savedRequest?queryFor(v.savedRequest):t('لا يوجد','None')}</p>
+    </details>
     <div className="memory-fields">
       <label>{t('حد الميزانية بالشيكل','Budget limit in ILS')}
         <input className="inp" inputMode="decimal" value={value} placeholder={t('بدون حد','No limit')}
@@ -299,6 +311,7 @@ export default function AgentPanel({ task, finish }: { task: string; finish: Fin
   if (task === 'way') return <Directions />;
   if (task === 'voice') return <Voice insert={done} />;
   if (task === 'image') return <ImageSearch insert={done} />;
+  if(task.startsWith('visit-change:')||task.startsWith('skip:'))return <Plan run={done} prompt="" origin="" change={task}/>;
   if (task.startsWith('visit-budget:')) return <Plan run={done} prompt="" origin="" limit={task.split(':')[1]}/>;
   if (task === 'plan'||task.startsWith('plan:')) {
     const [,origin,...words]=task.split(':');

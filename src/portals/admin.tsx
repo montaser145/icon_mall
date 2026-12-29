@@ -18,7 +18,7 @@ import { StorePeek } from './visitorPages';
 
 export const useM = () => {
   const a = useApp(), mall = useMall(), db = a.db, in_ = <T extends { mallId: string | null }>(l: T[]) => l.filter((x) => x.mallId === mall.id), cfg = db.ai.find((x) => x.mallId === mall.id)!;
-  return { ...a, mall, in_, cfg, stores: in_(db.stores), cats: in_(db.categories), floors: in_(db.floors).sort((x, y) => x.level - y.level), plans: in_(db.plans), budget: budgetOf(db, mall, cfg, a.now), q: queueOf(db, mall.id), can: (p: Perm) => !!a.me && (a.me.perms ?? ROLE_PERMS[a.me.role]).includes(p) };
+  return { ...a, mall, in_, cfg, stores: in_(db.stores), cats: in_(db.categories), floors: in_(db.floors).sort((x, y) => x.level - y.level), plans: in_(db.plans), budget: budgetOf(db, mall, cfg, a.now), q: queueOf(db, mall.id).sort((a,b)=>(a.at||Infinity)-(b.at||Infinity)), can: (p: Perm) => !!a.me && (a.me.perms ?? ROLE_PERMS[a.me.role]).includes(p) };
 };
 export const is = (id: string) => (id.startsWith('is-') ? id.slice(3) : '');
 export const sName = (db: ReturnType<typeof useApp>['db'], id: string) => n(db.stores.find((s) => s.id === id)?.name);
@@ -60,8 +60,12 @@ export function AdminHome() {
               <div className="grow">
                 <span className="mute">{kindName(current.kind)}{t('، ', ', ')}{sName(db, current.storeId)}</span>
                 <h3>{n(current.title)}</h3>
+                <span className="queue-age">{!current.at?t('وقت الطلب غير متاح','Request time unknown'):
+                  now-current.at>=DAY?t('أولوية · يوم أو أكثر','Priority · 24h or more'):
+                  now-current.at<36e5?t('أقل من ساعة','Under one hour'):
+                  t('منذ '+Math.max(0,Math.floor((now-current.at)/36e5))+' س',Math.max(0,Math.floor((now-current.at)/36e5))+'h ago')}</span>
               </div>
-              <Btn kind="main" onClick={() => review(current.kind, current.id)}>{t('راجع الآن', 'Review now')}</Btn>
+              <Btn kind="main" onClick={() => review(current.kind, current.id,q)}>{t('راجع الآن', 'Review now')}</Btn>
             </div>
             {q.length > 1 && <div className="row between queue-controls">
               <button type="button" className="prev-review" onClick={()=>{
@@ -220,7 +224,7 @@ export function Moderation() {
   type Item={rid:string;kind:ReviewKind};
   const open=(r:Item,list:Item[])=>review(r.kind,r.rid,list.map(x=>({id:x.rid,kind:x.kind})));
   return <Page title={t('شو بدها موافقتك؟', 'Approvals')} sub={t('لا يظهر شيء للزوار قبل موافقتك.', 'Nothing reaches visitors before you approve it.')}><Tabs label={t('الموافقات', 'Approvals')} value={tab} set={setTab} items={[['wait', t(`بانتظارك ${q.length}`, `Waiting ${q.length}`)], ['done', t('ما قررته سابقًا', 'Decisions')]]} />
-    {tab === 'wait' ? <Grid presets rows={q.map((x) => ({ ...x, id: `${x.kind}:${x.id}`, rid: x.id }))} onRow={(r,list)=>open(r,list)} empty={<Empty title={t('كل شيء تمت مراجعته', 'All caught up')} body={t('يصلك إشعار عند أي طلب جديد.', 'You will be notified of new requests.')} />} filters={[{ k: 'k', label: t('النوع', 'Type'), options: (['offers', 'products', 'profile', 'move', 'registration'] as const).map((k) => [k, kindName(k)]), test: (r, v) => r.kind === v }]} cols={[{ k: 't', label: t('الطلب', 'Request'), val: (r) => n(r.title) }, { k: 'k', label: t('النوع', 'Type'), val: (r) => kindName(r.kind), cell: (r) => <Badge>{kindName(r.kind)}</Badge> }, { k: 's', label: t('المحل', 'Store'), val: (r) => sName(db, r.storeId) }, { k: 'a', label: t('وصل', 'Received'), val: (r) => r.at, cell: (r) => <span>{when(r.at)}</span> }]} actions={(r,list) => <Btn sm kind="main" onClick={() => open(r,list)}>{t('راجع', 'Review')}</Btn>} />
+    {tab === 'wait' ? <Grid presets rows={q.map((x) => ({ ...x, id: `${x.kind}:${x.id}`, rid: x.id }))} onRow={(r,list)=>open(r,list)} empty={<Empty title={t('كل شيء تمت مراجعته', 'All caught up')} body={t('يصلك إشعار عند أي طلب جديد.', 'You will be notified of new requests.')} />} filters={[{ k: 'k', label: t('النوع', 'Type'), options: (['offers', 'products', 'profile', 'move', 'registration'] as const).map((k) => [k, kindName(k)]), test: (r, v) => r.kind === v }]} cols={[{ k: 't', label: t('الطلب', 'Request'), val: (r) => n(r.title) }, { k: 'k', label: t('النوع', 'Type'), val: (r) => kindName(r.kind), cell: (r) => <Badge>{kindName(r.kind)}</Badge> }, { k: 's', label: t('المحل', 'Store'), val: (r) => sName(db, r.storeId) }, { k: 'a', label: t('وصل', 'Received'), val: (r) => r.at, cell: (r) => <span>{r.at?when(r.at):'—'}</span> }]} actions={(r,list) => <Btn sm kind="main" onClick={() => open(r,list)}>{t('راجع', 'Review')}</Btn>} />
       : <AuditList rows={in_(db.audit).filter((a) => ['approve', 'reject', 'suspend', 'restore'].includes(a.action))} />}</Page>;
 }
 function BulkReview({kind,items}:{kind:'offers'|'products';items:(Offer|Product)[]}) {

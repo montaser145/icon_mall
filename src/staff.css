@@ -448,3 +448,9 @@
  .workspace .month-budget .budget-values {gap:8px;line-height:1.5}
  .workspace .month-budget .budget-values bdi {font-size:1rem}
 }
+.shell .register .keypad-erase .btn{min-width:44px;min-height:44px}
+.due-offers h2{font-size:1.05rem;margin:12px 0 6px}
+.due-offers button{border-radius:12px;margin-bottom:6px}
+.queue-age{display:inline-block;font-size:.875rem;color:#ffe293;margin-top:4px}
+.spend-lead{color:inherit;display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;text-align:start;width:100%;border-block-end:1px solid #ffffff40}
+.spend-lead bdi{font-weight:700;color:var(--yellow)}

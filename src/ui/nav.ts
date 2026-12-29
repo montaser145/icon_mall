@@ -87,6 +87,18 @@ export function useKept<T>(key: string, init: T, scope = route()): [T, (v: T) =>
   const [k] = useState(() => `${scope}::${key}`), [v, set] = useState<T>(() => (k in st.kept ? (st.kept[k] as T) : init));
   return [v, (x) => { st.kept[k] = x; save(); set(x); }];
 }
+// Re-opening the same destination after changing an offer keeps the URL but replaces the route context.
+const routeListeners=new Set<()=>void>();
+const subscribeRouteValue=(f:()=>void)=>{routeListeners.add(f);return ()=>{routeListeners.delete(f)}};
+export function useRouteValue<T>(key:string,scope=route()){
+  const [name]=useState(()=>scope+'::'+key);
+  return useSyncExternalStore(subscribeRouteValue,()=>st.kept[name] as T|undefined);
+}
+export function replaceRouteValue(key:string,value:unknown){
+  st.kept[route()+'::'+key]=value;
+  flushSaved();
+  routeListeners.forEach(f=>f());
+}
 // Session-only visit state shared by the agent, home and route views.
 const listeners = new Set<() => void>();
 export const subscribeVisit = (notify:()=>void) => {listeners.add(notify);return ()=>{listeners.delete(notify)}};

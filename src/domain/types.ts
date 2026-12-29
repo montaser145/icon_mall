@@ -38,7 +38,7 @@ export interface Holiday { id: ID; date: string; name: string }
 export interface Store extends StoreProfile {
   id: ID; mallId: ID; catId: ID; floorId: ID; unit: number; way: Txt; status: StoreStatus; ownerId: ID | null;
   hours: Hours; holidays: Holiday[]; closedUntil: number | null; closedNote: string; createdAt: number;
-  patch: Partial<StoreProfile> | null; move: { floorId: ID; unit: number; note: string } | null;
+  patchAt?:number; patch: Partial<StoreProfile> | null; move: { floorId: ID; unit: number; note: string; at?:number } | null;
 }
 export interface User { id: ID; name: string; phone: string; email: string; role: Role; mallId: ID | null; storeId: ID | null; active: boolean; perms: Perm[] | null; createdAt: number; notify: Record<string, boolean>; pw?: string }
 export interface Version { at: number; by: string; note: string; data: Record<string, unknown> }
@@ -61,7 +61,7 @@ export interface Payment { id: ID; mallId: ID; storeId: ID; invoiceId: ID; amoun
 /** سند ثابت: لا يعدّل ولا يحذف بعد إصداره */
 export interface Receipt { readonly id: ID; readonly no: string; readonly mallId: ID; readonly storeId: ID; readonly paymentId: ID; readonly invoiceNo: string; readonly amount: number; readonly method: 'cash' | 'bank'; readonly ref: string; readonly at: number; readonly by: string; readonly kind: 'receipt' | 'reversal' }
 export interface Card { quoted?:number; kind: 'offer' | 'product' | 'store'; id: ID; sponsored: boolean }
-export interface Msg { positions?: number[]; minimum?: number; id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; cancelled?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; directoryCategory?: ID; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
+export interface Msg { visitRevision?:string; requestBudget?:number; requestPeople?:number; positions?: number[]; minimum?: number; id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; cancelled?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; directoryCategory?: ID; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
 export interface ChatCtx { results?: Card[]; focus?: number; people?: number; strict?: boolean; minPrice?: number; floor?: number; offersOnly?: boolean; q: string; catId: ID | null; budget: number }
 export interface Conversation { pinned?: boolean; memorySince?: number; id: ID; mallId: ID; visitorId: ID; at: number; catId: ID | null; qrId: ID | null; lang: 'ar' | 'en'; msgs: Msg[]; ctx?: ChatCtx | null; loc?: Loc | null }
 export interface Report { id: ID; mallId: ID; convId: ID; question: string; answer: string; note: string; status: 'open' | 'resolved'; at: number; correction: string }

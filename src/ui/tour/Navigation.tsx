@@ -1,4 +1,4 @@
-import {useVisitRoute} from '../../portals/Visit';
+import type {useVisitRoute} from '../../portals/Visit';
 import { useMemo } from 'react';
 import { visitorSpot } from '../../domain/selectors';
 import { t, n } from '../../i18n';
@@ -56,6 +56,7 @@ export function useTrip(state: Travel, level: number, place: string, points: Des
 }
 export type Trip = ReturnType<typeof useTrip>;
 export function RoutePanel({
+  visit,
   trip: r,
   points,
   floors,
@@ -65,6 +66,7 @@ export function RoutePanel({
   follow,
   locate,
 }: {
+  visit:ReturnType<typeof useVisitRoute>;
   trip: Trip;
   points: Destination[];
   floors: string[];
@@ -74,24 +76,8 @@ export function RoutePanel({
   follow?: boolean;
   locate: () => void;
 }) {
-  const visit=useVisitRoute(r.place.startsWith('@')?r.place.slice(1):'');
-  return (
-    <section className="route-panel">
-      {visit?.rail}
-      <div className="map-title">
-        <strong>
-          {r.cross ? (r.arrive ? '2/2' : '1/2') + ' · ' : ''}
-          {floors[r.current]}
-        </strong>
-        <bdi>
-          {r.cross && !r.arrive ? r.transfer + ' · ' : ''}
-          {r.title}
-        </bdi>
-        <button className="route-action" onClick={end}>
-          {t('إنهاء المسار', 'End route')}
-        </button>
-      </div>
-      <div className="map-form">
+  if(visit?.blocked)return <section className="route-panel">{visit.rail}<button className="route-action" onClick={end}>{t('إنهاء المسار','End route')}</button></section>;
+  const fields=(
         <div className="route-fields">
           <label>
             <span>{t('من', 'From')}</span>
@@ -124,6 +110,29 @@ export function RoutePanel({
             <MapIcon name="reset" />
           </button>
         </div>
+  );
+  return (
+    <section className="route-panel">
+      {visit?.rail}
+      <div className="map-title">
+        <strong>
+          {r.cross ? (r.arrive ? '2/2' : '1/2') + ' · ' : ''}
+          {floors[r.current]}
+        </strong>
+        <bdi>
+          {r.cross && !r.arrive ? r.transfer + ' · ' : ''}
+          {r.title}
+        </bdi>
+        <button className="route-action" onClick={end}>
+          {t('إنهاء المسار', 'End route')}
+        </button>
+      </div>
+      <div className="map-form">
+        {visit?<details className="visit-settings">
+          <summary>{t('نقطة البداية وخيارات الطريق','Starting point and route options')}</summary>
+          {fields}
+          <button className="route-action" onClick={end}>{t('إنهاء المسار','End route')}</button>
+        </details>:fields}
         <p role="status">{r.status}</p>
         <div className="route-buttons">
           {visit&&(!r.cross||r.arrive)&&<button className="route-action visit-arrive" onClick={visit.arrive}>{t('وصلت','Arrived')}</button>}

@@ -1,3 +1,4 @@
+import { useVisitRoute } from '../../portals/Visit';
 import { setSession } from '../../data/store';
 import { Logo } from '../art';
 import { MapIcon } from './MapIcon';
@@ -63,6 +64,8 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
     title = current?.title || '';
   const flat = error || !!screen.flat,
     routing = !!screen.routing && !!place;
+  const visit=useVisitRoute(routing&&place.startsWith('@')?place.slice(1):'','v-tour-'+id);
+  const navigating=routing&&!visit?.blocked;
   const trip = useTrip(screen, level, routing ? place : '', destinations, floors);
   const { current: routeLevel, path: routePoints } = trip;
   const keys = screen.query
@@ -137,7 +140,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
   useEffect(() => {
     if (flat) return;
     previousMode.current = { inside, exterior: !!exterior };
-    if (routing) {
+    if (navigating) {
       api.current?.update(
         { ...initial, level: routeLevel },
         { points: routePoints, follow: !!screen.follow, replay: screen.replay || 0 },
@@ -155,7 +158,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
     error,
     exploded,
     keyList,
-    routing,
+    navigating,
     routeLevel,
     routePoints,
     screen.follow,
@@ -408,7 +411,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
               aria-label={[mode, routing ? floors[trip.current] : label, !inside && title].filter(Boolean).join(' · ')}
             />
             <div ref={labels} className="tour-labels">
-              {routing && (
+              {navigating && (
                 <>
                   <span className="trail-stop" data-stop="start">
                     {trip.arrive
@@ -490,7 +493,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
             destinations={destinations}
             floors={floors}
             query={screen.query}
-            trip={routing ? trip : undefined}
+            trip={navigating ? trip : undefined}
             reset={reset}
             choose={(l, p) => choose(l, p, true)}
           />
@@ -498,6 +501,7 @@ export default function MallTour({ id = '', exit }: { id?: string; exit?: () => 
       </div>
       {routing ? (
         <RoutePanel
+          visit={visit}
           trip={trip}
           points={destinations}
           floors={floors}

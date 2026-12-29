@@ -387,3 +387,6 @@ body:has(.offer-sheet[open]){overflow:hidden}
  .tour-cover svg{transition:transform .3s}
  .tour-cover:hover svg{transform:translateY(-4px)}
 }
+.floor-tabs .tabs {scrollbar-width:thin;scrollbar-color:var(--wine) #fff3;scroll-snap-type:x proximity;gap:10px}
+.floor-tabs .tabs button {scroll-snap-align:start;font-size:16px;padding-inline:10px;border-radius:12px;border:1px solid #6c3f3555;background:#fff4ce}
+.floor-tabs .tabs button[aria-selected=true] {background:var(--wine);color:white}

@@ -88,7 +88,7 @@ export const visitor = {
     });
   },
   failMsg(id: ID,cancelled=false) { tx((t) => { const c = conversationFor(t,id); if (!c) return; t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true, cancelled } : m)) }); }); },
-  reply(text: string, messageId?: ID, visit?: {text:string;source:string}) {
+  reply(text: string, messageId?: ID, visit?: {text:string;source:string}, visitRevision?:string) {
     tx((t) => {
       const c = conversationFor(t,messageId);
       if (!c) return;
@@ -130,7 +130,9 @@ export const visitor = {
       }
       const positions = a.source==='choice-compare' && c.ctx?.results
         ? a.cards.map(card=>c.ctx!.results!.findIndex(x=>x.id===card.id&&x.kind===card.kind)+1) : undefined;
-      say({ positions, text: a.text, minimum: a.minimum, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
+      const requestBudget=a.source==='visit'&&/نفس الميزانيه|نفس المبلغ|same budget/.test(norm(text))?c.ctx?.budget:undefined;
+      const requestPeople=a.source==='visit'&&/نفس العدد|نفس الاشخاص|same (?:group|party|number)/.test(norm(text))?c.ctx?.people:undefined;
+      say({ positions, requestPeople, requestBudget, visitRevision:visit?visitRevision:undefined, text: a.text, minimum: a.minimum, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
       t.set('convs', c.id, { ctx: a.ctx, ...(a.source==='forget'?{memorySince:c.msgs.length}:{}), loc: a.loc ?? location, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);
       for (const id of a.eligibleStores ?? []) {
