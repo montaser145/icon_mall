@@ -21,7 +21,7 @@ Keep React, Vite and Three.js. Build one modular Node.js application in TypeScri
 
 **First vertical slice** — open a QR link, resolve a tenant, list its directory and retrieve one mapped unit. Follow with a merchant submission, mall approval, visitor discovery, confirmed claim and cashier redemption. The hard budget gate precedes any paid call, even though cost dashboards come later.
 
-## Running P1
+## Running the API
 
 Use Node 24 and PostgreSQL 15 or later. Run commands in `server/` after `npm ci`. Keep credentials in process environment, outside Vite.
 
@@ -30,7 +30,9 @@ Use Node 24 and PostgreSQL 15 or later. Run commands in `server/` after `npm ci`
 3. Start a separate process with only the restricted `DATABASE_URL`, same-origin `APP_ORIGIN`, a random `BETTER_AUTH_SECRET` of at least 32 bytes and optional `PORT`. Run `npm start`. It listens on loopback. Check `/health/ready`. SMS login and reset delivery require a sender injected into buildApp. The default server leaves them disabled.
 4. For integration tests set `TEST_ADMIN_URL` to a disposable local cluster administrator URL. Run `npm run typecheck` and `npm test`. Tests create and remove a randomly named database and login.
 
-POST JSON to `/v1/commands/auth/password` with phone, password, Origin and Idempotency-Key. Keep HttpOnly cookies. Follow any step with `enrollMfa`, `verifyMfa` or `select` in the same group. Read `/v1/session` for the active role. Profile and access changes use a numeric If-Match revision and replay a matching authorized key for 24 hours. Guest entry at `/v1/visitor/{mallId}/session` is for explicit mall selection. QR resolution remains in P3.
+POST JSON to `/v1/commands/auth/password` with phone, password, Origin and Idempotency-Key. Keep HttpOnly cookies. Follow any step with `enrollMfa`, `verifyMfa` or `select` in the same group. Read `/v1/session` for the active role. Profile and access changes use a numeric If-Match revision and replay a matching authorized key for 24 hours. Guest entry at `/v1/visitor/{mallId}/session` is for explicit mall selection. P3 accepts `{zone}` on the same POST and serves scoped `directory` and `route` reads beside `session`.
+
+For ICON only, run `npm run import:icon -- <mall-uuid>` from `server/` as the migration operator on a mall without floors. This imports the six traced floors, units, approximate walking graph and location codes in a single transaction. Append `--examples` only on a disposable database to create illustrative stores. Verify entrances, step-free transfers, tenants and signs on site before using the map for visitors. Use `#admin-structure` to assign provisioned stores, move them and print codes. The visitor link is `/?mall=<mall-uuid>&zone=floor-0-gate-a#v-stores` on the identity build. The default demo stays offline.
 
 ## Pilot proposals for team review
 

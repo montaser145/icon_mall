@@ -86,3 +86,38 @@ fieldset .f {
   border-color: var(--yellow);
   color: var(--wine);
 }
+.structure .cols {
+  min-width: 0;
+  align-items: start;
+}
+.structure :is(section, label, form, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.structure summary {
+  padding-block: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.print-qr {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.print-qr svg {
+  padding: 12px;
+}
+@media print {
+  body:has(.print-qr) * {
+    visibility: hidden;
+  }
+  .print-qr,
+  .print-qr * {
+    visibility: visible !important;
+  }
+  .print-qr {
+    position: absolute;
+    inset: 5cm 0 auto;
+    color: black;
+  }
+}

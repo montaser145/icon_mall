@@ -45,6 +45,15 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT USAGE ON SCHEMA public TO ${role};
       GRANT EXECUTE ON FUNCTION identity_choices(),may_manage_team(boolean),delivery_allowed(uuid,boolean) TO ${role};
       GRANT SELECT,INSERT,UPDATE,DELETE ON "user","account","session",verification,"twoFactor",login_challenge,login_limit,auth_context TO ${role};
+      GRANT EXECUTE ON FUNCTION directory_access(boolean) TO ${role};
+      GRANT SELECT ON mall_floor,directory_category,map_version,mall_unit,unit_shape,listing,occupancy,map_node,map_edge,mall_qr TO ${role};
+      GRANT INSERT ON mall_qr,listing,occupancy,mall_unit,mall_floor,directory_category TO ${role};
+      GRANT UPDATE(enabled) ON mall_qr TO ${role};
+      GRANT UPDATE(name) ON mall_floor TO ${role};
+      GRANT UPDATE(name,way,listed,category_id) ON listing TO ${role};
+      GRANT UPDATE(ended_at) ON occupancy TO ${role};
+      GRANT UPDATE(revision) ON map_version TO ${role};
+      GRANT UPDATE(qr_id) ON guest_session TO ${role};
       GRANT SELECT ON principal,mall,store,membership TO ${role};
       GRANT UPDATE(contact_email,notify,revision) ON principal TO ${role};
       GRANT UPDATE(active,permissions,revision) ON membership TO ${role};

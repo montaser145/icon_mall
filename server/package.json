@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node src/main.ts",
     "migrate": "node src/migrate.ts",
+    "import:icon": "node src/importIcon.ts",
     "provision": "node src/provision.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 test/*.integration.ts"

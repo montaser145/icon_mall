@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { ROLE_PERMS, effectivePermissions, type Perm } from '../domain/permissions';
 import { getLang, t } from '../i18n';
 import { roleName, permName } from '../ui/accessLabels';
@@ -16,6 +16,8 @@ import {
 } from './api';
 import { Memberships } from './SignIn';
 
+import type { Structure as Snapshot } from './directoryTypes';
+const Structure = lazy(() => import('./Structure'));
 type Props = {
   s: Active;
   route: string;
@@ -289,6 +291,7 @@ export function Workspace(props: Props) {
   if (s.permissions.includes('platform')) items.push({ k: 'malls', label: t('المولات', 'Malls') });
   if (s.permissions.includes(s.storeId ? 'm.staff' : 'staff'))
     items.push({ k: 'staff', label: t('الموظفون', 'Staff') });
+  if (s.permissions.includes('structure')) items.push({ k: 'structure', label: t('الخريطة', 'Map') });
   if (s.memberships.length > 1) items.push({ k: 'switch', label: t('تبديل الجهة', 'Switch') });
   if (!s.preview) items.push({ k: 'account', label: t('حسابي', 'Account') });
   const current = items.find((x) => x.k === page);
@@ -386,6 +389,15 @@ export function Workspace(props: Props) {
                     {(data) => <Account profile={data} {...props} />}
                   </Read>
                 </fieldset>
+              )}
+              {page === 'structure' && (
+                <Read<Snapshot> url="/views/admin-structure" s={s} sync={sync}>
+                  {(initial) => (
+                    <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
+                      <Structure initial={initial} s={s} run={run} />
+                    </Suspense>
+                  )}
+                </Read>
               )}
               {page === 'staff' && (
                 <Read<Member[]> url="/staff" s={s} sync={sync}>

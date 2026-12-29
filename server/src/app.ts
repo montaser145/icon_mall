@@ -1,3 +1,4 @@
+import { structure, editStructure } from './directory.ts';
 import { randomUUID, createHmac } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
@@ -376,6 +377,20 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
       ),
     ),
   );
+  app.get('/v1/views/admin-structure', (r) =>
+    scoped(r, async (tx, c) => structure(tx, await resolve(tx, c))),
+  );
+  app.post('/v1/commands/admin/structure', async (r) => {
+    try {
+      return await scoped(r, async (tx, c) =>
+        editStructure(tx, await resolve(tx, c), key(r), revision(r), r.body),
+      );
+    } catch (e) {
+      if (e instanceof Error && e.cause instanceof Error && 'code' in e.cause && e.cause.code === '23505')
+        throw new Fault(409);
+      throw e;
+    }
+  });
   guestRoutes(app, db, config);
   return app;
 }

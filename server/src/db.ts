@@ -21,7 +21,7 @@ export type DB = ReturnType<typeof database>;
 export type Tx = Parameters<Parameters<DB['transaction']>[0]>[0];
 export async function bind(
   tx: Tx,
-  key: 'actor' | 'store' | 'mall' | 'staff' | 'scope' | 'subject' | 'sid',
+  key: 'actor' | 'store' | 'mall' | 'staff' | 'scope' | 'subject' | 'sid' | 'visit',
   value: string | null,
 ) {
   await tx.execute(sql`select set_config(${'icon.' + key}, ${value ?? ''}, true)`);
@@ -31,7 +31,9 @@ export async function checkRuntime(pool: pg.Pool) {
     OR has_schema_privilege('public','CREATE') OR pg_has_role(c.relowner,'MEMBER')
     OR has_table_privilege('principal','INSERT') OR has_column_privilege('principal','platform_owner','UPDATE'))
     AND NOT EXISTS (SELECT FROM pg_class t WHERE t.oid IN
-      ('public.principal'::regclass,'public.auth_context'::regclass,'public.mall'::regclass,'public.store'::regclass,'public.guest'::regclass,'public.guest_session'::regclass,
+      ('public.mall_floor'::regclass,'public.map_version'::regclass,'public.directory_category'::regclass,
+       'public.mall_unit'::regclass,'public.unit_shape'::regclass,'public.listing'::regclass,'public.occupancy'::regclass,
+       'public.map_node'::regclass,'public.map_edge'::regclass,'public.mall_qr'::regclass,'public.principal'::regclass,'public.auth_context'::regclass,'public.mall'::regclass,'public.store'::regclass,'public.guest'::regclass,'public.guest_session'::regclass,
        'public.membership'::regclass,'public.access_log'::regclass,'public.command_result'::regclass)
       AND (NOT t.relrowsecurity OR NOT t.relforcerowsecurity OR pg_has_role(t.relowner,'MEMBER'))) AS ok
     FROM pg_roles JOIN pg_class c ON c.oid='public.membership'::regclass WHERE rolname=current_user`);

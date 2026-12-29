@@ -2,6 +2,7 @@ import { buildTrail, type Trail } from './trail';
 import { waypoint, world } from './paths';
 import { demoServices } from './services';
 import * as T from 'three';
+import type { Occupants } from './gallery';
 import { buildMall } from './model';
 import type { View } from './plan';
 
@@ -10,15 +11,16 @@ export function createViewer(
   labels: HTMLDivElement,
   pick: (level: number, place: string) => void,
   failed: () => void,
+  occupants?:Occupants,
 ) {
   const context = canvas.getContext('webgl2', { antialias: true, alpha: true, powerPreference: 'low-power' });
   if (!context) throw new Error('WebGL 2 unavailable');
   const gl = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
-  const m = buildMall(),
+  const m = buildMall(occupants),
     iso = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 400),
     hall = new T.PerspectiveCamera(73, 1, 0.09, 180);
   const gallery = m.gallery;
-  for (const d of demoServices()) {
+  for (const d of occupants ? [] : demoServices()) {
     const [x, z] = world(d.level, waypoint(d.level, d.place));
     gallery.anchors.set(d.level + ':' + d.place, new T.Vector3(x, 0.55, z));
   }
@@ -28,7 +30,7 @@ export function createViewer(
     spread = 0,
     flight = 0,
     flightStart = 0;
-  const plain = gallery.picks[0].material;
+  const plain = gallery.picks[0]?.material;
   const highlight = new T.MeshBasicMaterial({ color: '#ffcb32', transparent: true, opacity: 0.32, depthWrite: false });
   const section = [new T.Plane(new T.Vector3(0, 0, -1), 8.71)];
   let approach = 1;

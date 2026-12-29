@@ -1,3 +1,4 @@
+import { anchor, slug, directory, route } from './directory.ts';
 import { randomBytes, createHmac } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sql } from 'drizzle-orm';
@@ -16,7 +17,6 @@ const read = (r: FastifyRequest, name: string) =>
     ?.slice(name.length + 1);
 const opaque = z.string().regex(/^[0-9a-f]{64}$/);
 
-// Entry by explicit mall choice only. QR resolution belongs to P3.
 export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
   const digest = (value: string) => createHmac('sha256', config.secret).update(value).digest('hex');
   const cookie = (reply: FastifyReply, name: string, value: string, age: number) =>
@@ -30,6 +30,30 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
         (config.origin.startsWith('https:') ? '; Secure' : ''),
     );
   const endpoint = '/v1/visitor/:mallId/session';
+  for (const view of ['directory', 'route'] as const) {
+    app.get('/v1/visitor/:mallId/' + view, async (r) => {
+      const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
+      const device = opaque.safeParse(read(r, 'icon_device')).data;
+      const bearer = opaque.safeParse(read(r, 'icon_guest_' + mallId)).data;
+      requireAccess(device && bearer, 401);
+      const data = await db.transaction(
+        async (tx) => {
+          await bind(tx, 'mall', mallId);
+          await bind(tx, 'subject', digest(mallId + ':' + device));
+          const {
+            rows: [visit],
+          } = await tx.execute<{ id: string }>(
+            sql`select g.id from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active`,
+          );
+          requireAccess(visit, 401);
+          await bind(tx, 'visit', visit.id);
+          return view === 'directory' ? directory(tx, visit.id, r.query, config.secret) : route(tx, r.query);
+        },
+        { isolationLevel: 'repeatable read', accessMode: 'read only' },
+      );
+      return { ok: true, requestId: r.id, data };
+    });
+  }
   for (const method of ['POST', 'GET', 'DELETE'] as const) {
     app.route({
       method,
@@ -37,7 +61,8 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
       handler: async (r, reply) => {
         const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
         if (method === 'DELETE') requireAccess(r.headers.origin === config.origin);
-        if (method === 'POST') z.strictObject({}).parse(r.body);
+        const zone =
+          method === 'POST' ? z.strictObject({ zone: slug.optional() }).parse(r.body).zone : undefined;
         const device = opaque.safeParse(read(r, 'icon_device')).data;
         const cookieName = 'icon_guest_' + mallId;
         const bearer = opaque.safeParse(read(r, cookieName)).data;
@@ -62,7 +87,12 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
             if (active) {
               if (method === 'DELETE')
                 await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
-              return { ...active, mallName: mall.name, created: false };
+              return {
+                ...active,
+                location: method === 'DELETE' ? null : await anchor(tx, active.id, zone),
+                mallName: mall.name,
+                created: false,
+              };
             }
           }
           requireAccess(create, 401);
@@ -75,7 +105,12 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
             await tx.execute<Visit>(sql`insert into guest_session(mall_id,visitor_id,token_digest,expires_at)
           select mall_id,id,${digest(issued)},now()+interval '30 minutes' from guest where subject=${subject}
           returning id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"`);
-          return { ...session, mallName: mall.name, created: true };
+          return {
+            ...session,
+            location: await anchor(tx, session.id, zone),
+            mallName: mall.name,
+            created: true,
+          };
         });
         if (data.created) {
           if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
@@ -90,6 +125,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
               ? { signedOut: true }
               : {
                   role: 'visitor',
+                  location: data.location,
                   mallName: data.mallName,
                   mallId,
                   visitorId: data.visitorId,

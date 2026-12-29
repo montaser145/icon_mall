@@ -1,3 +1,4 @@
+import { importIcon } from '../server/src/importIcon.ts';
 // Exercise the production identity bundle against real HTTP and an isolated PostgreSQL database.
 import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -16,6 +17,10 @@ assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(adminUrl.hostname));
 const dbName = 'identity_' + randomBytes(9).toString('hex');
 const admin = connect(adminUrl.href);
 const url = new URL('/' + dbName, adminUrl);
+const operatorName = dbName + '_operator';
+const operatorPassword = randomBytes(32).toString('hex');
+url.username = operatorName;
+url.password = operatorPassword;
 const owner = connect(url.href);
 const secret = () => randomBytes(32).toString('hex');
 url.username = dbName;
@@ -79,10 +84,12 @@ async function enroll(p) {
   await submit(p);
 }
 try {
-  await admin.query('CREATE DATABASE ' + dbName);
+  await admin.query('CREATE ROLE ' + operatorName + " LOGIN PASSWORD '" + operatorPassword + "'");
+  await admin.query('CREATE DATABASE ' + dbName + ' OWNER ' + operatorName);
   await admin.query('CREATE ROLE ' + dbName + " LOGIN PASSWORD '" + url.password + "'");
   await migrate(owner, dbName);
   const mallId = await provision(owner, { kind: 'mall', name: 'أيقون مول' });
+  await importIcon(owner, mallId, true);
   const other = await provision(owner, { kind: 'mall', name: 'Mall B' });
   const storeId = await provision(owner, { kind: 'store', name: 'متجر الورد', mallId });
   const roles = ['owner', 'cashier', 'employee', 'admin', 'super', 'finance', 'moderator'];
@@ -276,6 +283,106 @@ try {
   await g.getByText('إنهاء الزيارة').click();
   await g.getByText('انتهت زيارتك.').waitFor();
   await check(g, 'guest start, resume and end');
+  const scan = origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-stores';
+  const live = await page(360);
+  live.setDefaultTimeout(18000);
+  await live.goto(scan);
+  await live.locator('.geo-here').waitFor();
+  assert.equal(new URL(live.url()).searchParams.has('zone'), false);
+  await check(live, 'QR entry on a 360px phone');
+  await live.getByRole('searchbox').fill('بيتزا');
+  await live.locator('article').filter({ hasText: 'بيتزا' }).waitFor();
+  assert.equal(await live.locator('article').count(), 1);
+  await live.locator('article a').tap();
+  await live.locator('canvas[data-rendered=model]').waitFor();
+  await check(live, 'WebGL model from published occupancy');
+  assert.ok(await live.locator('select[name=origin]').inputValue());
+  await live.getByText('اعرض الطريق').tap();
+  await live.locator('canvas[data-route]').waitFor();
+  await live.locator('.geo-leg').filter({ hasText: 'المصعد' }).waitFor();
+  await check(live, 'route from QR through the lift');
+  await live.getByText('التالي', { exact: true }).tap();
+  await live.locator('.geo-leg').filter({ hasText: 'الوجهة' }).waitFor();
+  await live.getByRole('button', { name: '2D' }).tap();
+  await live.locator('polyline').waitFor();
+  await check(live, 'same route on the flat plan');
+  await live.getByText('إنهاء المسار').tap();
+  await live.locator('header button').tap();
+  await live.locator('h2').filter({ hasText: 'Pizza' }).waitFor();
+  await live.setViewportSize({ width: 320, height: 640 });
+  await check(live, 'English plan on a 320px phone');
+  await live.goto(origin + '/?mall=' + mallId + '&zone=unknown#v-stores');
+  await live.getByRole('alert').waitFor();
+  await live.getByText('متابعة دون الرمز').click();
+  await live.locator('.geo-here').filter({ hasText: 'الأرضي' }).waitFor();
+  await check(live, 'invalid QR retains the previous location');
+  await live.locator('nav a[href="#v-map"]').tap();
+  await live.locator('canvas[data-exploded=true]').waitFor();
+  await live.locator('.geo-levels button').filter({ hasText: 'الثاني' }).tap();
+  await live.locator('canvas[data-exploded=false]').waitFor();
+  await check(live, 'touch selection from exploded mall view');
+  await live.evaluate(() => document.querySelector('canvas').dispatchEvent(new Event('webglcontextlost')));
+  await live.locator('.geo-stage[data-mode=plan]').waitFor();
+  await check(live, 'WebGL loss automatically opens a flat plan');
+  await a.click('[data-key=structure]');
+  await a.locator('.print-qr svg').waitFor();
+  await check(a, 'QR management for a mall admin');
+  const slug = 'lobby-east';
+  await a.getByText('إضافة رمز', { exact: true }).click();
+  await a.fill('[name=slug]', slug);
+  await a.locator('.structure form').first().locator('button').click();
+  await a.locator('.structure a[href*="zone=lobby-east"]').waitFor();
+  await a.getByText('إيقاف الرمز').click();
+  await a.getByText('الرمز موقوف', { exact: true }).waitFor();
+  const denied = await page(390);
+  await denied.goto(origin + '/?mall=' + mallId + '&zone=' + slug);
+  await denied.getByRole('alert').waitFor();
+  assert.ok(!(await denied.context().cookies()).some((cookie) => cookie.name.startsWith('icon_guest')));
+  await a.getByText('تفعيل الرمز').click();
+  await a.locator('.structure a[href*="zone=lobby-east"]').waitFor();
+  await denied.reload();
+  await denied.locator('.geo-here').waitFor();
+  await check(denied, 'enable a new code and open the corresponding location');
+  await a.selectOption('.structure [name=store]', storeId);
+  await a.getByText('إضافة إلى الدليل', { exact: true }).click();
+  const listing = a.locator('form:has([name=unit])');
+  await listing.locator('[name=ar]').fill('متجر الورد');
+  await listing.locator('[name=en]').fill('Flowers');
+  const free = listing.locator('select[name=unit] option:not([disabled])').nth(1);
+  await listing.locator('select[name=unit]').selectOption(await free.getAttribute('value'));
+  await listing.locator('button').click();
+  await a.getByText('تعديل بيانات الدليل', { exact: true }).waitFor();
+  await denied.getByRole('searchbox').fill('Flowers');
+  await denied.locator('article').filter({ hasText: 'متجر الورد' }).waitFor();
+  await check(denied, 'publish a provisioned store into a vacant unit');
+  const link = await denied.locator('article a').first().getAttribute('href');
+  const vacant = await a
+    .locator('select[name=move] option')
+    .evaluateAll(
+      (options) => options.find((o) => !o.disabled && o.value && !o.textContent.includes('—')).value,
+    );
+  const newUnit = (await a.locator('select[name=move] option[value="' + vacant + '"]').innerText())
+    .split('·')[1]
+    .trim();
+  await a.selectOption('[name=move]', vacant);
+  await a.getByText('تأكيد النقل').click();
+  await a.locator('.structure [role=status]').waitFor();
+  await denied.goto(origin + '/?mall=' + mallId + link);
+  await denied.locator('canvas[data-rendered=model]').waitFor();
+  await denied
+    .locator('.geo-heading h2')
+    .filter({ hasText: 'وحدة ' + newUnit })
+    .waitFor();
+  await check(denied, 'store link follows the new occupancy after a move');
+  await a.getByText('تعديل بيانات الدليل', { exact: true }).click();
+  await a.locator('[name=listed]').uncheck();
+  await a.locator('form:has([name=listed]) button').click();
+  await a.getByText(/مخفي/).first().waitFor();
+  await denied.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await denied.getByText('هذا المحل غير متاح على الخريطة.').waitFor();
+  await denied.reload();
+  await denied.getByText('هذا المحل غير متاح على الخريطة.').waitFor();
+  await check(denied, 'hidden shop disappears from deep links');
   const offline = await page(375);
   await offline.route('**/v1/**', (r) => r.abort());
   await offline.goto(origin + '/?demo=1#platform-home');
@@ -300,6 +407,6 @@ try {
   await app?.close();
   await Promise.all([pool.end(), owner.end()]);
   await admin.query('drop database if exists ' + dbName);
-  await admin.query('drop role if exists ' + dbName);
+  await admin.query('drop role if exists ' + dbName + ',' + operatorName);
   await admin.end();
 }

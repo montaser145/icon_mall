@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiFault, errorText, type Identity, type Guest } from './api';
 import { getLang, setLangValue, t } from '../i18n';
@@ -12,24 +12,46 @@ import './style.css';
 const route = () => location.hash.slice(1);
 const channels = typeof BroadcastChannel === 'function' ? new BroadcastChannel('icon.identity') : null;
 const initialLink = () => (/^(admin|shop|platform)-/.test(route()) ? route() : '');
-function GuestEntry({ toggle }: { toggle: () => void }) {
+const Directory = lazy(() => import('./Directory'));
+function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
+  const [zone] = useState(() => new URLSearchParams(location.search).get('zone'));
+  const expired = useCallback(() => {
+    set(undefined);
+    end(true);
+  }, []);
   const mall = new URLSearchParams(location.search).get('mall') ?? '';
   const valid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(mall);
   const url = '/visitor/' + mall + '/session';
   const [visit, set] = useState<Guest>();
   const [error, fail] = useState('');
-  const [busy, wait] = useState(false);
+  const [busy, wait] = useState(valid);
   const [ended, end] = useState(false);
   useEffect(() => {
     if (!valid) return;
     const controller = new AbortController();
-    api<Guest>(url, { signal: controller.signal })
-      .then(set)
+    api<Guest>(url, { signal: controller.signal, ...(zone === null ? {} : { body: { zone } }) })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (zone !== null) {
+          const clean = new URL(location.href);
+          clean.searchParams.delete('zone');
+          history.replaceState(history.state, '', clean);
+        }
+        set(data);
+      })
       .catch((e) => {
-        if (!controller.signal.aborted && e.status !== 401) fail(errorText(e));
+        if (!controller.signal.aborted && e.status !== 401)
+          fail(
+            zone !== null && [404, 422].includes(e.status)
+              ? t('رمز الموقع غير صالح أو موقوف.', 'Location code invalid or disabled.')
+              : errorText(e),
+          );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) wait(false);
       });
     return () => controller.abort();
-  }, [url, valid]);
+  }, [url, valid, zone]);
   useEffect(() => {
     if (!visit) return;
     const timer = setTimeout(
@@ -59,6 +81,20 @@ function GuestEntry({ toggle }: { toggle: () => void }) {
       wait(false);
     }
   }
+  if (visit)
+    return (
+      <Suspense fallback={<p role="status">{t('جارٍ تحميل الدليل…', 'Loading directory…')}</p>}>
+        <Directory
+          visit={visit}
+          toggle={toggle}
+          busy={busy}
+          error={error}
+          expired={expired}
+          finish={act}
+          route={page}
+        />
+      </Suspense>
+    );
   return (
     <main className="entry card col">
       <div className="row between">
@@ -67,23 +103,27 @@ function GuestEntry({ toggle }: { toggle: () => void }) {
           {getLang() === 'ar' ? 'EN' : 'ع'}
         </button>
       </div>
-      <h1>{visit?.mallName ?? t('زيارة المول', 'Mall visit')}</h1>
+      <h1>{t('زيارة المول', 'Mall visit')}</h1>
       {error && <p role="alert">{error}</p>}
-      {valid ? (
+      {!valid ? (
+        <p>{t('افتح رابط المول لبدء الزيارة.', 'Open a valid mall link to begin.')}</p>
+      ) : busy ? (
+        <p role="status">{t('جارٍ التحقق من الموقع…', 'Checking location…')}</p>
+      ) : zone !== null && error ? (
+        <a className="btn" href={'?mall=' + mall + '#v-home'}>
+          {t('متابعة دون الرمز', 'Continue without the code')}
+        </a>
+      ) : (
         <>
           <p>
-            {visit
-              ? t('جلستك كزائر فعّالة.', 'Your guest session is active.')
-              : ended
-                ? t('انتهت زيارتك.', 'Your visit has ended.')
-                : t('يمكنك بدء الزيارة دون إنشاء حساب.', 'Start your visit without an account.')}
+            {ended
+              ? t('انتهت زيارتك.', 'Your visit has ended.')
+              : t('يمكنك بدء الزيارة دون إنشاء حساب.', 'Start your visit without an account.')}
           </p>
-          <button className="btn main" disabled={busy} onClick={act}>
-            {visit ? t('إنهاء الزيارة', 'End visit') : t('ابدأ الزيارة', 'Start visit')}
+          <button className="btn main" onClick={act}>
+            {t('ابدأ الزيارة', 'Start visit')}
           </button>
         </>
-      ) : (
-        <p>{t('افتح رابط المول لبدء الزيارة.', 'Open a valid mall link to begin.')}</p>
       )}
       <a className="btn" href="#login">
         {t('دخول الموظفين', 'Staff login')}
@@ -237,7 +277,7 @@ function App() {
       accept(null);
     });
   const common = { toggle, busy, error, run, accept, logout, clear: () => fail('') };
-  if (guest) return <GuestEntry toggle={toggle} />;
+  if (guest) return <GuestEntry toggle={toggle} page={r} />;
   if (!ready || down)
     return (
       <main className="entry card col">

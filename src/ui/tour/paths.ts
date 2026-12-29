@@ -1,5 +1,5 @@
-import { outlines } from './outlines';
-import { unitKey } from './tenants';
+import { outlines } from './outlines.ts';
+import { unitKey } from './tenants.ts';
 
 type XY = [number, number];
 export const maps = outlines.map(({ base, units }, level) => {
@@ -18,7 +18,7 @@ function within(p: number[], x: number, y: number) {
   }
   return yes;
 }
-// Local demo only. Rasterize the supplied outlines once, then walk the main connected aisle network.
+// Used for offline graph generation and the isolated demo. Rasterize the supplied outlines once, then walk the main connected aisle network.
 const cache = new Map<number, ReturnType<typeof grid>>();
 function grid(level: number) {
   const f = maps[level],
@@ -79,7 +79,7 @@ function grid(level: number) {
   }
   function nearest(key: string) {
     key = key.replace(/^!/, '');
-    const u = f.units.find((u) => u.key === key);
+    const u = key.startsWith('#') ? f.units[Number(key.slice(1))] : f.units.find((u) => u.key === key);
     const poly = u?.p;
     const anchor =
       u?.anchor ||

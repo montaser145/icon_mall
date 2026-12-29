@@ -1,3 +1,4 @@
+import { importIcon } from '../src/importIcon.ts';
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -96,7 +97,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 3);
+  assert.equal(await migrate(owner, name), 4);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -477,6 +478,168 @@ test('old tabs cannot read or write across membership changes even after switchi
   await c.request('select', { membershipId: member.cash });
   await c.request('profile', { name: 'old', email: 'user@example.com' }, 409, { ...stale, 'if-match': '1' });
   assert.equal((await c.request('/v1/profile')).name, 'cash');
+});
+const structureUrl = '/v1/views/admin-structure',
+  write = '/v1/commands/admin/structure';
+const guest = (mall: string) => '/v1/visitor/' + mall;
+const operatorSession = client();
+test('install an approximate map explicitly and expose structure only to an assured manager', async () => {
+  const result = await importIcon(owner, a, true);
+  assert.ok(result.examples >= 100);
+  await assert.rejects(importIcon(owner, a, true));
+  await importIcon(owner, b);
+  await account('mapper', 'admin', a);
+  const manager = operatorSession;
+  await manager.login('mapper');
+  await manager.request(structureUrl, undefined, 403);
+  const setup = await manager.request('enrollMfa', { password: pw });
+  const otp = createOTP(base32.decode(new URL(setup.totpURI).searchParams.get('secret')!));
+  await manager.request('verifyMfa', { code: await otp.totp() });
+  const data = await manager.request(structureUrl);
+  assert.equal(data.floors.length, 6);
+  assert.equal(data.qrs.length, 6);
+  const staff = client();
+  await staff.login('owner');
+  await staff.request(structureUrl, undefined, 403);
+  await staff.request(write, { kind: 'toggle', id: data.qrs[0].id, enabled: false }, 403, {
+    'if-match': '1',
+  });
+  assert.equal((await pool.query('select * from map_node')).rowCount, 0);
+});
+test('QR validation is atomic, preserves a valid session and isolates mall cookies', async () => {
+  const v = client(),
+    url = guest(a) + '/session';
+  await v.request(guest(a) + '/directory', undefined, 401);
+  const scan = await v.request(url, { zone: 'floor-1-gate-a' });
+  assert.equal(scan.location.slug, 'floor-1-gate-a');
+  await v.request(url, { zone: 'unknown' }, 404);
+  await v.request(guest(b) + '/session', { zone: 'unknown' }, 404);
+  assert.deepEqual(await v.request(url), scan);
+  await v.request(guest(b) + '/session', { zone: 'floor-0-gate-a' });
+  const bData = await v.request(guest(b) + '/directory');
+  assert.equal(bData.total, 0);
+  await v.request(guest(a) + '/directory?floorId=' + bData.floors[0].id, undefined, 422);
+  const admin = operatorSession;
+  const info = await admin.request(structureUrl);
+  const toggle = { kind: 'toggle', id: info.qrs[3].id, enabled: false };
+  const headers = { 'if-match': String(info.map.revision), 'idempotency-key': randomUUID() };
+  const next = await admin.request(write, toggle, 200, headers);
+  assert.deepEqual(await admin.request(write, toggle, 200, headers), next);
+  await admin.request(write, toggle, 409, { 'if-match': headers['if-match'] });
+  await v.request(url, { zone: info.qrs[3].slug }, 404);
+  assert.deepEqual(await v.request(url), scan);
+  await v.request(url, undefined, 200, {}, 'DELETE');
+  await v.request(guest(a) + '/directory', undefined, 401);
+  assert.equal((await v.request(guest(b) + '/directory')).total, 0);
+});
+test('neutral bilingual results, stable pagination and stale or foreign cursors', async () => {
+  const v = client(),
+    base = guest(a) + '/directory';
+  await v.request(guest(a) + '/session', {});
+  const first = await v.request(base + '?limit=2');
+  const next = await v.request(base + '?limit=2&cursor=' + first.nextCursor);
+  assert.equal(new Set([...first.directory, ...next.directory].map((x) => x.id)).size, 4);
+  await v.request(base + '?limit=3&cursor=' + first.nextCursor, undefined, 409);
+  await v.request(base + '?limit=101', undefined, 422);
+  for (const q of ['بيتزا', 'pizza']) {
+    const page = await v.request(base + '?q=' + encodeURIComponent(q));
+    assert.equal(page.total, 1);
+    assert.equal(page.directory[0].name.en, 'Pizza');
+    assert.ok(!('price' in page.directory[0]) && !('phone' in page.directory[0]));
+  }
+});
+test('database route crosses floors by lift, then relocation changes shape and invalidates the old route', async () => {
+  const v = client(),
+    base = guest(a);
+  const start = await v.request(base + '/session', { zone: 'floor-0-gate-a' });
+  const snapshot = await v.request(base + '/directory?q=Pizza');
+  const pizza = snapshot.directory[0];
+  const path =
+    base +
+    '/route?from=' +
+    start.location.nodeId +
+    '&version=' +
+    snapshot.map.id +
+    '&mode=lift&revision=' +
+    snapshot.revision +
+    '&to=';
+  const trip = await v.request(path + pizza.nodeId);
+  assert.equal(trip.legs.length, 6);
+  assert.equal(trip.legs[0].transfer, 'lift');
+  await v.request(path + randomUUID(), undefined, 404);
+  const admin = operatorSession;
+  const info = await admin.request(structureUrl);
+  const free = info.units.find(
+    (x: { storeId: string | null; floorId: string }) => !x.storeId && x.floorId === info.floors[0].id,
+  );
+  const change = { kind: 'move', storeId: pizza.id, unitId: free.id };
+  const headers = { 'if-match': snapshot.revision };
+  await admin.request(write, { ...change, unitId: randomUUID() }, 404, headers);
+  await admin.request(write, change, 200, headers);
+  await v.request(path + pizza.nodeId, undefined, 409);
+  const moved = (await v.request(base + '/directory?q=pizza')).directory[0];
+  assert.equal(moved.shapeId, free.shapeId);
+  assert.notEqual(moved.nodeId, pizza.nodeId);
+  assert.equal(moved.id, pizza.id);
+});
+test('concurrent guest directory requests cannot mix malls and never grant guest writes', async () => {
+  const v = client();
+  const scan = await v.request(guest(a) + '/session', { zone: 'floor-0-gate-a' });
+  await v.request(guest(b) + '/session', { zone: 'floor-0-gate-a' });
+  await Promise.all(
+    Array.from({ length: 18 }, async (_, i) => {
+      const data = await v.request(guest(i % 2 ? a : b) + '/directory?limit=1');
+      assert.equal(data.directory.length, i % 2);
+      assert.equal(data.location.nodeId === scan.location.nodeId, Boolean(i % 2));
+    }),
+  );
+  const db = await pool.connect();
+  try {
+    await db.query('begin');
+    const {
+      rows: [g],
+    } = await owner.query('select subject from guest where id=$1', [scan.visitorId]);
+    await db.query(
+      "select set_config('icon.mall',$1,true),set_config('icon.visit',$2,true),set_config('icon.subject',$3,true)",
+      [a, scan.sessionId, g.subject],
+    );
+    assert.equal((await db.query('select id from mall_floor')).rowCount, 6);
+    assert.equal((await db.query('select id from mall_floor where mall_id=$1', [b])).rowCount, 0);
+    assert.equal((await db.query('update mall_qr set enabled=false')).rowCount, 0);
+    await db.query("select set_config('icon.mall',$1,true)", [b]);
+    assert.equal((await db.query('select * from unit_shape')).rowCount, 0);
+  } finally {
+    await db.query('rollback');
+    db.release();
+  }
+});
+test('admin swaps require both occupants, reject duplicate floors and keep unmapped stores out of 3D', async () => {
+  const c = operatorSession;
+  const current = await c.request(structureUrl);
+  const [x, y] = current.directory;
+  const move = { kind: 'move', storeId: x.id, unitId: y.unitId };
+  let headers = { 'if-match': String(current.map.revision) };
+  await c.request(write, move, 409, headers);
+  const swapped = await c.request(write, { ...move, swapWith: y.id }, 200, headers);
+  const changes = await c.request(structureUrl);
+  const byId = (id: string) => changes.directory.find((u: { id: string }) => u.id === id);
+  assert.equal(byId(x.id).shapeId, y.shapeId);
+  assert.equal(byId(y.id).shapeId, x.shapeId);
+  headers = { 'if-match': swapped.revision };
+  const newFloor = { kind: 'floor', level: 8, name: { ar: 'مكاتب', en: 'Offices' } };
+  await c.request(write, { ...newFloor, level: 0 }, 409, headers);
+  const f = await c.request(write, newFloor, 200, headers);
+  const u = await c.request(write, { kind: 'unit', floorId: f.id, number: 1 }, 200, {
+    'if-match': f.revision,
+  });
+  await c.request(write, { ...move, unitId: u.id }, 200, { 'if-match': u.revision });
+  const v = client();
+  await v.request(guest(a) + '/session', {});
+  const result = await v.request(guest(a) + '/directory?floorId=' + f.id);
+  assert.equal(result.total, 1);
+  assert.equal(result.directory[0].shapeId, null);
+  assert.equal(result.directory[0].nodeId, null);
+  assert.ok(!result.map.occupancy.some((o: { id: string }) => o.id === x.id));
 });
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));
