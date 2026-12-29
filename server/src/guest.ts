@@ -39,7 +39,8 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
         if (method === 'DELETE') requireAccess(r.headers.origin === config.origin);
         if (method === 'POST') z.strictObject({}).parse(r.body);
         const device = opaque.safeParse(read(r, 'icon_device')).data;
-        const bearer = opaque.safeParse(read(r, 'icon_guest')).data;
+        const cookieName = 'icon_guest_' + mallId;
+        const bearer = opaque.safeParse(read(r, cookieName)).data;
         const create = method === 'POST';
         requireAccess(create || (device && bearer), 401);
         const subjectToken = device ?? token();
@@ -48,10 +49,10 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
         const data = await db.transaction(async (tx) => {
           await bind(tx, 'mall', mallId);
           await bind(tx, 'subject', subject);
-          requireAccess(
-            (await tx.execute(sql`select 1 from mall where id=${mallId} and active`)).rowCount,
-            404,
-          );
+          const {
+            rows: [mall],
+          } = await tx.execute(sql`select name from mall where id=${mallId} and active`);
+          requireAccess(mall, 404);
           if (bearer) {
             const {
               rows: [active],
@@ -61,7 +62,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
             if (active) {
               if (method === 'DELETE')
                 await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
-              return { ...active, created: false };
+              return { ...active, mallName: mall.name, created: false };
             }
           }
           requireAccess(create, 401);
@@ -74,13 +75,13 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
             await tx.execute<Visit>(sql`insert into guest_session(mall_id,visitor_id,token_digest,expires_at)
           select mall_id,id,${digest(issued)},now()+interval '30 minutes' from guest where subject=${subject}
           returning id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"`);
-          return { ...session, created: true };
+          return { ...session, mallName: mall.name, created: true };
         });
         if (data.created) {
           if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
-          cookie(reply, 'icon_guest', issued, 1800);
+          cookie(reply, cookieName, issued, 1800);
         }
-        if (method === 'DELETE') cookie(reply, 'icon_guest', '', 0);
+        if (method === 'DELETE') cookie(reply, cookieName, '', 0);
         return {
           ok: true,
           requestId: r.id,
@@ -89,6 +90,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
               ? { signedOut: true }
               : {
                   role: 'visitor',
+                  mallName: data.mallName,
                   mallId,
                   visitorId: data.visitorId,
                   sessionId: data.id,

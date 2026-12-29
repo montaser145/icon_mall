@@ -43,7 +43,7 @@ export function identity(pool: pg.Pool, config: Settings, send?: Sender) {
         const {
           rows: [recipient],
         } = await pool.query(
-          'select "phoneNumber" as phone from "user" u join principal p on u.id=p.id where u.id=$1 and p.active',
+          'select "phoneNumber" as phone from "user" u where u.id=$1 and delivery_allowed(u.id,true)',
           [user.id],
         );
         if (send && recipient) await send({ phoneNumber: recipient.phone, code: token });

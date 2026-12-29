@@ -17,3 +17,8 @@ export const ROLE_PERMS: Record<Role, Perm[]> = {
   cashier: ['m.redeem', 'm.settings'],
   visitor: [],
 };
+
+// A custom grant may restrict a role, never expand it.
+export function effectivePermissions(role: Role, custom?: Perm[] | null): Perm[] {
+  return ROLE_PERMS[role].filter((p) => custom == null || custom.includes(p));
+}

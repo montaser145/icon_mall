@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:identity": "vite --mode identity --host 127.0.0.1 --strictPort",
+    "build:identity": "tsc --noEmit && vite build --mode identity",
+    "test:identity": "npm run build:identity && node tests/identity.mjs",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src contracts tests",

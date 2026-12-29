@@ -43,6 +43,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
     }
     await db.query(`
       GRANT USAGE ON SCHEMA public TO ${role};
+      GRANT EXECUTE ON FUNCTION identity_choices(),may_manage_team(boolean),delivery_allowed(uuid,boolean) TO ${role};
       GRANT SELECT,INSERT,UPDATE,DELETE ON "user","account","session",verification,"twoFactor",login_challenge,login_limit,auth_context TO ${role};
       GRANT SELECT ON principal,mall,store,membership TO ${role};
       GRANT UPDATE(contact_email,notify,revision) ON principal TO ${role};

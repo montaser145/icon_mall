@@ -33,6 +33,7 @@ const prefix = '/v1/commands/auth/';
 let clients = 0;
 function client() {
   const remoteAddress = '127.0.0.' + ++clients;
+  let context = '';
   const jar = new Map<string, string>();
   async function request(
     url: string,
@@ -49,6 +50,7 @@ function client() {
         cookie: Array.from(jar, ([k, v]) => k + '=' + v).join('; '),
         origin: config.origin,
         'idempotency-key': randomUUID(),
+        'x-icon-context': context,
         ...headers,
       },
       payload: body,
@@ -65,11 +67,19 @@ function client() {
     }
     assert.ok(!response.body.includes(pw));
     assert.ok(!data.data?.token);
+    if (data.data?.context) context = data.data.context;
     return data.data;
   }
   const login = (who: string, status = 200) =>
     request('password', { phone: phones[who], password: pw }, status);
-  return { jar, request, login };
+  return {
+    jar,
+    request,
+    login,
+    get context() {
+      return context;
+    },
+  };
 }
 async function account(who: string, role: string, mallId: string, storeId: string | null = null) {
   phones[who] = '059' + String(Object.keys(phones).length + 1).padStart(7, '0');
@@ -86,7 +96,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 2);
+  assert.equal(await migrate(owner, name), 3);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -113,7 +123,7 @@ after(async () => {
 });
 test('real restricted runtime, closed by default, no cross-mall foreign references', async () => {
   await assert.rejects(checkRuntime(owner));
-  for (const table of ['membership', 'store', 'guest', 'guest_session'])
+  for (const table of ['principal', 'auth_context', 'mall', 'membership', 'store', 'guest', 'guest_session'])
     assert.equal((await pool.query('select * from ' + table)).rowCount, 0);
   await assert.rejects(pool.query('update principal set platform_owner=true'), { code: '42501' });
   await assert.rejects(
@@ -137,6 +147,15 @@ test('credential login and logout invalidate the old session cookie', async () =
   await c.request('/v1/staff', undefined, 403);
   await c.request('logout', {});
   await copy.request('/v1/session', undefined, 401);
+});
+test('team pagination rejects another store or mall cursor and scope overrides', async () => {
+  const c = client();
+  await c.login('owner');
+  const first = await c.request('/v1/staff');
+  assert.deepEqual(await c.request('/v1/staff?after=' + first[0].id), first.slice(1));
+  await c.request('/v1/staff?after=' + member.other, undefined, 404);
+  await c.request('/v1/staff?after=' + member.finance, undefined, 404);
+  await c.request('/v1/staff?mallId=' + b, undefined, 422);
 });
 test('same-store staff and narrowed permission, replay and revocation in existing session', async () => {
   const c = client(),
@@ -178,7 +197,12 @@ test('enroll and require a real second factor on subsequent admin and platform l
     await c.request('verifyMfa', { code: current === '000000' ? '999999' : '000000' }, 401);
     assert.equal((await c.request('verifyMfa', { code: current })).role, first.role);
     if (who === 'platform') {
+      assert.equal((await c.request('/v1/platform/malls')).length, 2);
+      const beforePreview = c.context;
       assert.equal((await c.request('preview', { mallId: a })).readOnly, true);
+      await c.request('/v1/platform/malls', undefined, 403);
+      await c.request('preview', { mallId: b }, 403);
+      await c.request('/v1/profile', undefined, 409, { 'x-icon-context': beforePreview });
       assert.equal((await c.request('/v1/scope')).mall.id, a);
       await c.request('/v1/profile', undefined, 403);
       await c.request('/v1/staff', undefined, 403);
@@ -212,6 +236,7 @@ test('guest identity is scoped by mall and a revoked session cannot be replayed'
   assert.equal(first.visitorId, second.visitorId);
   assert.notEqual(first.sessionId, second.sessionId);
   assert.notEqual((await c.request(other, {})).visitorId, first.visitorId);
+  assert.deepEqual(await c.request(url), second);
 });
 test('no scope leaks between concurrent requests sharing three pooled connections', async () => {
   const c = client(),
@@ -284,6 +309,7 @@ test('stale concurrent staff updates have only one winner and one audit', async 
           origin: config.origin,
           'if-match': '1',
           'idempotency-key': randomUUID(),
+          'x-icon-context': x.context,
           cookie: Array.from(x.jar, ([k, v]) => k + '=' + v).join('; '),
         },
         payload: { id: member.cash, permissions: ['m.redeem'], active: true },
@@ -379,28 +405,46 @@ test('real loopback HTTP sign-in sets a private cookie, with SMS disabled by def
   }
 });
 test('database policies block foreign reads and writes even without a WHERE scope filter', async () => {
-  const client = await pool.connect();
+  const signed = client();
+  await signed.login('owner');
+  const sid = (
+    await owner.query('select id from "session" where "userId"=$1 order by "createdAt" desc limit 1', [
+      ids.owner,
+    ])
+  ).rows[0].id;
+  const connection = await pool.connect();
   try {
-    await client.query('BEGIN');
-    await client.query(
+    await connection.query('BEGIN');
+    await connection.query(
       `select set_config('icon.actor',$1,true),set_config('icon.mall',$2,true),
-      set_config('icon.store',$3,true),set_config('icon.staff','on',true)`,
-      [ids.owner, a, one],
+      set_config('icon.store',$3,true),set_config('icon.staff','on',true),set_config('icon.sid',$4,true)`,
+      [ids.owner, a, one, sid],
     );
-    assert.deepEqual((await client.query('select id from store')).rows, [{ id: one }]);
-    assert.equal((await client.query('select * from membership where store_id=$1', [two])).rowCount, 0);
+    assert.deepEqual((await connection.query('select id from principal')).rows, [{ id: ids.owner }]);
+    assert.equal((await connection.query('select * from auth_context')).rowCount, 1);
     assert.equal(
-      (await client.query('update membership set active=false where user_id=$1', [ids.finance])).rowCount,
+      (await connection.query("update principal set contact_email='x@example.org' where id=$1", [ids.other]))
+        .rowCount,
+      0,
+    );
+    assert.deepEqual((await connection.query('select id from mall')).rows, [{ id: a }]);
+    assert.deepEqual((await connection.query('select id from store')).rows, [{ id: one }]);
+    assert.equal((await connection.query('select * from membership where store_id=$1', [two])).rowCount, 0);
+    assert.equal(
+      (await connection.query('update membership set active=false where user_id=$1', [ids.finance])).rowCount,
       0,
     );
     assert.equal(
-      (await client.query('update membership set active=false where user_id=$1', [ids.owner])).rowCount,
+      (await connection.query('update membership set active=false where user_id=$1', [ids.owner])).rowCount,
       0,
     );
-    await client.query('ROLLBACK');
-    assert.equal((await client.query('select * from membership')).rowCount, 0);
+    await connection.query("select set_config('icon.store',$1,true)", [two]);
+    assert.equal((await connection.query('select * from membership')).rowCount, 0);
+    assert.equal((await connection.query('select * from store')).rowCount, 0);
+    await connection.query('ROLLBACK');
+    assert.equal((await connection.query('select * from membership')).rowCount, 0);
   } finally {
-    client.release(true);
+    connection.release(true);
   }
 });
 test('expired session and suspended store immediately lose access', async () => {
@@ -411,6 +455,28 @@ test('expired session and suspended store immediately lose access', async () => 
   await owner.query('update store set active=true where id=$1', [one]);
   await owner.query('update "session" set "expiresAt"=now() where "userId"=$1', [ids.owner]);
   await c.request('/v1/session', undefined, 401);
+});
+test('old tabs cannot read or write across membership changes even after switching back', async () => {
+  const alt = await provision(owner, {
+    kind: 'membership',
+    mallId: b,
+    storeId: null,
+    role: 'moderator',
+    accountId: ids.cash,
+  });
+  const c = client();
+  const choices = await c.login('cash');
+  assert.equal(choices.step, 'select');
+  assert.equal(choices.memberships.find((m: { id: string }) => m.id === member.cash).storeName, 'A1');
+  await c.request('select', { membershipId: member.cash });
+  const stale = { 'x-icon-context': c.context };
+  await c.request('select', { membershipId: alt });
+  await c.request('/v1/scope', undefined, 409, stale);
+  await c.request('/v1/profile', undefined, 409, { 'x-icon-context': '' });
+  assert.equal((await c.request('/v1/scope')).mall.id, b);
+  await c.request('select', { membershipId: member.cash });
+  await c.request('profile', { name: 'old', email: 'user@example.com' }, 409, { ...stale, 'if-match': '1' });
+  assert.equal((await c.request('/v1/profile')).name, 'cash');
 });
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));

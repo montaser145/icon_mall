@@ -1,7 +1,7 @@
 import './openHours';
 /* كل عطل أُبلغ عنه في UI-03 له اختبار هنا */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DAY, budgetOf, isPro, offerVisible, quotaOf, startOfMonth, subOf } from '../src/domain/rules';
+import { permsOf, DAY, budgetOf, isPro, offerVisible, quotaOf, startOfMonth, subOf } from '../src/domain/rules';
 import { blockerOf, campaignLive, campaignState, cardState, impactOf, shownTimes, todayOffers, visibleOffers, visitorSpot } from '../src/domain/selectors';
 import { admin, auth, platform, shop, system, visitor, visitorOf } from '../src/data/services';
 import { getDB, getSession, now, resetDB, setSession } from '../src/data/store';
@@ -138,4 +138,10 @@ describe('المنصة', () => {
 it('الطريق على المخطط يمشي في الممر ولا يقطع الفراغ الأوسط', () => {
   const P: [number, number][] = [[240, 175], [425, 175], [535, 175], [175, 230], [175, 410], [535, 220], [535, 345], [350, 450], [535, 450]];
   for (const a of P) for (const b of P) { const w = walk(a, b); expect(w[0]).toEqual(a); expect(w.at(-1)).toEqual(b); for (let i = 1; i < w.length; i++) { const [p, q] = [w[i - 1], w[i]]; expect(p[0] === q[0] || p[1] === q[1]).toBe(true); const x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2; expect(x > 210 && x < 490 && y > 210 && y < 410).toBe(false); } }
+});
+
+it('يقيّد الدور صلاحيات الموظف المخصصة في وضع التجربة أيضًا', () => {
+  const cashier = getDB().users.find(u => u.role === 'cashier')!;
+  expect(permsOf({ ...cashier, active: true, perms: ['staff', 'platform', 'm.redeem'] })).toEqual(['m.redeem']);
+  expect(permsOf({ ...cashier, active: true, perms: [] })).toEqual([]);
 });

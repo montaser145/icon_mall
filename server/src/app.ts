@@ -11,6 +11,7 @@ import {
   changeAccess,
   Fault,
   loadContext,
+  contextVersion,
   once,
   requireAccess,
   resolve,
@@ -94,7 +95,15 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
   async function scoped<T>(r: FastifyRequest, run: (tx: Tx, c: Context) => Promise<T>) {
     const session = await auth.getSession({ headers: headersFor(r) });
     requireAccess(session, 401);
-    return result(r, await db.transaction(async (tx) => run(tx, await loadContext(tx, session))));
+    return result(
+      r,
+      await db.transaction(async (tx) => {
+        const c = await loadContext(tx, session);
+        if (r.routeOptions.url !== '/v1/session')
+          requireAccess(r.headers['x-icon-context'] === contextVersion(c), 409);
+        return run(tx, c);
+      }),
+    );
   }
   // Never forward auth response bodies or bearer tokens to the client.
   async function signIn(r: FastifyRequest, reply: FastifyReply, res: Response, assured = false) {
@@ -111,6 +120,8 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
     const s = await auth.getSession({ headers });
     requireAccess(s, 401);
     const info = await db.transaction(async (tx) => {
+      await bind(tx, 'actor', s.user.id);
+      await bind(tx, 'sid', s.session.id);
       await tx.execute(sql`insert into auth_context(session_id,assured) values(${s.session.id},${assured})
         on conflict(session_id) do update set assured=auth_context.assured or excluded.assured`);
       const c = await loadContext(tx, s);
@@ -140,6 +151,13 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
     await pool.query('select 1 from principal limit 0');
     return { ok: true };
   });
+  app.get('/v1/identity/options', async (r) => result(r, { sms: !!send }));
+  app.get('/v1/platform/malls', (r) =>
+    scoped(r, async (tx, c) => {
+      requireAccess(c.platform_owner && !c.step && !c.preview);
+      return (await tx.execute(sql`select id,name,active from mall order by name,id`)).rows;
+    }),
+  );
   app.get('/v1/session', (r) => scoped(r, view));
   app.post(path + 'password', limited, async (r, reply) => {
     const input = z.strictObject({ phone, password }).parse(r.body);
@@ -159,8 +177,7 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
     await throttle('sms:' + input.phone, 3);
     const id = randomUUID();
     const active = await pool.query(
-      `select 1 from "user" u join principal p on p.id=u.id
-      where u."phoneNumber"=$1 and p.active and not p.platform_owner and not coalesce(u."twoFactorEnabled",false)`,
+      `select 1 from "user" u where u."phoneNumber"=$1 and delivery_allowed(u.id,false)`,
       [input.phone],
     );
     if (active.rowCount) {
@@ -267,9 +284,11 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
     scoped(r, async (tx, c) => {
       const { membershipId } = z.strictObject({ membershipId: z.uuid() }).parse(r.body);
       requireAccess(!c.step && !c.platform_owner && c.members.some((m) => m.id === membershipId));
-      await tx.execute(sql`update auth_context set selection=${membershipId} where session_id=${c.sid}`);
+      await tx.execute(
+        sql`update auth_context set selection=${membershipId},epoch=gen_random_uuid() where session_id=${c.sid}`,
+      );
       await audit(tx, c.user, null, 'select', membershipId);
-      return view(tx, { ...c, selection: membershipId });
+      return view(tx, await loadContext(tx, { session: { id: c.sid }, user: { id: c.user } }));
     }),
   );
   for (const start of [true, false]) {
@@ -278,11 +297,12 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
         requireAccess(c.platform_owner && !c.step);
         const mall = start ? z.strictObject({ mallId: z.uuid() }).parse(r.body).mallId : null;
         if (!start) empty.parse(r.body);
+        requireAccess(!start || !c.preview);
         if (mall) requireAccess((await tx.execute(sql`select 1 from mall where id=${mall}`)).rowCount, 404);
-        await tx.execute(sql`update auth_context set preview_mall=${mall},
+        await tx.execute(sql`update auth_context set epoch=gen_random_uuid(), preview_mall=${mall},
         preview_until=${mall ? sql`now()+interval '10 minutes'` : sql`null`} where session_id=${c.sid}`);
         await audit(tx, c.user, null, start ? 'preview' : 'end-preview', mall ?? c.preview);
-        return view(tx, { ...c, preview: mall });
+        return view(tx, await loadContext(tx, { session: { id: c.sid }, user: { id: c.user } }));
       }),
     );
   }
@@ -334,7 +354,11 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
       return { mall, store, readOnly: a.readOnly };
     }),
   );
-  app.get('/v1/staff', (r) => scoped(r, async (tx, c) => staff(tx, await resolve(tx, c))));
+  app.get('/v1/staff', (r) =>
+    scoped(r, async (tx, c) =>
+      staff(tx, await resolve(tx, c), z.strictObject({ after: z.uuid().optional() }).parse(r.query).after),
+    ),
+  );
   app.post(path + 'access', (r) =>
     scoped(r, async (tx, c) =>
       changeAccess(

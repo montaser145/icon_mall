@@ -1,6 +1,8 @@
 # ICON Mall · P0 baseline
 
-Target decisions for P1 onward, based on UI-08.1. P1 adds a separate [identity API](../server/src/app.ts) and [PostgreSQL migrations](../server/sql). The UI still runs on mocks. The contracts below describe the target, including later phases.
+Target decisions for P1 onward, based on UI-08.1. P1 adds a separate [identity API](../server/src/app.ts) and [PostgreSQL migrations](../server/sql). P2 connects login, guest sessions, membership switching, account settings, staff and read-only platform preview to this API. The default demo remains isolated from live identity. The contracts below describe the target, including later phases.
+
+With Node 24 and the migrated API running on loopback port 3000, set the API’s `APP_ORIGIN` to the exact Vite origin. Run `npm run dev:identity` or build `dist-identity` with `npm run build:identity` and proxy `/v1` on the same origin. The session response supplies `context` for `X-Icon-Context` on scoped requests. On conflict refresh the session and review before resubmitting. `npm run test:identity` uses a local `TEST_ADMIN_URL`, Chromium and a disposable database. The demo and identity builds do not share accounts or fall back to each other.
 
 ## Boundaries and delivery order
 

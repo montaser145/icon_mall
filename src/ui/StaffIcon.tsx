@@ -1,6 +1,7 @@
 import { Icon } from './art';
 
 const paths: Record<string, string> = {
+  switch: 'M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4', account:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-5 3-7 8-7s8 2 8 7',
   sound: 'M3 9h4l5-5v16l-5-5H3zM15 8q4 4 0 8M18 5q7 7 0 14',
   hand: 'M8 12V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7q0 7-7 7h-1q-4 0-6-4L3 12q0-3 3-1l2 2',
   haptic: 'M8 3h8v18H8zM5 7v10M2 9v6M19 7v10M22 9v6',

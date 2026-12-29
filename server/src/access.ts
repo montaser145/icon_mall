@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
-import { ROLE_PERMS } from '../../src/domain/permissions.ts';
+import { ROLE_PERMS, effectivePermissions } from '../../src/domain/permissions.ts';
 import type { Role, Perm } from '../../src/domain/permissions.ts';
 import { bind, type Tx } from './db.ts';
 
@@ -36,32 +36,35 @@ export interface Actor {
   scope: string;
   preview: boolean;
 }
-export function allowed(role: Role, custom: Perm[] | null) {
-  return ROLE_PERMS[role].filter((p) => custom === null || custom.includes(p));
-}
 export type Session = { session: { id: string }; user: { id: string } };
 export async function loadContext(tx: Tx, session: Session) {
   const user = session.user.id;
   await bind(tx, 'actor', user);
+  await bind(tx, 'sid', session.session.id);
   const {
     rows: [row],
   } = await tx.execute<{
     name: string;
+    epoch: string;
     platform_owner: boolean;
     mfa: boolean;
     assured: boolean;
     selection: string | null;
     preview: string | null;
-  }>(sql`select u.name,p.platform_owner,u."twoFactorEnabled" as mfa,c.assured,c.selection,
+  }>(sql`select u.name,c.epoch,p.platform_owner,u."twoFactorEnabled" as mfa,c.assured,c.selection,
     case when c.preview_until>now() then c.preview_mall end as preview
     from principal p join "user" u on u.id=p.id join "session" s on s."userId"=p.id
     join auth_context c on c.session_id=s.id
     where p.id=${user} and p.active and s.id=${session.session.id} and s."expiresAt">now()
     for update of c`);
   requireAccess(row, 401);
-  const { rows: members } = await tx.execute<Member>(
-    sql`select * from membership where user_id=${user} and active`,
-  );
+  const { rows: members } = await tx.execute<
+    Pick<Member, 'id' | 'role' | 'permissions' | 'mall_id' | 'store_id' | 'revision'> & {
+      mall_name: string;
+      store_name: string | null;
+      writable: boolean;
+    }
+  >(sql`select * from identity_choices()`);
   requireAccess(row.platform_owner || members.length);
   const needsMfa = row.platform_owner || row.mfa || members.some((m) => m.role === 'admin');
   return {
@@ -103,7 +106,7 @@ export async function resolve(tx: Tx, c: Context): Promise<Actor> {
     );
     requireAccess(store.rowCount);
   }
-  const permissions = allowed(m.role, m.permissions);
+  const permissions = effectivePermissions(m.role, m.permissions);
   if (permissions.includes('staff') || permissions.includes('m.staff')) await bind(tx, 'staff', 'on');
   return {
     ...base,
@@ -116,18 +119,31 @@ export async function resolve(tx: Tx, c: Context): Promise<Actor> {
     preview: false,
   };
 }
+// A version marker, never an authentication credential. It also changes on permission revocation.
+export function contextVersion(c: Context) {
+  const m = c.members.find((m) => m.id === c.selection);
+  return createHash('sha256')
+    .update(JSON.stringify([c.epoch, c.selection, c.preview, c.step, m?.revision, m?.writable]))
+    .digest('hex');
+}
 export async function view(tx: Tx, c: Context) {
-  if (c.step) return { step: c.step };
+  const context = contextVersion(c);
+  if (c.step) return { step: c.step, context };
   const memberships = c.members.map((m) => ({
     id: m.id,
     role: m.role,
     mallId: m.mall_id,
     storeId: m.store_id,
+    mallName: m.mall_name,
+    storeName: m.store_name,
+    readOnly: !m.writable,
   }));
   if (!c.platform_owner && !c.members.some((m) => m.id === c.selection))
-    return { step: 'select', memberships };
+    return { step: 'select', memberships, context };
   const a = await resolve(tx, c);
   return {
+    context,
+    selection: c.selection,
     name: a.name,
     role: a.role,
     permissions: a.permissions,
@@ -152,12 +168,22 @@ export async function audit(
 export function requireStaff(a: Actor) {
   requireAccess(!a.preview && a.permissions.includes(a.storeId ? 'm.staff' : 'staff'));
 }
-export async function staff(tx: Tx, a: Actor) {
+export async function staff(tx: Tx, a: Actor, after?: string) {
   requireStaff(a);
+  if (after)
+    requireAccess(
+      (
+        await tx.execute(
+          sql`select id from membership where id=${after} and mall_id=${a.mallId} and store_id is not distinct from ${a.storeId}::uuid`,
+        )
+      ).rowCount,
+      404,
+    );
   return (
     await tx.execute(sql`select m.id,u.name,m.role,m.active,m.permissions,m.revision from membership m
     join "user" u on u.id=m.user_id where m.mall_id=${a.mallId}
-    and m.store_id is not distinct from ${a.storeId}::uuid order by m.id limit 100`)
+    and m.store_id is not distinct from ${a.storeId}::uuid
+    ${after ? sql`and m.id > ${after}` : sql``} order by m.id limit 31`)
   ).rows;
 }
 // Check current authority first, then serialize equal keys inside the same transaction as the write.
@@ -209,7 +235,9 @@ export async function changeAccess(
   const ceiling = ROLE_PERMS[target.role];
   const grants = input.permissions ?? ceiling;
   requireAccess(grants.every((p) => ceiling.includes(p as Perm) && a.permissions.includes(p as Perm)));
-  requireAccess(allowed(target.role, target.permissions).every((p) => a.permissions.includes(p)));
+  requireAccess(
+    effectivePermissions(target.role, target.permissions).every((p) => a.permissions.includes(p)),
+  );
   return once(tx, a, key, 'access', [revision, input], async () => {
     const result = await tx.execute(sql`update membership set active=${input.active},
     permissions=${input.permissions === null ? sql`null` : sql`array(select jsonb_array_elements_text(${JSON.stringify(grants)}::jsonb))`},

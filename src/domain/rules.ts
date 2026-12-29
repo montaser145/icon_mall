@@ -1,4 +1,4 @@
-import { ROLE_PERMS } from './permissions';
+import { ROLE_PERMS, effectivePermissions } from './permissions';
 import { baseTokens, dollars, price, ratesFor, units } from './pricing';
 /** قواعد العمل: دوال خالصة بلا واجهة ولا تخزين. نفسها تُنقل إلى الخادم لاحقًا. */
 import type { AiConfig, Coupon, DB, Feature, ID, Invoice, Lifecycle, Mall, Moderated, Offer, Perm, Product, RedeemResult, Store, Subscription, User } from './types';
@@ -11,7 +11,7 @@ export const addMonths = (t: number, m: number) => { const d = new Date(t); cons
 
 /* ---------- الصلاحيات ---------- */
 export { ROLE_PERMS };
-export const permsOf = (u: User | null): Perm[] => (!u || !u.active ? [] : u.perms ?? ROLE_PERMS[u.role]);
+export const permsOf = (u: User | null): Perm[] => (!u || !u.active ? [] : effectivePermissions(u.role, u.perms));
 export const can = (u: User | null, p: Perm) => permsOf(u).includes(p);
 
 /* ---------- الاشتراك ---------- */
