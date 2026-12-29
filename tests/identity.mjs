@@ -141,6 +141,16 @@ try {
   await p.locator('input[name=name]').waitFor();
   assert.equal(await p.inputValue('input[name=name]'), 'ورد');
   await check(p, 'profile persisted across reload');
+  await p.fill('input[name=name]', 'تعديل لم يُحفظ');
+  await p.route('**/v1/session', (r) => r.abort());
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor();
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await p.unroute('**/v1/session');
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor({ state: 'detached' });
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await check(p, 'a dropped connection keeps unsaved edits');
   await p.click('[data-key=staff]');
   await p.locator('summary').filter({ hasText: 'Staff 2' }).click();
   const edit = p.locator('.person[open]');
@@ -169,6 +179,13 @@ try {
   await active.check();
   await edit.locator('button').click();
   await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  await edit.locator('[value="m.offers"]').check();
+  await edit.locator('button').click();
+  await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  const { rows: restored } = await owner.query(
+    `select m.permissions from membership m join "user" u on u.id=m.user_id where u.name='Staff 2'`,
+  );
+  assert.deepEqual(restored, [{ permissions: null }], 'full access follows the role default');
   await owner.query(
     `with people as (
     insert into "user"(name,email,"phoneNumber")
@@ -301,6 +318,27 @@ try {
   await live.locator('canvas[data-route]').waitFor();
   await live.locator('.geo-leg').filter({ hasText: 'المصعد' }).waitFor();
   await check(live, 'route from QR through the lift');
+  await live.route('**/directory?**', (r) => r.abort());
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await live.getByRole('alert').waitFor();
+  assert.ok(await live.locator('.geo-leg').isVisible());
+  await live.unroute('**/directory?**');
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await live.getByRole('alert').waitFor({ state: 'detached' });
+  await check(live, 'a dropped connection keeps the active route');
+  await a.click('[data-key=structure]');
+  await a.getByText('إضافة فئة', { exact: true }).click();
+  const category = a.locator('details[open] form');
+  await category.locator('[name=ar]').fill('كتب');
+  await category.locator('[name=en]').fill('Books');
+  await category.locator('button').click();
+  await a.locator('.structure [role=status]').waitFor();
+  const refreshed = live.waitForResponse((r) => r.url().includes('/directory?') && r.ok());
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await refreshed;
+  await live.waitForTimeout(400);
+  assert.ok(await live.locator('.geo-leg').isVisible());
+  await check(live, 'management edits elsewhere keep the active route');
   await live.getByText('التالي', { exact: true }).tap();
   await live.locator('.geo-leg').filter({ hasText: 'الوجهة' }).waitFor();
   await live.getByRole('button', { name: '2D' }).tap();
@@ -383,6 +421,31 @@ try {
   await denied.reload();
   await denied.getByText('هذا المحل غير متاح على الخريطة.').waitFor();
   await check(denied, 'hidden shop disappears from deep links');
+  await a.getByText('المحل غادر المول؟').click();
+  await a.getByText('إخلاء الوحدة').click();
+  await a.getByText('إضافة إلى الدليل', { exact: true }).waitFor();
+  await check(a, 'free the unit of a departed store');
+  await owner.query("update guest_session set expires_at=now()+interval '8 minutes'");
+  await denied.goto(origin + '/?mall=' + mallId + '#v-stores');
+  await denied.reload();
+  await denied.locator('article').first().waitFor();
+  const renewed = denied.waitForResponse((r) => r.url().endsWith('/session') && r.request().method() === 'POST');
+  await denied.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.ok((await (await renewed).json()).data.expiresAt - Date.now() > 29 * 60000);
+  await check(denied, 'a visit in use is extended');
+  await owner.query('update mall set active=false where id=$1', [mallId]);
+  const paused = await page(390);
+  await paused.goto(origin + '/#shop-account');
+  await login(paused, 2);
+  await paused.locator('[name=old]').waitFor();
+  assert.ok(await paused.getByRole('button', { name: 'احفظ التغييرات' }).isDisabled());
+  await paused.fill('[name=old]', pw);
+  await paused.fill('[name=next]', secret());
+  await paused.fill('[name=confirm]', await paused.inputValue('[name=next]'));
+  await paused.getByRole('button', { name: 'غيّر كلمة السر' }).click();
+  await paused.locator('#lp').waitFor();
+  await check(paused, 'password can be replaced while the mall is suspended');
+  await owner.query('update mall set active=true where id=$1', [mallId]);
   const offline = await page(375);
   await offline.route('**/v1/**', (r) => r.abort());
   await offline.goto(origin + '/?demo=1#platform-home');

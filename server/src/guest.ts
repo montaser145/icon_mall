@@ -31,7 +31,9 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
     );
   const endpoint = '/v1/visitor/:mallId/session';
   for (const view of ['directory', 'route'] as const) {
-    app.get('/v1/visitor/:mallId/' + view, async (r) => {
+    // Everyone on the mall Wi-Fi shares one address, and an open directory refreshes every minute.
+    const shared = { config: { rateLimit: { max: 6000, timeWindow: 60000 } } };
+    app.get('/v1/visitor/:mallId/' + view, shared, async (r) => {
       const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
       const device = opaque.safeParse(read(r, 'icon_device')).data;
       const bearer = opaque.safeParse(read(r, 'icon_guest_' + mallId)).data;
@@ -87,8 +89,18 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
             if (active) {
               if (method === 'DELETE')
                 await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
+              let { expiresAt } = active;
+              if (create && Number(expiresAt) - Date.now() < 20 * 60000) {
+                const {
+                  rows: [longer],
+                } = await tx.execute<{ expiresAt: string }>(sql`update guest_session
+                  set expires_at=greatest(expires_at,least(now()+interval '30 minutes',started_at+interval '12 hours'))
+                  where id=${active.id} returning floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"`);
+                expiresAt = longer.expiresAt;
+              }
               return {
                 ...active,
+                expiresAt,
                 location: method === 'DELETE' ? null : await anchor(tx, active.id, zone),
                 mallName: mall.name,
                 created: false,
@@ -116,6 +128,8 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
           if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
           cookie(reply, cookieName, issued, 1800);
         }
+        if (create && !data.created && bearer)
+          cookie(reply, cookieName, bearer, Math.max(1, Math.ceil((Number(data.expiresAt) - Date.now()) / 1000)));
         if (method === 'DELETE') cookie(reply, cookieName, '', 0);
         return {
           ok: true,

@@ -4,13 +4,13 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 export const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ });
-export function connect(connectionString: string, max = 10) {
+export function connect(connectionString: string, max = 10, statementTimeout = 8000) {
   const pool = new pg.Pool({
     connectionString: databaseUrl.parse(connectionString),
     max,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 10000,
-    statement_timeout: 8000,
+    statement_timeout: statementTimeout,
     idle_in_transaction_session_timeout: 10000,
   });
   pool.on('error', () => console.error('Database connection interrupted'));

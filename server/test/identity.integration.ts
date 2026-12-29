@@ -97,7 +97,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 4);
+  assert.equal(await migrate(owner, name), 5);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -194,7 +194,8 @@ test('enroll and require a real second factor on subsequent admin and platform l
     await c.request('logout', {});
     assert.equal((await c.login(who)).step, 'verify-mfa');
     await c.request('/v1/session', undefined, 401);
-    const current = await totp.totp();
+    // A code already used for enrollment is refused. The next interval is accepted within clock tolerance.
+    const current = await totp.hotp(Math.floor(Date.now() / 30000) + 1);
     await c.request('verifyMfa', { code: current === '000000' ? '999999' : '000000' }, 401);
     assert.equal((await c.request('verifyMfa', { code: current })).role, first.role);
     if (who === 'platform') {
@@ -263,7 +264,7 @@ test('strict validation, wrong origin, no public signup or demo shortcut, IP lim
   await c.request('/api/auth/sign-up/email', {}, 404);
   await c.request('password', { phone: phones.cash, password: pw }, 422, { 'idempotency-key': '' });
   const d = client();
-  for (let i = 0; i < 8; i++) await d.request('password', {}, 422);
+  for (let i = 0; i < 60; i++) await d.request('password', {}, 422);
   await d.request('password', {}, 429);
 });
 test('memberships must be selected explicitly and cannot target another account', async () => {
