@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 7);
+  assert.equal(await migrate(owner, name), 8);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -1330,6 +1330,217 @@ test('concurrent holds serialize, alerts are unique and ambiguous calls cannot c
   assert.equal((await pool.query('select * from agent_turn')).rowCount, 0);
   await assert.rejects(pool.query('delete from agent_meter'), { code: '42501' });
 });
+
+const m7 = () => guest(a) + '/memory?lang=ar';
+async function guest7() {
+  const c = client();
+  const visit = await c.request(guest(a) + '/session', {});
+  const memory = (body?: object, status = 200, headers = {}) => c.request(m7(), body, status, headers);
+  const send = (
+    message: string,
+    active?: { id: string; revision: number; generation: number },
+    status = 200,
+    consent = false,
+    headers = {},
+  ) =>
+    c.request(
+      guest(a) + '/agent',
+      {
+        ...ask6(message, consent),
+        ...(active
+          ? { conversation: active.id, revision: active.revision, generation: active.generation }
+          : {}),
+      },
+      status,
+      headers,
+    );
+  const prepare = async (action: string, row: { id: string; revision: number }) =>
+    (await memory({ op: 'prepare', action, conversation: row.id, revision: row.revision })).review;
+  return { c, visit, memory, send, prepare };
+}
+test('P7 follows dialect corrections and resets topic limits, exclusions and group size', async () => {
+  behavior = 'ok';
+  await caps({});
+  const { send, memory } = await guest7();
+  const start = generations.length;
+  let r = await send('بدي قهوة بأقل من ١٠ شيكل');
+  assert.equal(r.cards.length, 0);
+  r = await send('لا، قصدي ٤٠', r.memory.active, 200, true);
+  assert.equal(r.cards.length, 1);
+  assert.equal(r.memory.active.current.maxMinor, 4000);
+  r = await send('وين الثاني؟', r.memory.active);
+  assert.equal(r.action, 'clarify');
+  assert.equal(r.memory.active.history.length, 2);
+  r = await send('وين الأول؟', r.memory.active);
+  assert.equal(r.cards[0].itemId, (await published())[0].id);
+  r = await send('غيرهم', r.memory.active);
+  assert.equal(r.action, 'browse-directory');
+  r = await send('clear exclusions', r.memory.active);
+  assert.equal(r.cards.length, 1);
+  r = await send('لشخصين', r.memory.active);
+  assert.equal(r.memory.active.current.people, 2);
+  r = await send('بيتزا بنفس الميزانية', r.memory.active);
+  assert.equal(r.memory.active.current.people, null);
+  assert.equal(r.memory.active.current.maxMinor, 4000);
+  r = await send('coffee', r.memory.active);
+  assert.equal(r.memory.active.current.maxMinor, null);
+  assert.equal(r.cards.length, 1);
+  r = await send('without coffee', r.memory.active);
+  assert.equal(r.cards.length, 0);
+  assert.equal((await memory()).memory.active.history.length, 9);
+  const restored = await memory({
+    op: 'restore',
+    conversation: r.memory.active.id,
+    revision: r.memory.active.revision,
+    index: 0,
+  });
+  assert.equal(restored.memory.active.current.maxMinor, 999);
+  assert.equal(restored.result.cards.length, 0);
+  r = await send('actually 40', restored.memory.active);
+  assert.equal(r.cards.length, 1);
+  r = await send('بالطابق الثاني', r.memory.active);
+  assert.equal(r.memory.active.current.floor, 2);
+  r = await send('ارجع للطلب السابق', r.memory.active);
+  assert.equal(r.memory.active.current.floor, null);
+  assert.equal(r.cards.length, 1);
+  assert.equal(r.memory.active.history.length, 12);
+  assert.equal((await memory()).memory.saved, null);
+  r = await send('لا قصدي بيتزا مش قهوة', r.memory.active);
+  assert.equal(r.memory.active.current.query, 'بيتزا');
+  assert.equal(r.memory.active.current.maxMinor, null);
+  r = await send('شو في عروض اليوم؟', r.memory.active);
+  assert.equal(r.memory.active.current.query, '');
+  assert.equal(generations.length, start);
+});
+test('P7 recall keeps FAQs distinct from hours and removes personal contact data and session anchors', async () => {
+  const { send, memory } = await guest7();
+  await send('هل يوجد موقف؟');
+  assert.equal((await memory()).result.message, 'عند المدخل');
+  const row = (await send('أنا عند المدخل، وين أقرب قهوة؟ بدون 0591234567 contact@example.org')).memory
+    .active;
+  const data = await owner.query('select state from agent_thread where id=$1', [row.id]);
+  assert.doesNotMatch(JSON.stringify(data.rows), /المدخل|0591234567|contact|example|priceMinor|validUntil/);
+});
+test('P7 visitor and mall isolation, reviewed filters only, stale/foreign/expired proofs and single consumption', async () => {
+  const { send, c, memory, prepare } = await guest7();
+  const other = await guest7();
+  const r = await send('coffee under 40');
+  const row = r.memory.active;
+  await other.c.request(m7() + '&conversation=' + row.id, undefined, 404);
+  await other.send('more', row, 404);
+  await c.request(guest(b) + '/session', {});
+  await c.request(guest(b) + '/memory?lang=en&conversation=' + row.id, undefined, 404);
+  await memory(
+    { op: 'prepare', action: 'save', conversation: row.id, revision: row.revision, query: 'extra' },
+    422,
+  );
+  const stale = await prepare('save', row);
+  assert.equal((await memory()).memory.saved, null);
+  const changed = (await send('actually 50', row)).memory.active;
+  await memory({ op: 'confirm', proof: stale.proof }, 409);
+  const old = await prepare('save', changed);
+  await owner.query("update agent_proof set expires_at=now()-interval '1 second' where id=$1", [old.proof]);
+  await memory({ op: 'confirm', proof: old.proof }, 409);
+  const ticket = await prepare('save', changed);
+  const cmd = { op: 'confirm', proof: ticket.proof };
+  await other.memory(cmd, 409);
+  const headers = { 'idempotency-key': randomUUID() };
+  const saved = (await memory(cmd, 200, headers)).memory.saved;
+  assert.deepEqual(saved.filters, { people: null, floor: null, maxMinor: 5000, offersOnly: false });
+  assert.deepEqual((await memory(cmd, 200, headers)).memory.saved, saved);
+  await memory(cmd, 409);
+  assert.equal((await other.memory()).memory.saved, null);
+  const fresh = (await send('coffee')).memory.active;
+  assert.equal(fresh.current.maxMinor, null);
+  const reused = await memory({
+    op: 'reuse',
+    conversation: fresh.id,
+    revision: fresh.revision,
+    preference: saved.revision,
+  });
+  assert.equal(reused.memory.active.current.maxMinor, 5000);
+  const clear = await memory({ op: 'remove', preference: saved.revision });
+  assert.equal((await memory({ op: 'confirm', proof: clear.review.proof })).memory.saved, null);
+  assert.equal((await pool.query('select * from agent_thread')).rowCount, 0);
+});
+test('P7 forget invalidates late completions, preserves paid evidence and blocks stale retries', async () => {
+  const { send, memory, prepare, visit } = await guest7();
+  const row = (await send('coffee under 50')).memory.active;
+  const proof = (await prepare('forget', row)).proof;
+  behavior = 'slow';
+  const before = generations.length;
+  const pending = send('something warm', row, 409, true);
+  for (let i = 0; i < 100 && generations.length === before; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(generations.length, before + 1);
+  const after = await memory({ op: 'confirm', proof });
+  await pending;
+  behavior = 'ok';
+  assert.equal(after.memory.active.generation, row.generation + 1);
+  assert.equal((await memory()).memory.active.current, null);
+  assert.deepEqual((await memory()).memory.threads, []);
+  await send('more', row, 409);
+  const audit = await owner.query('select cost from agent_attempt where session_id=$1', [visit.sessionId]);
+  assert.equal(Number(audit.rows[0].cost), 25000);
+  const active = (await send('coffee', after.memory.active)).memory.active;
+  const del = await prepare('delete', active);
+  assert.equal((await memory({ op: 'confirm', proof: del.proof })).memory.active, null);
+  await send('coffee', active, 404);
+  assert.equal(
+    (await owner.query('select state from agent_thread where id=$1', [row.id])).rows[0].state,
+    null,
+  );
+});
+test('P7 pin does not extend lifetime, cross-session recall is explicit and live inventory is rechecked', async () => {
+  await caps({ settings: { ...conf.settings, keepDays: 2 } });
+  const { c, send, memory, prepare } = await guest7();
+  const first = await send('coffee under 40');
+  const row = first.memory.active;
+  const expiry = async () =>
+    Number(
+      (
+        await owner.query('select extract(epoch from expires_at) as e from agent_thread where id=$1', [
+          row.id,
+        ])
+      ).rows[0].e,
+    );
+  const until = await expiry();
+  await memory({ op: 'pin', conversation: row.id, revision: row.revision, pinned: true });
+  const review = await prepare('save', row);
+  await memory({ op: 'confirm', proof: review.proof });
+  await c.request(guest(a) + '/session', undefined, 200, {}, 'DELETE');
+  await c.request(guest(a) + '/session', {});
+  const previous = (await memory()).memory;
+  assert.equal(previous.active, null);
+  assert.equal(previous.threads[0].pinned, true);
+  assert.equal(previous.saved.filters.maxMinor, 3999);
+  await owner.query('update catalog_item set held=true where id=$1', [first.cards[0].itemId]);
+  try {
+    const resumed = await memory({ op: 'resume', conversation: row.id, revision: row.revision });
+    assert.equal(resumed.result.cards.length, 0);
+    assert.equal(resumed.memory.active.revision, row.revision + 1);
+    assert.equal(await expiry(), until);
+  } finally {
+    await owner.query('update catalog_item set held=false where id=$1', [first.cards[0].itemId]);
+  }
+  await caps({});
+  assert.equal((await memory()).memory.saved, null);
+  assert.deepEqual((await memory()).memory.threads, []);
+  await pool.query('select purge_agent_memory()');
+  assert.equal((await owner.query('select * from agent_thread where id=$1', [row.id])).rowCount, 0);
+});
+test('P7 session-only preferences disappear on logout and concurrent edits cannot silently win', async () => {
+  const { c, send, memory, prepare } = await guest7();
+  const row = (await send('coffee under 100')).memory.active;
+  await memory({ op: 'confirm', proof: (await prepare('save', row)).proof });
+  const changes = await Promise.allSettled([send('under 25', row), send('under 40', row)]);
+  assert.equal(changes.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.match(String(changes.find((x) => x.status === 'rejected')?.reason), /409/);
+  await c.request(guest(a) + '/session', undefined, 200, {}, 'DELETE');
+  await c.request(guest(a) + '/session', {});
+  assert.equal((await memory()).memory.saved, null);
+  assert.deepEqual((await memory()).memory.threads, []);
+});
+
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));
   await owner.query("update icon_migrations set digest='changed' where name='002_scope.sql'");

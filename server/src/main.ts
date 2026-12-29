@@ -20,6 +20,16 @@ try {
     console.error('Paid inference disabled. Check model rates and platform budget.');
   }
   const app = await buildApp(pool, config, undefined, provider);
+  const purge = () =>
+    pool
+      .query('SELECT purge_agent_memory()')
+      .catch(() => console.error('Assistant retention cleanup failed'));
+  await purge();
+  const cleanup = setInterval(purge, 60000);
+  cleanup.unref();
+  app.addHook('onClose', async () => {
+    clearInterval(cleanup);
+  });
   app.addHook('onClose', async () => pool.end());
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.close());
   await app.listen({ host: '127.0.0.1', port });

@@ -19,6 +19,7 @@ type Config = {
   ceiling: number;
   stores: Mall[];
   settings: {
+    keepDays?: number;
     hours: Hours;
     exceptions: { storeId: string; hours: Hours }[];
     faq: { question: string; answer: string }[];
@@ -251,6 +252,22 @@ export default function AgentSettings({ s, run }: { s: Active; run: (task: () =>
               {money('monthly', t('الحد الشهري', 'Monthly limit'))}
               {money('daily', t('الحد اليومي', 'Daily limit'))}
               {money('perSession', t('حد جلسة الزائر', 'Visitor session cap'))}
+              <label>
+                {t(
+                  'الاحتفاظ بذاكرة المساعد بالأيام (٠ للجلسة فقط)',
+                  'Assistant retention in days (0 for session only)',
+                )}
+                <input
+                  className="inp"
+                  name="keepDays"
+                  type="number"
+                  min="0"
+                  max="90"
+                  required
+                  value={v.keepDays ?? 0}
+                  onChange={(e) => change({ keepDays: Number(e.target.value) })}
+                />
+              </label>
               <b>
                 {t('دوام المحلات الافتراضي', 'Default store hours')} · {d.zone}
               </b>

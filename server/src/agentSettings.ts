@@ -14,6 +14,7 @@ const hours = z
   })
   .refine((h) => h.opens !== h.closes);
 const options = z.strictObject({
+  keepDays: z.int().min(0).max(90).default(0),
   hours,
   exceptions: z.array(z.strictObject({ storeId: z.uuid(), hours })).max(500),
   faq: z.array(z.strictObject({ question: text, answer: text })).max(20),
@@ -27,6 +28,7 @@ const options = z.strictObject({
 });
 export type Options = z.infer<typeof options>;
 const defaults: Options = {
+  keepDays: 0,
   hours: { opens: 600, closes: 1320, days: [] },
   exceptions: [],
   faq: [],

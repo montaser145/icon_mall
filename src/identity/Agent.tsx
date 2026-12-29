@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { getLang, t } from '../i18n';
-import { ApiFault, errorText } from './api';
+import { MemoryPanel, type Memory, type Review } from './AgentMemory';
+import { api, ApiFault, errorText } from './api';
 import './agent.css';
 type Card = {
   name: string;
@@ -18,6 +19,7 @@ type Card = {
   validUntil?: number;
 };
 type Answer = {
+  memory: Memory;
   message: string;
   cards: Card[];
   currency: string;
@@ -68,11 +70,25 @@ async function stream(base: string, request: Request, signal: AbortSignal, progr
 export default function Agent({ base, expired }: { base: string; expired: () => void }) {
   const [input, edit] = useState(''),
     [consent, allow] = useState(false),
-    [conversation, change] = useState(() => crypto.randomUUID());
-  const [request, send] = useState<Request>(),
+    [memory, update] = useState<Memory>(),
+    [review, inspect] = useState<Review>(),
+    [question, show] = useState(''),
+    [work, send] = useState<{ request?: Request; command?: object; nonce?: string }>({}),
     [data, set] = useState<Answer>(),
     [issue, fail] = useState(''),
-    [busy, wait] = useState('');
+    [busy, wait] = useState(t('لحظة…', 'One moment…'));
+  const lang = getLang();
+  const active = memory?.active;
+  function act(command: object) {
+    if (busy) return;
+    show('');
+    wait(t('لحظة…', 'One moment…'));
+    if ('op' in command && command.op === 'new') {
+      allow(false);
+      edit('');
+    }
+    send({ command, nonce: crypto.randomUUID() });
+  }
   const field = useRef<HTMLInputElement>(null);
   const prompts = [
     t('شو في عروض اليوم؟', 'Today’s offers'),
@@ -81,73 +97,105 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
     t('دوام المول', 'Opening hours'),
   ];
   function ask(text: string) {
-    if (!text.trim() || busy) return;
-    set(undefined);
-    fail('');
+    if (!text.trim() || busy || review || !memory) return;
+    show(text.trim());
     edit('');
+    fail('');
+    wait(t('لحظة…', 'One moment…'));
+    set(undefined);
     send({
-      nonce: crypto.randomUUID(),
-      payload: JSON.stringify({ message: text.trim(), consent, conversation, lang: getLang() }),
+      request: {
+        nonce: crypto.randomUUID(),
+        payload: JSON.stringify({
+          message: text.trim(),
+          consent,
+          conversation: active?.id ?? crypto.randomUUID(),
+          revision: active?.revision ?? 0,
+          generation: active?.generation ?? 1,
+          lang,
+        }),
+      },
     });
   }
   useEffect(() => {
-    if (!request) return;
-    let c: AbortController | undefined, timer: number;
-    const load = (initial = false) => {
+    let c: AbortController | undefined,
+      timer: number,
+      ready = false,
+      revision: number | undefined,
+      conversation: string | undefined;
+    const load = async (initial: boolean) => {
       c?.abort();
       clearTimeout(timer);
       c = new AbortController();
-      const signal = c.signal;
-      if (initial) wait(t('لحظة…', 'One moment…'));
-      const started = performance.now();
-      stream(base, request, signal, () => {
-        if (initial && !signal.aborted) wait(t('بتحقق من بيانات المول…', 'Checking mall data…'));
-      })
-        .then((value) => {
-          if (signal.aborted) return;
-          fail('');
-          set(value);
+      const { signal } = c;
+      const start = performance.now();
+      try {
+        let response: { memory: Memory; result?: Answer; review?: Review };
+        if (initial && work.request) {
+          const result = await stream(base, work.request, signal, () => {
+            if (!signal.aborted) wait(t('بتحقق من بيانات المول…', 'Checking mall data…'));
+          });
+          response = { memory: result.memory, result };
+        } else {
+          response = await api(
+            base + '/memory?lang=' + lang + (conversation ? '&conversation=' + conversation : ''),
+            { body: initial ? work.command : undefined, nonce: work.nonce, signal },
+          );
+        }
+        if (signal.aborted) return;
+        const value = response.result;
+        if (!initial && revision !== response.memory.active?.revision) {
+          show('');
+          inspect(undefined);
+        }
+        revision = response.memory.active?.revision;
+        conversation = response.memory.active?.id;
+        ready = true;
+        fail('');
+        update(response.memory);
+        set(value);
+        if (initial) inspect(response.review);
+        if (value) {
           const due = Math.min(
             15000,
             ...[value.nextAt, ...value.cards.map((x) => x.validUntil)].flatMap((n) =>
-              n ? [n - value.asOf - (performance.now() - started)] : [],
+              n ? [n - value.asOf - (performance.now() - start)] : [],
             ),
           );
-          if (value.cards.length)
-            timer = window.setTimeout(
-              () => {
-                if (!document.hidden) {
-                  set(undefined);
-                  load();
-                }
-              },
-              Math.max(200, due + 10),
-            );
-        })
-        .catch((e) => {
-          if (signal.aborted) return;
-          set(undefined);
-          if (e instanceof ApiFault && e.status === 401) expired();
-          else fail(errorText(e));
-        })
-        .finally(() => {
-          if (!signal.aborted) wait('');
-        });
-    };
-    const resume = () => {
-      if (!document.hidden) {
+          timer = window.setTimeout(
+            () => {
+              if (!document.hidden) void load(false);
+            },
+            Math.max(250, due + 10),
+          );
+        } else if (response.memory.saved || response.memory.threads.length) {
+          timer = window.setTimeout(() => {
+            if (!document.hidden) void load(false);
+          }, 30000);
+        }
+      } catch (e) {
+        if (signal.aborted) return;
         set(undefined);
-        load();
+        inspect(undefined);
+        show('');
+        update(undefined);
+        if (e instanceof ApiFault && e.status === 401) expired();
+        else fail(errorText(e));
+      } finally {
+        if (!signal.aborted) wait('');
       }
     };
-    load(true);
+    const resume = () => {
+      if (!document.hidden && ready) void load(false);
+    };
+    void load(true);
     document.addEventListener('visibilitychange', resume);
     return () => {
       c?.abort();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [base, expired, request]);
+  }, [base, expired, work, lang]);
   const from = data?.from ? 'from=' + data.from : '';
   return (
     <section className="agent-live">
@@ -155,22 +203,22 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
         <h1>{t('مساعد المول', 'Mall assistant')}</h1>
         <button
           className="geo-chip"
-          disabled={!request}
-          onClick={() => {
-            send(undefined);
-            set(undefined);
-            edit('');
-            wait('');
-            fail('');
-            allow(false);
-            change(crypto.randomUUID());
-            field.current?.focus();
-          }}
+          disabled={!!busy || !!review || !active?.current}
+          onClick={() => act({ op: 'new' })}
         >
-          {t('سؤال جديد', 'Start over')}
+          {t('محادثة جديدة', 'Start over')}
         </button>
       </div>
-      {!request && (
+      {memory && (
+        <MemoryPanel
+          memory={memory}
+          review={review}
+          act={act}
+          cancel={() => inspect(undefined)}
+          busy={!!busy}
+        />
+      )}
+      {!question && !data && !busy && !issue && !review && (
         <div className="ag-welcome">
           <b dir="ltr">ICON AI</b>
           <h2>{t('شو بتدور عليه اليوم؟', 'What are you looking for?')}</h2>
@@ -189,9 +237,9 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
           </div>
         </div>
       )}
-      {request && (
+      {question && !review && (
         <p className="ag-question" dir="auto">
-          {JSON.parse(request.payload).message}
+          {question}
         </p>
       )}
       {busy && <p role="status">{busy}</p>}
@@ -201,14 +249,14 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
           <button
             className="geo-chip"
             onClick={() => {
-              if (request) send({ ...request });
+              send({});
             }}
           >
-            {t('إعادة المحاولة', 'Retry')}
+            {t('تحديث المحادثة', 'Reload conversation')}
           </button>
         </div>
       )}
-      {data && (
+      {data && !review && (
         <div className="ag-result">
           {['budget', 'unavailable'].includes(data.mode) && (
             <small>
@@ -276,35 +324,65 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
           )}
         </div>
       )}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          ask(input);
-        }}
-      >
-        <label className="ag-opt">
-          <input type="checkbox" checked={consent} onChange={(e) => allow(e.target.checked)} />
-          {t(
-            'أسمح بإرسال سؤالي إلى OpenAI لفهم الطلب عند الحاجة.',
-            'Allow OpenAI to interpret my question when needed.',
+      {data && !review && data.tool === 'recommend' && (
+        <div className="ag-chips">
+          {data.cards.length > 0 && (
+            <button className="geo-chip" disabled={!!busy} onClick={() => ask(t('غيرهم', 'Other options'))}>
+              {t('خيارات أخرى', 'Other options')}
+            </button>
           )}
-        </label>
-        <div>
-          <input
-            className="inp"
-            ref={field}
-            dir="auto"
-            maxLength={400}
-            aria-label={t('سؤالك', 'Your question')}
-            placeholder={t('مثلاً، قهوة بأقل من ٢٠ شيكل', 'Coffee under 20')}
-            value={input}
-            onChange={(e) => edit(e.target.value)}
-          />
-          <button className="btn" disabled={!input.trim() || !!busy}>
-            {t('اسأل', 'Ask')}
+          {active?.current?.maxMinor != null && (
+            <button
+              className="geo-chip"
+              disabled={!!busy}
+              onClick={() => ask(t('بدون ميزانية', 'Remove budget'))}
+            >
+              {t('إلغاء الميزانية', 'Remove budget')}
+            </button>
+          )}
+          <button
+            className="geo-chip"
+            disabled={!!busy}
+            onClick={() => {
+              edit(t('ميزانيتي ', 'Budget '));
+              field.current?.focus();
+            }}
+          >
+            {t('تعديل الميزانية', 'Change budget')}
           </button>
         </div>
-      </form>
+      )}
+      {!review && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            ask(input);
+          }}
+        >
+          <label className="ag-opt">
+            <input type="checkbox" checked={consent} onChange={(e) => allow(e.target.checked)} />
+            {t(
+              'أسمح بإرسال سؤالي إلى OpenAI لفهم الطلب عند الحاجة.',
+              'Allow OpenAI to interpret my question when needed.',
+            )}
+          </label>
+          <div>
+            <input
+              className="inp"
+              ref={field}
+              dir="auto"
+              maxLength={400}
+              aria-label={t('سؤالك', 'Your question')}
+              placeholder={t('مثلاً، قهوة بأقل من ٢٠ شيكل', 'Coffee under 20')}
+              value={input}
+              onChange={(e) => edit(e.target.value)}
+            />
+            <button className="btn" disabled={!input.trim() || !!busy || !memory}>
+              {t('اسأل', 'Ask')}
+            </button>
+          </div>
+        </form>
+      )}
     </section>
   );
 }

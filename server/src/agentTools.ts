@@ -1,3 +1,4 @@
+import { allowed, type Selection } from './agentContext.ts';
 import { sql } from 'drizzle-orm';
 import type { Tx } from './db.ts';
 import { anchor, distances, edition, entries, meta } from './directory.ts';
@@ -99,9 +100,16 @@ function parse(message: string, stores: Store[], settings: Options) {
     raw.match(
       /(?:اقل من|أقل من|تحت|لحد|بحدود|ميزانيتي|بسعر|under|less than|budget|up to)\s*(\d+(?:\.\d{1,2})?)/i,
     )?.[1] ?? raw.match(/(\d+(?:\.\d{1,2})?)\s*(?:شيكل|₪|ils|nis)/i)?.[1];
-  const people = raw.match(/(\d+)\s*(?:أشخاص|اشخاص|شخص|نفر|people|persons?)/i)?.[1];
+  const group = /(?:^| )(?:ل?شخصين|لاثنين|two (?:people|persons))($| )/.test(q)
+    ? '2'
+    : /(?:ل?ثلاثه اشخاص|three people)/.test(q)
+      ? '3'
+      : undefined;
+  const people = group ?? raw.match(/(\d+)\s*(?:أشخاص|اشخاص|شخص|نفر|people|persons?)/i)?.[1];
   const limit = Number(q.match(/(\d+)\s*(?:محلات|مطاعم|خيارات|stores|options|shops|restaurants)/)?.[1] ?? 3);
-  const floor = q.match(/(?:طابق|دور|floor)\s*(\d+)/)?.[1];
+  const floorNames = ['ارضي', 'اول', 'ثاني', 'ثالث', 'رابع', 'خامس'];
+  const named = q.match(/(?:طابق|دور) (?:ال)?(ارضي|اول|ثاني|ثالث|رابع|خامس)(?: |$)/)?.[1];
+  const floor = named ? String(floorNames.indexOf(named)) : q.match(/(?:طابق|دور|floor)\s*(\d+)/)?.[1];
   const explicit = /دليل|تصفح|directory|browse/.test(q);
   const exact = identified(stores, q).find((s) =>
     names(s.name).some(
@@ -128,12 +136,19 @@ function parse(message: string, stores: Store[], settings: Options) {
             : /مصعد|درج|حمام|مدخل|مرافق|lift|elevator|stairs|restroom|entrance|facilities/.test(q)
               ? 'facilities'
               : 'recommend';
-  const exclude = raw.split(/(?:بدون|غير |ما بدي |except |excluding |without )/i);
+  const exclude = (start ? raw.slice(start[0].length) : raw).split(
+    /(?:بدون|غير |ما بدي |except |excluding |without )/i,
+  );
   const query =
     exact && !explicit
       ? exact.name.ar
-      : words(exclude.length > 1 ? exclude[0] : q)
-          .filter((w) => !stop.has(w))
+      : words(
+          (exclude.length > 1 ? exclude[0] : q).replace(
+            /(?:^| )(?:ل?شخصين|لاثنين|ل?ثلاثه اشخاص|two people|three people|ل?\d+)(?= |$)/g,
+            ' ',
+          ),
+        )
+          .filter((w) => !stop.has(w) && w !== named)
           .join(' ');
   const maxMinor = amount
     ? Math.min(999999999, Math.round(Number(amount) * 100) - (/اقل من|تحت|under|less than/.test(q) ? 1 : 0))
@@ -173,6 +188,7 @@ export async function answer(
   lang: 'ar' | 'en',
   mode: Mode,
   external?: Intent,
+  selection?: Selection,
 ) {
   const map = await edition(tx),
     stores = await entries(tx, map.id),
@@ -180,7 +196,7 @@ export async function answer(
   const local = parse(text, stores, p.settings);
   const remote = external && local.tool === 'recommend' ? external : undefined;
   // A parsed model intent may narrow a search. It never grants directory access by fallback.
-  const call = remote
+  const initial = remote
     ? {
         ...remote,
         tool:
@@ -197,6 +213,7 @@ export async function answer(
         exclude: [...local.exclude, ...remote.exclude],
       }
     : local;
+  const call = selection?.call ?? initial;
   const {
     rows: [clock],
   } = await tx.execute<{
@@ -234,12 +251,30 @@ export async function answer(
     validUntil?: number;
     quantity?: number;
   };
+  const literal = words(selection ? call.query : local.query);
+  const known = new Set(Object.values(aliases));
+  const terms = [
+    ...new Set([...words(call.query), ...(remote && !selection ? literal.filter((w) => known.has(w)) : [])]),
+  ];
+  const faq =
+    call.tool === 'knowledge'
+      ? p.settings.faq.find((f) => norm(f.question) === norm(selection ? call.query : text))
+      : undefined;
   const result = (
     message: string,
     cards: Card[] = [],
     action?: 'browse-directory' | 'set-location' | 'clarify',
     from?: string,
   ) => ({
+    resolved: {
+      ...call,
+      query:
+        call.tool === 'recommend'
+          ? terms.join(' ')
+          : call.tool === 'knowledge'
+            ? (faq?.question ?? '')
+            : call.query,
+    },
     ...now,
     mode,
     tool: call.tool,
@@ -264,12 +299,18 @@ export async function answer(
       [],
       'clarify',
     );
-  const literal = words(local.query);
-  const known = new Set(Object.values(aliases));
-  const terms = [...new Set([...words(call.query), ...(remote ? literal.filter((w) => known.has(w)) : [])])];
+  if (selection?.ambiguous)
+    return result(
+      t(
+        'أي خيار تقصد؟ اذكر اسم المحل أو رقم الخيار المتاح.',
+        'Which option? Name a store or choose an available result number.',
+      ),
+      [],
+      'clarify',
+    );
   if (call.tool === 'clarify') return clarify();
   if (call.tool === 'knowledge') {
-    const faq = p.settings.faq.find((f) => norm(f.question) === norm(text));
+    if (selection && call.query && !faq) return browse();
     if (faq) return result(faq.answer);
     const h = p.settings.hours;
     if (!h.days.length) return browse();
@@ -313,7 +354,9 @@ export async function answer(
     const cards = places
       .filter(
         (f) =>
-          Number.isFinite(distance(f.id)) && (terms.length ? match(terms, ...names(f.name), f.kind) : true),
+          allowed(selection, { place: f.id }) &&
+          Number.isFinite(distance(f.id)) &&
+          (terms.length ? match(terms, ...names(f.name), f.kind) : true),
       )
       .sort((a, b) => distance(a.id) - distance(b.id))
       .slice(0, call.limit)
@@ -330,6 +373,7 @@ export async function answer(
           )
         : stores.filter((s) => names(s.name).includes(norm(call.query)));
     const cards = rows
+      .filter((s) => allowed(selection, { storeId: s.id }))
       .filter((s) => call.floor === null || floors.find((f) => f.id === s.floorId)?.level === call.floor)
       .slice(0, call.limit)
       .map(links);
@@ -356,6 +400,7 @@ export async function answer(
   for (const row of rows) {
     const s = stores.find((s) => s.id === row.store_id),
       d = row.data;
+    if (!allowed(selection, { storeId: row.store_id, itemId: row.id })) continue;
     if (!s || !Number.isFinite(distance(s.nodeId)) || (call.offersOnly && row.kind !== 'offer')) continue;
     if (call.floor !== null && floors.find((f) => f.id === s.floorId)?.level !== call.floor) continue;
     const schedule = p.settings.exceptions.find((e) => e.storeId === s.id)?.hours ?? p.settings.hours;

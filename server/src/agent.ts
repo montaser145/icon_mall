@@ -8,12 +8,18 @@ import { bind, type DB, type Tx } from './db.ts';
 import { interpret, type Engine, type Intent, type Mode } from './agentProvider.ts';
 import { classify, answer } from './agentTools.ts';
 
-type Decision = { mode: Mode; call?: Intent };
+import { activate, memory, memoryQuery, record, snapshot, thread, type Visit } from './agentMemory.ts';
+import { continuation, remember, redact } from './agentContext.ts';
+type Decision = { ambiguous?: boolean; mode: Mode; call?: Intent; revision?: number; generation?: number };
+const nonceOf = (r: FastifyRequest) => z.string().min(8).max(128).parse(r.headers['idempotency-key']);
+const mallOf = (r: FastifyRequest) => z.strictObject({ mallId: z.uuid() }).parse(r.params).mallId;
 const bodySchema = z.strictObject({
   message: z.string().trim().min(1).max(400),
   lang: z.enum(['ar', 'en']),
   conversation: z.uuid(),
   consent: z.boolean(),
+  revision: z.int().nonnegative().optional(),
+  generation: z.int().positive().optional(),
 });
 export function agentRoutes(
   app: FastifyInstance,
@@ -22,34 +28,57 @@ export function agentRoutes(
   provider: Engine | undefined,
   credentials: (r: FastifyRequest, mall: string) => { subject: string; digest: string },
 ) {
+  async function authorized<T>(r: FastifyRequest, work: (tx: Tx, visit: Visit) => Promise<T>) {
+    const mall = mallOf(r);
+    const { subject, digest } = credentials(r, mall);
+    return db.transaction(async (tx) => {
+      await bind(tx, 'mall', mall);
+      await bind(tx, 'subject', subject);
+      const {
+        rows: [visit],
+      } = await tx.execute<Visit>(sql`select v.id,v.visitor_id as visitor,v.active_thread as active,m.currency
+  from guest_session v join mall m on m.id=v.mall_id
+  where v.token_digest=${digest} and v.mall_id=${mall} and v.expires_at>now() and v.revoked_at is null and m.active
+  and (m.saas_end is null or m.saas_end>now()) for update of v`);
+      requireAccess(visit, 401);
+      await bind(tx, 'visit', visit.id);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock_shared(hashtextextended(${'ai:' + mall},0)),pg_advisory_xact_lock(hashtextextended(${'memory:' + visit.visitor},0))`,
+      );
+      const {
+        rows: [config],
+      } = await tx.execute<{ days: number }>(
+        sql`select (settings->>'keepDays')::int as days from agent_policy where mall_id=${mall}`,
+      );
+      visit.days = config?.days ?? 0;
+      return work(tx, visit);
+    });
+  }
+  app.route({
+    method: ['GET', 'POST'],
+    url: '/v1/visitor/:mallId/memory',
+    config: { rateLimit: { max: 100, timeWindow: 60000 } },
+    handler: async (r) => {
+      const q = memoryQuery.parse(r.query);
+      const post = r.method === 'POST';
+      requireAccess(!post || (!q.conversation && !!r.body), 422);
+      const data = await authorized(r, (tx, v) =>
+        memory(tx, v, q, post ? r.body : undefined, post ? nonceOf(r) : undefined),
+      );
+      return { ok: true, requestId: r.id, data };
+    },
+  });
   app.post(
     '/v1/visitor/:mallId/agent',
     { config: { rateLimit: { max: 60, timeWindow: 60000 } } },
     async (r, reply) => {
-      const { mallId: mall } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
-      const { subject, digest } = credentials(r, mall);
+      const mall = mallOf(r);
+      const { subject } = credentials(r, mall);
       const body = bodySchema.parse(r.body);
-      const nonce = z.string().min(8).max(128).parse(r.headers['idempotency-key']);
+      const nonce = nonceOf(r);
       const signature = createHmac('sha256', secret).update(JSON.stringify(body)).digest('hex');
-      async function authorized<T>(work: (tx: Tx, session: string) => Promise<T>, snapshot = false) {
-        return db.transaction(
-          async (tx) => {
-            await bind(tx, 'mall', mall);
-            await bind(tx, 'subject', subject);
-            const {
-              rows: [session],
-            } = await tx.execute<{
-              id: string;
-            }>(sql`select v.id from guest_session v join mall m on m.id=v.mall_id
-     where v.token_digest=${digest} and v.mall_id=${mall} and v.expires_at>now() and v.revoked_at is null and m.active and (m.saas_end is null or m.saas_end>now())`);
-            requireAccess(session, 401);
-            await bind(tx, 'visit', session.id);
-            return work(tx, session.id);
-          },
-          snapshot ? { isolationLevel: 'repeatable read' } : undefined,
-        );
-      }
-      const request = await authorized(async (tx, session) => {
+      const request = await authorized(r, async (tx, v) => {
+        const session = v.id;
         const inserted =
           await tx.execute(sql`insert into agent_turn(mall_id,session_id,nonce,digest,conversation)
      values(${mall},${session},${nonce},${signature},${body.conversation}) on conflict do nothing`);
@@ -59,44 +88,83 @@ export function agentRoutes(
           sql`select id,digest,decision from agent_turn where session_id=${session} and nonce=${nonce}`,
         );
         requireAccess(turn && turn.digest === signature && (inserted.rowCount || turn.decision), 409);
-        const { enabled, call } = await classify(tx, body.message);
+        const row = await thread(tx, v, body.conversation, !!inserted.rowCount);
+        const rev = turn.decision?.revision ?? body.revision ?? row.revision;
+        const generation = turn.decision?.generation ?? body.generation ?? 1;
+        requireAccess(
+          row.revision === rev &&
+            row.generation === generation &&
+            (!turn.decision || turn.decision.revision !== undefined),
+          409,
+        );
+        if (!turn.decision) await activate(tx, v, row.id);
+        const { enabled, call } = await classify(tx, redact(body.message));
+        const selection = turn.decision
+          ? row.state
+            ? { ...row.state, ambiguous: turn.decision.ambiguous }
+            : undefined
+          : continuation(body.message, call, row.state);
         return {
           mall,
           subject,
           session,
           turn: turn.id,
           prior: turn.decision,
-          useModel: enabled && body.consent && call.tool === 'recommend',
+          rev,
+          generation,
+          selection,
+          useModel: !selection && enabled && body.consent && call.tool === 'recommend',
         };
       });
       async function run() {
         let choice: Decision = request.prior ?? { mode: 'local' };
         if (!request.prior && request.useModel && provider) {
-          const safe = body.message
-            .replace(/[\w.+-]+@[\w.-]+/g, '…')
-            .replace(/(?:[+٠-٩۰-۹\d][- .]*){7,}/g, '…');
+          const safe = redact(body.message);
           choice = await interpret(db, provider, request, safe);
         }
-        return authorized(async (tx, session) => {
-          requireAccess(request.session === session, 401);
+        return authorized(r, async (tx, v) => {
+          requireAccess(request.session === v.id, 401);
+          const row = await thread(tx, v, body.conversation);
+          requireAccess(row.revision === request.rev && row.generation === request.generation, 409);
+          const { resolved, ...result } = await answer(
+            tx,
+            v.id,
+            redact(body.message),
+            body.lang,
+            choice.mode,
+            choice.call,
+            request.selection,
+          );
           if (!request.prior) {
-            const clean = choice.call ? { ...choice, call: { ...choice.call, anchor: '' } } : choice;
+            const selection = { ...request.selection, call: resolved, skip: request.selection?.skip ?? [] };
+            const state = remember(row.state, selection, result.cards);
+            await record(tx, v, row, state);
+            const decision = {
+              ambiguous: request.selection?.ambiguous,
+              mode: choice.mode,
+              revision: row.revision,
+              generation: row.generation,
+            };
             requireAccess(
               (
                 await tx.execute(
-                  sql`update agent_turn set decision=${JSON.stringify(clean)}::jsonb where id=${request.turn} and decision is null`,
+                  sql`update agent_turn set decision=${JSON.stringify(decision)}::jsonb where id=${request.turn} and decision is null`,
                 )
               ).rowCount,
               409,
             );
           }
-          const data = await answer(tx, session, body.message, body.lang, choice.mode, choice.call);
           return {
             ok: true,
             requestId: r.id,
-            data: { ...data, messageId: request.turn, conversationId: body.conversation },
+            data: {
+              ...result,
+              messageId: request.turn,
+              conversationId: row.id,
+              memory: await snapshot(tx, v, row),
+            },
           };
-        }, true);
+        });
       }
       if (r.headers.accept !== 'text/event-stream') return run();
       async function* events() {
