@@ -15,6 +15,9 @@ const bodySchema = z.strictObject({
   conversation: z.uuid(),
   consent: z.boolean(),
 });
+// A phone that loses its connection repeats the same question. It joins the running one instead of being refused.
+const running = new Map<string, Promise<unknown>>();
+const perMinute = 20;
 export function agentRoutes(
   app: FastifyInstance,
   db: DB,
@@ -24,7 +27,8 @@ export function agentRoutes(
 ) {
   app.post(
     '/v1/visitor/:mallId/agent',
-    { config: { rateLimit: { max: 60, timeWindow: 60000 } } },
+    // Everyone on the mall Wi-Fi shares one address. Each visitor has a limit of their own below.
+    { config: { rateLimit: { max: 6000, timeWindow: 60000 } } },
     async (r, reply) => {
       const { mallId: mall } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
       const { subject, digest } = credentials(r, mall);
@@ -49,27 +53,37 @@ export function agentRoutes(
           snapshot ? { isolationLevel: 'repeatable read' } : undefined,
         );
       }
-      const request = await authorized(async (tx, session) => {
-        const inserted =
-          await tx.execute(sql`insert into agent_turn(mall_id,session_id,nonce,digest,conversation)
+      const open = () =>
+        authorized(async (tx, session) => {
+          const inserted =
+            await tx.execute(sql`insert into agent_turn(mall_id,session_id,nonce,digest,conversation)
      values(${mall},${session},${nonce},${signature},${body.conversation}) on conflict do nothing`);
-        const {
-          rows: [turn],
-        } = await tx.execute<{ id: string; digest: string; decision: Decision | null }>(
-          sql`select id,digest,decision from agent_turn where session_id=${session} and nonce=${nonce}`,
-        );
-        requireAccess(turn && turn.digest === signature && (inserted.rowCount || turn.decision), 409);
-        const { enabled, call } = await classify(tx, body.message);
-        return {
-          mall,
-          subject,
-          session,
-          turn: turn.id,
-          prior: turn.decision,
-          useModel: enabled && body.consent && call.tool === 'recommend',
-        };
-      });
-      async function run() {
+          const {
+            rows: [turn],
+          } = await tx.execute<{ id: string; digest: string; decision: Decision | null }>(
+            sql`select id,digest,decision from agent_turn where session_id=${session} and nonce=${nonce}`,
+          );
+          requireAccess(turn && turn.digest === signature, 409);
+          if (inserted.rowCount) {
+            const {
+              rows: [recent],
+            } = await tx.execute<{ n: number }>(
+              sql`select count(*)::int as n from agent_turn where session_id=${session} and created_at>now()-interval '1 minute'`,
+            );
+            requireAccess(recent.n <= perMinute, 429);
+          }
+          const { enabled, call } = await classify(tx, body.message);
+          return {
+            mall,
+            subject,
+            session,
+            turn: turn.id,
+            prior: turn.decision,
+            // Without a decision the first run was cut off, perhaps after paying. Finish it without paying again.
+            useModel: !!inserted.rowCount && enabled && body.consent && call.tool === 'recommend',
+          };
+        });
+      async function answerOnce(request: Awaited<ReturnType<typeof open>>) {
         let choice: Decision = request.prior ?? { mode: 'local' };
         if (!request.prior && request.useModel && provider) {
           const safe = body.message
@@ -98,12 +112,23 @@ export function agentRoutes(
           };
         }, true);
       }
-      if (r.headers.accept !== 'text/event-stream') return run();
+      const key = JSON.stringify([mall, digest, nonce, signature]);
+      let work = running.get(key) as ReturnType<typeof answerOnce> | undefined;
+      if (!work) {
+        const opened = open();
+        work = opened.then(answerOnce);
+        running.set(key, work);
+        const done = () => running.delete(key);
+        work.then(done, done);
+        // Refusals such as an ended visit are answered before the stream starts.
+        await opened;
+      }
+      const result = work;
+      if (r.headers.accept !== 'text/event-stream') return result;
       async function* events() {
         yield 'event: progress\ndata: {"stage":"checking"}\n\n';
         try {
-          const result = await run();
-          yield 'event: answer\ndata: ' + JSON.stringify(result) + '\n\n';
+          yield 'event: answer\ndata: ' + JSON.stringify(await result) + '\n\n';
         } catch (e) {
           yield (
             'event: error\ndata: ' + JSON.stringify({ status: e instanceof Fault ? e.status : 503 }) + '\n\n'

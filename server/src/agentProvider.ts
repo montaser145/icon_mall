@@ -8,6 +8,8 @@ const model = z.strictObject({
   model: z.string().regex(/^[a-zA-Z0-9._-]{1,90}$/),
   input: rate,
   output: rate,
+  // Reasoning counts as output. Set it low for models that reason, or the answer is cut off after it is paid.
+  effort: z.enum(['none', 'minimal', 'low', 'medium', 'high']).optional(),
 });
 const configuration = z
   .strictObject({
@@ -16,7 +18,12 @@ const configuration = z
     models: z.array(model).min(1).max(2),
   })
   .refine((v) => new Set(v.models.map((m) => m.model)).size === v.models.length);
-export type Engine = z.infer<typeof configuration> & { transport: typeof fetch };
+// After repeated failures the provider is left alone until `quiet`, so visitors do not wait for it one by one.
+export type Engine = z.infer<typeof configuration> & {
+  transport: typeof fetch;
+  failures: number;
+  quiet: number;
+};
 export function engine(env: NodeJS.ProcessEnv, transport = fetch): Engine | undefined {
   if (!env.ICON_AI_MODELS || !env.OPENAI_API_KEY || !env.ICON_AI_CEILING_NANO) return;
   const options = configuration.parse({
@@ -24,7 +31,7 @@ export function engine(env: NodeJS.ProcessEnv, transport = fetch): Engine | unde
     ceiling: Number(env.ICON_AI_CEILING_NANO),
     models: JSON.parse(env.ICON_AI_MODELS),
   });
-  return { ...options, transport };
+  return { ...options, transport, failures: 0, quiet: 0 };
 }
 const operations = [
   'direct',
@@ -83,8 +90,11 @@ const fn = z.object({
   name: z.literal('search_mall'),
   arguments: z.string().max(2000),
 });
-const inputMax = 2048,
-  outputMax = 512;
+const outputMax = 512,
+  // For both models together. Local search answers after that.
+  patience = 8000,
+  tolerance = 3,
+  pause = 30000;
 type Scope = { subject: string; mall: string; session: string; turn: string };
 export type Mode = 'local' | 'model' | 'budget' | 'unavailable';
 export async function interpret(
@@ -101,18 +111,31 @@ export async function interpret(
       await bind(tx, 'subject', scope.subject);
       return (await tx.execute(statement)).rows[0];
     });
-  const post = async (path: string, body: object) => {
-    const response = await provider.transport('https://api.openai.com/v1/responses' + path, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + provider.key, 'Content-Type': 'application/json' },
-      redirect: 'error',
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!response.ok) throw Error('Provider unavailable');
-    return await response.json();
+  if (provider.quiet > Date.now()) return { mode: 'unavailable' };
+  const deadline = Date.now() + patience;
+  const failed = () => {
+    if (++provider.failures < tolerance) return;
+    provider.failures = 0;
+    provider.quiet = Date.now() + pause;
   };
   for (const [index, rate] of provider.models.entries()) {
+    // Leave the second model enough time to be useful. The first may use at most 5 seconds.
+    const left = deadline - Date.now();
+    if (left < 2000) break;
+    const body = JSON.stringify({
+      model: rate.model,
+      instructions,
+      input: message,
+      tools,
+      tool_choice: 'required',
+      parallel_tool_calls: false,
+      store: false,
+      max_output_tokens: outputMax,
+      service_tier: 'default',
+      ...(rate.effort ? { reasoning: { effort: rate.effort } } : {}),
+    });
+    // A token is at least one byte, so this bounds the price without asking the provider to count first.
+    const inputMax = Buffer.byteLength(body) + 256;
     const ticket = (
       await record(
         sql`select agent_reserve(${turn},${index + 1},${rate.model},${rate.input},${rate.output},${inputMax},${outputMax},${provider.ceiling}) as id`,
@@ -121,40 +144,39 @@ export async function interpret(
     if (!ticket) return { mode: 'budget' };
     const settle = async (inc: number, out: number) =>
       (await record(sql`select agent_settle(${ticket},${inc},${out}) as done`)).done;
-    const request = {
-      model: rate.model,
-      instructions,
-      input: message,
-      tools,
-      tool_choice: 'required',
-      parallel_tool_calls: false,
-    };
-    let dispatched = false;
+    let result;
     try {
-      const count = z
-        .object({ input_tokens: z.int().positive().max(inputMax) })
-        .parse(await post('/input_tokens', request));
-      dispatched = true;
-      const result = await post('', {
-        ...request,
-        store: false,
-        max_output_tokens: outputMax,
-        service_tier: 'default',
+      const response = await provider.transport('https://api.openai.com/v1/responses', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + provider.key, 'Content-Type': 'application/json' },
+        redirect: 'error',
+        body,
+        signal: AbortSignal.timeout(Math.min(left, 5000)),
       });
-      const used = usage.parse(result.usage);
-      if (!(await settle(used.input_tokens, used.output_tokens))) return { mode: 'unavailable' };
-      if (
-        result.status !== 'completed' ||
-        used.input_tokens !== count.input_tokens ||
-        !Array.isArray(result.output)
-      )
+      if (!response.ok) {
+        // A 4xx answer (wrong key, rate limit) means nothing was generated. After a 5xx nobody can say.
+        if (response.status >= 400 && response.status < 500) await settle(0, 0);
+        failed();
         continue;
-      const calls = result.output.filter((o: { type: string }) => o.type !== 'reasoning');
-      const [choice] = z.array(fn).length(1).parse(calls);
+      }
+      result = await response.json();
+    } catch {
+      // The connection was lost after sending. It may be billed, so the money stays on hold.
+      failed();
+      continue;
+    }
+    provider.failures = 0;
+    const used = usage.safeParse(result?.usage).data;
+    if (!used || !(await settle(used.input_tokens, used.output_tokens))) return { mode: 'unavailable' };
+    if (result.status !== 'completed' || !Array.isArray(result.output)) continue;
+    try {
+      const [choice] = z
+        .array(fn)
+        .length(1)
+        .parse(result.output.filter((o: { type: string }) => o.type !== 'reasoning'));
       return { mode: 'model', call: intent.parse(JSON.parse(choice.arguments)) };
     } catch {
-      // A failed token count cannot have started inference. An ambiguous generation keeps the hold.
-      if (!dispatched) await settle(0, 0);
+      // Paid but unusable. Try the next model.
     }
   }
   return { mode: 'unavailable' };

@@ -93,11 +93,14 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
   useEffect(() => {
     if (!request) return;
     let c: AbortController | undefined, timer: number;
+    let running = false,
+      answered = false;
     const load = (initial = false) => {
       c?.abort();
       clearTimeout(timer);
       c = new AbortController();
       const signal = c.signal;
+      running = true;
       if (initial) wait(t('لحظة…', 'One moment…'));
       const started = performance.now();
       stream(base, request, signal, () => {
@@ -107,8 +110,10 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
           if (signal.aborted) return;
           fail('');
           set(value);
+          answered = true;
+          // The server names the moment a price or offer ends. Otherwise once a minute is enough.
           const due = Math.min(
-            15000,
+            60000,
             ...[value.nextAt, ...value.cards.map((x) => x.validUntil)].flatMap((n) =>
               n ? [n - value.asOf - (performance.now() - started)] : [],
             ),
@@ -116,29 +121,31 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
           if (value.cards.length)
             timer = window.setTimeout(
               () => {
-                if (!document.hidden) {
-                  set(undefined);
-                  load();
-                }
+                if (document.hidden) return;
+                // Take ended offers away at once. The rest stays readable while it is checked again.
+                const now = value.asOf + performance.now() - started;
+                set({ ...value, cards: value.cards.filter((x) => !x.validUntil || x.validUntil > now) });
+                load();
               },
               Math.max(200, due + 10),
             );
         })
         .catch((e) => {
           if (signal.aborted) return;
-          set(undefined);
-          if (e instanceof ApiFault && e.status === 401) expired();
-          else fail(errorText(e));
+          if (e instanceof ApiFault && e.status === 401) return expired();
+          fail(errorText(e));
+          // A dropped connection does not erase an answer. Look again by itself.
+          if (answered) timer = window.setTimeout(() => !document.hidden && load(), 15000);
         })
         .finally(() => {
-          if (!signal.aborted) wait('');
+          if (signal.aborted) return;
+          running = false;
+          wait('');
         });
     };
     const resume = () => {
-      if (!document.hidden) {
-        set(undefined);
-        load();
-      }
+      // Returning to the page must not cancel a question that is still being answered.
+      if (!document.hidden && !running) load(!answered);
     };
     load(true);
     document.addEventListener('visibilitychange', resume);

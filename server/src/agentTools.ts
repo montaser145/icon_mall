@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm';
 import type { Tx } from './db.ts';
-import { anchor, distances, edition, entries, meta } from './directory.ts';
-import { catalogClock } from './catalog.ts';
+import { anchor, distances, edition, listed, overview, together } from './directory.ts';
+import type { entries } from './directory.ts';
+import { catalogClock, wake } from './catalog.ts';
 import { policy, type Options } from './agentSettings.ts';
 import type { Intent, Mode } from './agentProvider.ts';
 
@@ -24,7 +25,45 @@ type Item = {
     perVisitor?: number;
   };
 };
-const digits = (s: string) => s.replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) & 15)).replace(/٫/g, '.');
+// Amounts and party sizes are often written as words: "بخمسين شيكل", "لأربع أشخاص".
+const spelled: [string, number][] = [
+  ['خمسمي[ةه]', 500],
+  ['ميتين', 200],
+  ['مي[ةه]|مئ[ةه]|مائ[ةه]', 100],
+  ['تسعين', 90],
+  ['[ثت]مانين', 80],
+  ['سبعين', 70],
+  ['ستين', 60],
+  ['خمسين', 50],
+  ['[أا]ربعين', 40],
+  ['[ثت]لا[ثت]ين', 30],
+  ['عشرين', 20],
+  ['خمسطعش|خمسة عشر', 15],
+  ['عشر[ةه]?', 10],
+  ['تسع[ةه]?', 9],
+  ['[ثت]ماني?[ةه]?', 8],
+  ['سبع[ةه]?', 7],
+  ['ست[ةه]?', 6],
+  ['خمس[ةه]?', 5],
+  ['[أا]ربع[ةه]?', 4],
+  ['[ثت]لا?[ثت][ةه]?', 3],
+  ['[إا]?[ثت]نين', 2],
+];
+const spelling = spelled.flatMap(([word, n]) => [
+  [
+    new RegExp(`(^|\\s)([بل]?)(?:${word})(?=\\s+(?:شيكل|شواكل|₪|[أا]شخاص|شخص|[أا]نفار|نفر))`, 'gu'),
+    `$1$2 ${n}`,
+  ] as const,
+  [new RegExp(`((?:بحدود|تحت|لحد|[أا]قل من|ميزانيتي) )(?:ال)?(?:${word})(?=\\s|$)`, 'gu'), `$1${n}`] as const,
+]);
+const numeral = new RegExp(`^[بل]?(?:ال)?(?:${spelled.map(([w]) => w).join('|')})$`, 'u');
+const digits = (s: string) =>
+  s
+    .replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) & 15))
+    .replace(/٫/g, '.')
+    .replace(/ـ/g, '');
+// For the visitor's message only. Product names never need it.
+const amounts = (s: string) => spelling.reduce((out, [from, to]) => out.replace(from, to), digits(s));
 const norm = (x: string) =>
   digits(x)
     .normalize('NFKD')
@@ -50,6 +89,9 @@ const aliases: Record<string, string> = {
   rose: 'ورد',
   shoes: 'احذيه',
   حذاء: 'احذيه',
+  بوط: 'احذيه',
+  صندل: 'احذيه',
+  كندره: 'احذيه',
   restaurants: 'مطاعم',
   restaurant: 'مطاعم',
   مطعم: 'مطاعم',
@@ -62,21 +104,47 @@ const aliases: Record<string, string> = {
 };
 const stop = new Set(
   norm(
-    'شو فيه في ايش اي وين بلاقي اقدر الاقي بدّي بدي ابحث بحث اعطيني اقترح علي اختار لنا لي نفسي من الى عن على عند مول اليوم هسا الان حاليا محلات محل متاجر متجر متوفر من فضلك فيه طابق الطابق بالطابق دور الدور floor باقل بسعر ب عروض عرض خصم خصومات تنزيلات اقل اكثر تحت بسعر شيكل شيكلين ميزانيتي ميزانيه لحد بحدود بس حدود حد اقصى مبلغ اشخاص شخص نفر ناس دليل تصفح المول قريب الاقرب اقرب ارخص احسن افضل طريق كيف اوصل دلني ممكن انصحني يكون سعر سعره اسعار find a an show the shops store stores shop where is are i can please me recommend suggest for of in at mall want any today now near nearest closest directions to offers offer deals deal discount discounts under less than up budget ils nis people person directory browse only best cheap cheapest some looking',
+    'شو فيه في ايش اي وين بلاقي اقدر الاقي بدّي بدي ابحث بحث اعطيني اقترح علي اختار لنا لي نفسي من الى عن على عند مول اليوم هسا الان حاليا محلات محل متاجر متجر متوفر من فضلك فيه طابق الطابق بالطابق دور الدور floor باقل بسعر ب عروض عرض خصم خصومات تنزيلات اقل اكثر تحت بسعر شيكل شيكلين ميزانيتي ميزانيه لحد بحدود بس حدود حد اقصى مبلغ اشخاص شخص نفر ناس دليل تصفح المول قريب الاقرب اقرب ارخص احسن افضل طريق كيف اوصل دلني ممكن انصحني يكون سعر سعره اسعار find a an show the shops store stores shop where is are i can please me recommend suggest for of in at mall want any today now near nearest closest directions to offers offer deals deal discount discounts under less than up budget ils nis people person directory browse only best cheap cheapest some looking ب ل و هون هان عندكم عندك عندهم اشتري اشتريلي جيب اجيب شوف اشوف لو سمحت موجود يعني كمان هيك هلا هلق اليوم شواكل انفار i d would buy get need',
   ).split(' '),
 );
+// "وردة" and "ورد" are the same request.
+const root = (w: string) => (w.length > 3 ? w.replace(/ه$/, '') : w);
 function words(s: string) {
   const tokens = norm(s)
     .split(' ')
     .filter((w) => w && !stop.has(w) && !/^\d+$/.test(w));
   return tokens
-    .map((w) => w.replace(/^ال(?=.{3})/u, ''))
-    .map((w) => (Object.hasOwn(aliases, w) ? aliases[w] : w));
+    .map((w) => w.replace(/^(?:[وبفك]?ال|لل)(?=.{3})/u, ''))
+    .filter((w) => !stop.has(w))
+    .map((w) => (Object.hasOwn(aliases, w) ? aliases[w] : w))
+    .map(root);
 }
+// Details that may be missing from a product name. Used only when the full wording finds nothing.
+const soft = new Set(
+  words(
+    'كاسة كاس كوب فنجان علبة قطعة حبة صحن وجبة ساخن ساخنة سخن سخنة بارد باردة كبير كبيرة صغير صغيرة وسط حلو حلوة طيب طيبة زاكي زاكية مرتب مرتبة لابني لبنتي لامي لابوي لزوجتي لزوجي لاخوي لاختي لصاحبي لصاحبتي للاولاد للبيت cup hot cold big large small nice good my son daughter wife husband',
+  ),
+);
 const match = (terms: string[], ...values: string[]) => {
   const tags = new Set(words(values.join(' ')));
   return terms.every((w) => tags.has(w));
 };
+// Answer a listed question in other words, when it covers everything the visitor asked.
+function knownAnswer(faq: Options['faq'], ...texts: string[]) {
+  for (const text of texts) {
+    const exact = faq.find((f) => norm(f.question) === norm(text));
+    if (exact) return exact;
+    const asked = words(text).filter((w) => !soft.has(w));
+    const close = faq.filter((f) => {
+      const covered = new Set(words(f.question));
+      const content = [...covered].filter((w) => !/^(?:هل|يوجد|هناك|do|you|have|does|the)$/.test(w));
+      return asked.length > 0 && asked.every((w) => covered.has(w)) && asked.length * 2 >= content.length;
+    });
+    if (close.length === 1) return close[0];
+  }
+}
+const opening =
+  /ساعات (?:ال)?(?:دوام|عمل)|دوام|فتح المول|(?:^| )(?:متي|امتي|ايمتي|لامتي|لايمتي|اي ساعه|الساعه كم|كم الساعه)(?: \S+){0,3} (?:[بت]?[يت]?(?:فتح|سكر|غلق)\S*|فاتح\S*|مسكر\S*)|(?:مول|محل) (?:فاتح|مسكر)|(?:فاتح|مسكر) (?:ال)?(?:مول|محل)|(?:working|opening|closing) hours|(?:when|what time) .*(?:open|close)/;
 function identified(stores: Store[], q: string) {
   return stores
     .filter((s) => names(s.name).some((n) => includes(q, n)))
@@ -86,7 +154,7 @@ function identified(stores: Store[], q: string) {
     );
 }
 function parse(message: string, stores: Store[], settings: Options) {
-  const raw = digits(message),
+  const raw = amounts(message),
     full = norm(raw);
   const start = raw.match(
     /^(?:(?:انا|أنا)\s+)?(?:عند|واقف عند|i am at|i'm at|from)\s+(.+?)(?:[,،؟?]|\s+(?=وين|بدي|شو|اقرب|أقرب|where|find))/iu,
@@ -113,9 +181,9 @@ function parse(message: string, stores: Store[], settings: Options) {
           !/^(بيتزا|pizza|coffee|قهوه|ورد|احذيه|نظارات)$/.test(n)),
     ),
   );
-  const faq = settings.faq.find((f) => norm(f.question) === full);
+  const faq = knownAnswer(settings.faq, message);
   const tool: Intent['tool'] =
-    faq || /ساعات الدوام|دوام المول|فتح المول|متي (?:ب?يفتح|ب?يسكر)|working hours|opening hours/.test(q)
+    faq || opening.test(full)
       ? 'knowledge'
       : explicit
         ? 'directory'
@@ -128,7 +196,7 @@ function parse(message: string, stores: Store[], settings: Options) {
             : /مصعد|درج|حمام|مدخل|مرافق|lift|elevator|stairs|restroom|entrance|facilities/.test(q)
               ? 'facilities'
               : 'recommend';
-  const exclude = raw.split(/(?:بدون|غير |ما بدي |except |excluding |without )/i);
+  const exclude = raw.split(/(?:بدون |بلا |مش |مو |(?<!معي )غير |ما بدي |except |excluding |without )/i);
   const query =
     exact && !explicit
       ? exact.name.ar
@@ -157,7 +225,7 @@ function parse(message: string, stores: Store[], settings: Options) {
 }
 export async function classify(tx: Tx, text: string) {
   const { settings, enabled } = await policy(tx);
-  const call = parse(text, await entries(tx, (await edition(tx)).id), settings);
+  const call = parse(text, await listed(tx, await edition(tx)), settings);
   return { call, enabled };
 }
 
@@ -175,7 +243,7 @@ export async function answer(
   external?: Intent,
 ) {
   const map = await edition(tx),
-    stores = await entries(tx, map.id),
+    stores = await listed(tx, map),
     p = await policy(tx);
   const local = parse(text, stores, p.settings);
   const remote = external && local.tool === 'recommend' ? external : undefined;
@@ -206,8 +274,9 @@ export async function answer(
   }>(sql`select currency,extract(dow from localtime_at)::int as day,
  (extract(hour from localtime_at)*60+extract(minute from localtime_at))::int as minute
  from (select currency,now() at time zone timezone as localtime_at from mall where id=scope_id('mall')) x`);
-  const now = await catalogClock(tx);
-  const info = await meta(tx, map.id);
+  const { asOf, soonest, timezone } = await catalogClock(tx, map.id);
+  const now = { timezone, asOf, nextAt: wake(soonest, asOf) };
+  const info = await overview(tx, map);
   const floors = info.floors as { id: string; level: number; name: Label }[];
   const places = info.places as { id: string; name: Label; floorId: string; kind: string }[];
   const label = (n: Label) => n[lang] || n.ar;
@@ -265,18 +334,37 @@ export async function answer(
       'clarify',
     );
   const literal = words(local.query);
-  const known = new Set(Object.values(aliases));
+  const known = new Set(Object.values(aliases).map(root));
   const terms = [...new Set([...words(call.query), ...(remote ? literal.filter((w) => known.has(w)) : [])])];
   if (call.tool === 'clarify') return clarify();
   if (call.tool === 'knowledge') {
-    const faq = p.settings.faq.find((f) => norm(f.question) === norm(text));
+    const faq = knownAnswer(p.settings.faq, text, call.query);
     if (faq) return result(faq.answer);
-    const h = p.settings.hours;
-    if (!h.days.length) return browse();
+    // Opening hours answer only a question about opening hours.
+    if (!opening.test(norm(text)))
+      return result(
+        t(
+          'ما عندي جواب مؤكد على هالسؤال. اسأل استعلامات المول.',
+          'I have no confirmed answer to that. Please ask the mall information desk.',
+        ),
+        [],
+        'browse-directory',
+      );
+    const shop = identified(stores, norm(text))[0];
+    const own = shop && p.settings.exceptions.find((e) => e.storeId === shop.id)?.hours;
+    const h = own ?? p.settings.hours;
+    if (!h.days.length && !own) return browse();
+    // Never pass off the hours of the mall as those the store confirmed.
+    const title = own
+      ? t('دوام', 'Hours of') + ' ' + label(shop.name)
+      : t('دوام المول', 'Mall hours') +
+        (shop ? t(' (لا يوجد دوام خاص مسجّل لـ', ' (none recorded for ') + label(shop.name) + ')' : '');
+    if (!open(h, clock.day, clock.minute) && !h.days.includes(clock.day))
+      return result(title + ' · ' + t('مغلق اليوم', 'Closed today'));
     const time = (m: number) =>
       String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     return result(
-      t('دوام المول', 'Mall hours') +
+      title +
         ' · ' +
         time(h.opens) +
         ' – ' +
@@ -350,44 +438,88 @@ export async function answer(
     );
   if (!terms.length && !call.offersOnly) return clarify();
   if (call.offersOnly && literal.length && !terms.length) return browse();
-  const rows = (await tx.execute<Item>(sql`select * from agent_inventory()`)).rows;
+  const rows = await together(
+    'inventory:' + map.id,
+    async () => (await tx.execute<Item>(sql`select * from agent_inventory()`)).rows,
+  );
   const seen = new Set<string>();
-  const candidates: { card: Card; distance: number; cost: number; rank: number }[] = [];
-  for (const row of rows) {
-    const s = stores.find((s) => s.id === row.store_id),
-      d = row.data;
-    if (!s || !Number.isFinite(distance(s.nodeId)) || (call.offersOnly && row.kind !== 'offer')) continue;
-    if (call.floor !== null && floors.find((f) => f.id === s.floorId)?.level !== call.floor) continue;
-    const schedule = p.settings.exceptions.find((e) => e.storeId === s.id)?.hours ?? p.settings.hours;
-    if (!open(schedule, clock.day, clock.minute)) continue;
-    const tags = [...names(d.name), ...(d.keywords ?? []), ...names(cat(d.catId) ?? { ar: '', en: '' })];
-    if (!match(terms, ...tags, ...names(s.name), ...names(cat(s.categoryId) ?? { ar: '', en: '' }))) continue;
-    if (call.exclude.some((e) => words(e).length && match(words(e), ...tags, ...names(s.name)))) continue;
-    if (call.people && !d.serves) continue;
-    const quantity = call.people ? Math.ceil(call.people / d.serves!) : 1;
-    if (
-      quantity > (row.units ?? Infinity) ||
-      quantity > (d.qty ?? Infinity) ||
-      quantity > (d.perVisitor ?? Infinity)
-    )
-      continue;
-    const cost = d.priceMinor * quantity;
-    if (call.maxMinor !== null && cost > call.maxMinor) continue;
-    candidates.push({
-      card: {
-        ...links(s),
-        kind: row.kind,
-        title: label(d.name),
-        itemId: row.id,
-        quantity,
-        priceMinor: d.priceMinor,
-        beforeMinor: d.beforeMinor,
-        validUntil: Number(row.boundary),
-      },
-      distance: distance(s.nodeId),
-      cost,
-      rank: row.kind === 'offer' ? 0 : 1,
-    });
+  type Candidate = { card: Card; distance: number; cost: number; rank: number };
+  const tagsOf = (row: Item, s: Store) => [
+    ...names(row.data.name),
+    ...(row.data.keywords ?? []),
+    ...names(cat(row.data.catId) ?? { ar: '', en: '' }),
+    ...names(s.name),
+    ...names(cat(s.categoryId) ?? { ar: '', en: '' }),
+  ];
+  // What a product is, as opposed to how it is described: the first word of its name, its keywords and categories.
+  const headsOf = (row: Item, s: Store) =>
+    new Set([
+      ...names(row.data.name).flatMap((n) => words(n).slice(0, 1)),
+      ...words([...(row.data.keywords ?? []), ...tagsOf(row, s).slice(-4)].join(' ')),
+    ]);
+  const search = (terms: string[], loose = false) => {
+    const candidates: Candidate[] = [];
+    for (const row of rows) {
+      const s = stores.find((s) => s.id === row.store_id),
+        d = row.data;
+      if (!s || !Number.isFinite(distance(s.nodeId)) || (call.offersOnly && row.kind !== 'offer')) continue;
+      if (call.floor !== null && floors.find((f) => f.id === s.floorId)?.level !== call.floor) continue;
+      const schedule = p.settings.exceptions.find((e) => e.storeId === s.id)?.hours ?? p.settings.hours;
+      if (!open(schedule, clock.day, clock.minute)) continue;
+      const tags = [...names(d.name), ...(d.keywords ?? []), ...names(cat(d.catId) ?? { ar: '', en: '' })];
+      if (!match(terms, ...tagsOf(row, s))) continue;
+      if (loose && !terms.some((w) => headsOf(row, s).has(w))) continue;
+      if (call.exclude.some((e) => words(e).length && match(words(e), ...tags, ...names(s.name)))) continue;
+      if (call.people && !d.serves) continue;
+      const quantity = call.people ? Math.ceil(call.people / d.serves!) : 1;
+      if (
+        quantity > (row.units ?? Infinity) ||
+        quantity > (d.qty ?? Infinity) ||
+        quantity > (d.perVisitor ?? Infinity)
+      )
+        continue;
+      const cost = d.priceMinor * quantity;
+      if (call.maxMinor !== null && cost > call.maxMinor) continue;
+      candidates.push({
+        card: {
+          ...links(s),
+          kind: row.kind,
+          title: label(d.name),
+          itemId: row.id,
+          quantity,
+          priceMinor: d.priceMinor,
+          beforeMinor: d.beforeMinor,
+          validUntil: Number(row.boundary),
+        },
+        distance: distance(s.nodeId),
+        cost,
+        rank: row.kind === 'offer' ? 0 : 1,
+      });
+    }
+    return candidates;
+  };
+  let candidates = search(terms);
+  const essential = terms.filter((w) => !soft.has(w));
+  if (!candidates.length && essential.length && essential.length < terms.length)
+    candidates = search(essential);
+  // People say more than a product name: "جوعان بدي بيتزا". Set aside words that no product in the mall uses, and say so.
+  let approximate = false;
+  if (!candidates.length) {
+    const vocabulary = new Set(
+      rows.flatMap((row) => {
+        const s = stores.find((s) => s.id === row.store_id);
+        return s ? words(tagsOf(row, s).join(' ')) : [];
+      }),
+    );
+    const shared = essential.filter((w) => vocabulary.has(w));
+    // An amount we could not read must not be ignored.
+    if (essential.some((w) => numeral.test(w) && !vocabulary.has(w))) return clarify();
+    // "Laptop" is a product we know and this mall does not have. Nothing else replaces it.
+    const absent = essential.some((w) => known.has(w) && !vocabulary.has(w));
+    if (!absent && shared.length && shared.length < essential.length) {
+      candidates = search(shared, true);
+      approximate = candidates.length > 0;
+    }
   }
   const cards = candidates
     .sort(
@@ -404,7 +536,9 @@ export async function answer(
     ? result(
         call.near
           ? t('الأقرب حسب مسارات الخريطة التقريبية', 'Closest by approximate map routes')
-          : t('خيارات متاحة الآن', 'Available now'),
+          : approximate
+            ? t('ما لقيت طلبك بالحرف. هذا الأقرب إليه:', 'No exact match. This is the closest:')
+            : t('خيارات متاحة الآن', 'Available now'),
         cards,
         undefined,
         source ?? undefined,
