@@ -9,6 +9,7 @@ import type { Results, Leg, Occupant } from './directoryTypes';
 import '../ui/tour/tour.css';
 import './directory.css';
 
+const VisitorCatalog = lazy(() => import('./VisitorCatalog'));
 function Unsupported({ failed }: { failed: () => void }) {
   useEffect(() => {
     failed();
@@ -398,6 +399,7 @@ export default function Directory({
   }, [route]);
   const [cursor, more] = useState('');
   const [path, params] = route.split('?');
+  const shopping = path === 'v-catalog' || path.startsWith('v-catalog/');
   const touring = path === 'v-map' || path.startsWith('v-map/');
   const id = path.split('/')[1] ?? '';
   useEffect(() => {
@@ -412,6 +414,7 @@ export default function Directory({
   }).toString();
   useEffect(() => {
     const c = new AbortController();
+    if (shopping) return;
     const update = async () => {
       wait(true);
       fail('');
@@ -450,7 +453,7 @@ export default function Directory({
       clearTimeout(timer);
       c.abort();
     };
-  }, [base, filters, count, cursor, expired]);
+  }, [base, filters, count, cursor, expired, shopping]);
   useEffect(() => {
     const reload = () => {
       if (!document.hidden && (!cursor || route.startsWith('v-map'))) {
@@ -494,16 +497,19 @@ export default function Directory({
         </button>
       </header>
       <nav>
-        <a href="#v-stores" aria-current={!touring ? 'page' : undefined}>
+        <a href="#v-stores" aria-current={!shopping && !touring ? 'page' : undefined}>
           <MapIcon name="store" />
           {t('دليل المحلات', 'Directory')}
+        </a>
+        <a href="#v-catalog" aria-current={shopping ? 'page' : undefined}>
+          {t('التسوّق', 'Shop')}
         </a>
         <a href="#v-map" aria-current={touring ? 'page' : undefined}>
           <MapIcon name="layers" />
           {t('الخريطة', 'Map')}
         </a>
       </nav>
-      {(error || issue) && (
+      {(error || (!shopping && issue)) && (
         <div role="alert">
           {error || issue}{' '}
           <button className="geo-chip" onClick={reset}>
@@ -511,8 +517,14 @@ export default function Directory({
           </button>
         </div>
       )}
-      {!result && !issue && loading()}
-      {result &&
+      {shopping && (
+        <Suspense fallback={loading()}>
+          <VisitorCatalog key={base + id} base={base} storeId={id} expired={expired} />
+        </Suspense>
+      )}
+      {!shopping && !result && !issue && loading()}
+      {!shopping &&
+        result &&
         !issue &&
         (touring ? (
           <MapScreen
@@ -610,6 +622,11 @@ export default function Directory({
                       {name(s.floorId)} · {t('وحدة', 'Unit')} {s.unit}
                     </p>
                     {n(s.way) && <small>{n(s.way)}</small>}
+                    {s.hasCatalog && (
+                      <a className="geo-chip" href={'#v-catalog/' + s.id}>
+                        {t('المنتجات والعروض', 'Products & offers')}
+                      </a>
+                    )}
                   </div>
                   {s.shapeId ? (
                     <a className="geo-chip" href={'#v-map/' + s.id}>

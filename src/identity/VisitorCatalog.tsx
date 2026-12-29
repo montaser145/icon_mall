@@ -1,0 +1,163 @@
+import { useState, useEffect } from 'react';
+import { api, ApiFault, errorText } from './api';
+import { n, t } from '../i18n';
+import { Details, caption, type Kind, type Data } from './catalogView';
+import type { Label } from './directoryTypes';
+
+type Page = {
+  asOf: number;
+  nextAt: number | null;
+  timezone: string;
+  after: string | null;
+  items: { id: string; kind: Kind; storeId: string; storeName: Label; data: Data }[];
+};
+export default function VisitorCatalog({
+  base,
+  storeId,
+  expired,
+}: {
+  base: string;
+  storeId: string;
+  expired: () => void;
+}) {
+  const [term, search] = useState(''),
+    [q, filter] = useState(''),
+    [kind, pick] = useState('');
+  const [stack, move] = useState<string[]>([]),
+    [version, reload] = useState(0);
+  const query = new URLSearchParams({
+    ...(storeId ? { storeId } : {}),
+    ...(kind ? { kind } : {}),
+    q,
+    after: stack.at(-1) ?? '',
+  });
+  if (!stack.length) query.delete('after');
+  const url = base + '/catalog?' + query;
+  const [result, set] = useState<{ url: string; page?: Page; error?: string }>();
+  const view = result?.url === url ? result : undefined;
+  useEffect(() => {
+    let controller: AbortController | undefined, timer: number;
+    function update(clear = false) {
+      window.clearTimeout(timer);
+      controller?.abort();
+      if (clear) set(undefined);
+      if (document.hidden) return;
+      controller = new AbortController();
+      const { signal } = controller;
+      const start = performance.now();
+      api<Page>(url, { signal })
+        .then((page) => {
+          if (signal.aborted) return;
+          const due = page.nextAt === null ? Infinity : page.nextAt - page.asOf - (performance.now() - start);
+          if (due > 0) set({ url, page });
+          else set(undefined);
+          timer = window.setTimeout(() => update(due <= 15000), Math.max(75, Math.min(15000, due + 10)));
+        })
+        .catch((e) => {
+          if (signal.aborted) return;
+          if (e instanceof ApiFault && e.status === 401) expired();
+          else set({ url, error: errorText(e) });
+        });
+    }
+    const resume = () => update(true);
+    update();
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('focus', resume);
+    window.addEventListener('pageshow', resume);
+    return () => {
+      controller?.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('focus', resume);
+      window.removeEventListener('pageshow', resume);
+    };
+  }, [url, version, expired]);
+  const page = view?.page;
+  return (
+    <section className="catalog">
+      <h1>{t('المنتجات والعروض', 'Products & offers')}</h1>
+      {storeId && (
+        <a href="#v-catalog" className="geo-chip">
+          {t('كل المحلات', 'All stores')}
+        </a>
+      )}
+      <form
+        className="cat-actions"
+        onSubmit={(e) => {
+          e.preventDefault();
+          move([]);
+          filter(term.trim());
+          reload((v) => v + 1);
+        }}
+      >
+        <input
+          className="inp"
+          type="search"
+          maxLength={100}
+          aria-label={t('بحث في الكتالوج', 'Search catalog')}
+          placeholder={t('منتج، عرض أو محل', 'Product, offer or store')}
+          value={term}
+          onChange={(e) => search(e.target.value)}
+        />
+        <button className="btn main">{t('بحث', 'Search')}</button>
+      </form>
+      <div className="cat-actions">
+        {['', 'offer', 'product', 'profile'].map((k) => (
+          <button
+            className="btn"
+            aria-pressed={k === kind}
+            key={k}
+            onClick={() => {
+              pick(k);
+              move([]);
+            }}
+          >
+            {k ? caption(k) : t('الكل', 'All')}
+          </button>
+        ))}
+      </div>
+      {view?.error ? (
+        <div role="alert">
+          {view.error}{' '}
+          <button className="btn" onClick={() => reload((v) => v + 1)}>
+            {t('إعادة المحاولة', 'Retry')}
+          </button>
+        </div>
+      ) : !page ? (
+        <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>
+      ) : (
+        <>
+          {!page.items.length && (
+            <p role="status">{t('لا توجد نتائج متاحة حاليًا.', 'Nothing available right now.')}</p>
+          )}
+          <div className="cat-grid">
+            {page.items.map((i) => (
+              <article key={i.id} className="cat-panel">
+                <div className="cat-actions">
+                  <span className="cat-tag">{caption(i.kind)}</span>
+                  <b dir="auto">{n(i.storeName)}</b>
+                </div>
+                <Details data={i.data} zone={page.timezone} />
+                <a href={'#v-map/' + i.storeId} className="btn main">
+                  {t('موقع المحل', 'Store location')}
+                </a>
+              </article>
+            ))}
+          </div>
+          <div className="cat-actions">
+            {stack.length > 0 && (
+              <button className="btn" onClick={() => move(stack.slice(0, -1))}>
+                {t('السابق', 'Previous')}
+              </button>
+            )}
+            {page.after && (
+              <button className="btn" onClick={() => move([...stack, page.after!])}>
+                {t('التالي', 'Next')}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

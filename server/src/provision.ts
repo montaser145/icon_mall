@@ -8,6 +8,14 @@ import { password, phone } from './identity.ts';
 
 const name = z.string().trim().min(1).max(120);
 const spec = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('catalog'),
+    mallId: z.uuid(),
+    storeId: z.uuid(),
+    features: z.array(z.enum(['product', 'offer', 'profile'])),
+    start: z.int().positive(),
+    end: z.int().positive(),
+  }),
   z.strictObject({ kind: z.literal('mall'), name }),
   z.strictObject({ kind: z.literal('store'), mallId: z.uuid(), name }),
   z.strictObject({
@@ -32,6 +40,12 @@ export async function provision(pool: pg.Pool, input: unknown): Promise<string> 
   try {
     await client.query('BEGIN');
     switch (item.kind) {
+      case 'catalog':
+        await client.query(
+          'insert into catalog_grant(id,mall_id,store_id,features,starts_at,ends_at) values($1,$2,$3,$4,to_timestamp($5/1000.0),to_timestamp($6/1000.0)) on conflict(mall_id,store_id) do update set id=excluded.id,features=excluded.features,starts_at=excluded.starts_at,ends_at=excluded.ends_at',
+          [id, item.mallId, item.storeId, item.features, item.start, item.end],
+        );
+        break;
       case 'mall':
         await client.query('insert into mall(id,name) values($1,$2)', [id, item.name]);
         break;

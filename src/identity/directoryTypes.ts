@@ -9,7 +9,13 @@ export type Occupant = Named & {
   unit: number;
   accuracy: string | null;
 };
-export type Entry = Occupant & { categoryId: string; unitId: string; listed: boolean; way: Label };
+export type Entry = Occupant & {
+  hasCatalog?: boolean;
+  categoryId: string;
+  unitId: string;
+  listed: boolean;
+  way: Label;
+};
 type MapInfo = { asset: string; id: string; revision: number };
 type Meta = { floors: Floor[]; places: Place[]; categories: Named[]; directory: Entry[] };
 export type Results = Meta & {

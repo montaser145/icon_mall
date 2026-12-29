@@ -383,6 +383,107 @@ try {
   await denied.reload();
   await denied.getByText('هذا المحل غير متاح على الخريطة.').waitFor();
   await check(denied, 'hidden shop disappears from deep links');
+  await Promise.all([p, e, cashier, m, s, live, denied, g].map((screen) => screen.context().close()));
+  // P4. Restore the listing from the hide test and grant dated rights using the operator connection.
+  await owner.query('update listing set listed=true where mall_id=$1 and store_id=$2', [mallId, storeId]);
+  await provision(owner, {
+    kind: 'catalog',
+    mallId,
+    storeId,
+    features: ['product', 'offer', 'profile'],
+    start: Date.now() - 1000,
+    end: Date.now() + 3600000,
+  });
+  const merchant = await page(320);
+  await merchant.goto(origin + '/#shop-catalog');
+  await login(merchant, 0);
+  const tap = async (screen, name) => screen.getByRole('button', { name, exact: true }).tap();
+  await tap(merchant, 'إضافة منتج');
+  await merchant.fill('[name=ar]', 'باقة ورد');
+  await merchant.fill('[name=en]', 'Roses');
+  await merchant.fill('[name=price]', '١٢٫٥٠');
+  await check(merchant, '320 touch product editor and Arabic price');
+  await tap(merchant, 'أرسل للموافقة');
+  const product = merchant.locator('article[data-kind=product]');
+  await product.getByText('بانتظار الموافقة').waitFor();
+  await check(merchant, 'merchant sees pending product');
+  const visitor = await page(360);
+  await visitor.goto(origin + '/?mall=' + mallId + '&zone=' + slug + '#v-catalog/' + storeId);
+  await visitor.getByText('لا توجد نتائج متاحة حاليًا.').waitFor();
+  await check(visitor, 'unapproved product hidden from visitor');
+  await a.locator('[data-key=catalog]').tap();
+  await a.locator('article').getByText('باقة ورد').waitFor();
+  assert.ok(await a.getByRole('button', { name: 'رفض', exact: true }).isDisabled());
+  await a.locator('article input:not([type=checkbox])').fill('راجع الاسم');
+  await check(a, '390 mobile review with mandatory reason');
+  await tap(a, 'رفض');
+  await a.getByText('لا توجد عناصر بهذه الحالة.').waitFor();
+  await tap(merchant, 'تحديث القائمة');
+  await product.getByText('راجع الاسم', { exact: true }).first().waitFor();
+  await tap(merchant, 'تصحيح وإعادة إرسال');
+  await merchant.fill('[name=ar]', 'ورد أحمر');
+  await tap(merchant, 'أرسل للموافقة');
+  await product.getByText('بانتظار الموافقة').waitFor();
+  await tap(a, 'تحديث القائمة');
+  await a.locator('article').getByText('ورد أحمر').waitFor();
+  await tap(a, 'موافقة');
+  await a.getByText('لا توجد عناصر بهذه الحالة.').waitFor();
+  await visitor.reload();
+  await visitor.getByText('12.50 ₪').waitFor();
+  await check(visitor, 'approved price persisted after reload');
+  await tap(merchant, 'تحديث القائمة');
+  await product.getByText('معتمد').waitFor();
+  await tap(merchant, 'إنشاء عرض');
+  await merchant.fill('[name=ar]', 'عرض الورد');
+  await merchant.fill('[name=en]', 'Rose deal');
+  await merchant.selectOption('[name=product]', { index: 1 });
+  assert.equal(await merchant.inputValue('[name=before]'), '12.50');
+  await merchant.fill('[name=value]', '20');
+  await check(merchant, 'linked discount editor uses the approved price');
+  await tap(merchant, 'أرسل للموافقة');
+  await merchant.locator('article[data-kind=offer]').getByText('بانتظار الموافقة').waitFor();
+  await tap(a, 'تحديث القائمة');
+  await a.getByText('10.00 ₪').waitFor();
+  await tap(a, 'موافقة');
+  await a.getByText('لا توجد عناصر بهذه الحالة.').waitFor();
+  const refocus = async () => visitor.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await refocus();
+  await visitor.getByText('10.00 ₪').waitFor();
+  await check(visitor, '20 percent discount and regular price on mobile');
+  await product.locator('[name=units]').fill('7');
+  await tap(merchant, 'حفظ الكمية');
+  await product.getByText('القطع · 7').waitFor();
+  await check(merchant, 'physical inventory recorded in PostgreSQL');
+  await tap(merchant, 'تسجيل النفاد');
+  await product.getByText('نفد المخزون', { exact: true }).waitFor();
+  await refocus();
+  await visitor.getByText('لا توجد نتائج متاحة حاليًا.').waitFor();
+  await check(visitor, 'stock change hides product and offer');
+  await tap(merchant, 'إعادة للمخزون');
+  await product.getByText('متوفر', { exact: true }).waitFor();
+  await refocus();
+  await visitor.getByText('10.00 ₪').waitFor();
+  await tap(visitor, 'EN');
+  await visitor.getByText('Rose deal').waitFor();
+  await check(visitor, 'English catalog and store link');
+  // Move the database boundary close, then leave the rendered page untouched.
+  await owner.query(
+    "update catalog_item set approved=approved||jsonb_build_object('end',$2::bigint),candidate=candidate||jsonb_build_object('end',$2::bigint) where store_id=$1 and kind='offer'",
+    [storeId, Date.now() + 2800],
+  );
+  const refreshed = visitor.waitForResponse((r) => r.url().includes('/catalog?'));
+  await refocus();
+  await refreshed;
+  await visitor.getByText('Rose deal').waitFor();
+  await visitor.getByText('Rose deal').waitFor({ state: 'detached' });
+  await visitor.getByText('Roses', { exact: true }).waitFor();
+  assert.equal(await visitor.getByText('10.00 ₪').count(), 0);
+  await check(visitor, 'open page removes expired offer automatically');
+  await visitor.getByRole('link', { name: 'Store location' }).first().tap();
+  await visitor.locator('.geo-stage').waitFor();
+  assert.ok(visitor.url().endsWith('#v-map/' + storeId));
+  await check(visitor, 'catalog links to mapped store');
+
   const offline = await page(375);
   await offline.route('**/v1/**', (r) => r.abort());
   await offline.goto(origin + '/?demo=1#platform-home');

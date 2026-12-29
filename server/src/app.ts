@@ -1,3 +1,4 @@
+import { catalogOps, catalogCommand, catalogStaff } from './catalog.ts';
 import { structure, editStructure } from './directory.ts';
 import { randomUUID, createHmac } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
@@ -159,6 +160,22 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
       return (await tx.execute(sql`select id,name,active from mall order by name,id`)).rows;
     }),
   );
+  app.get('/v1/views/catalog', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
+    scoped(r, async (tx, c) => catalogStaff(tx, await resolve(tx, c), r.query, config.secret)),
+  );
+  for (const op of catalogOps)
+    app.post('/v1/commands/' + op, { bodyLimit: 150000 }, (r) =>
+      scoped(r, async (tx, c) =>
+        catalogCommand(
+          tx,
+          await resolve(tx, c),
+          key(r),
+          r.headers['if-match'] === undefined ? null : revision(r),
+          op,
+          r.body,
+        ),
+      ),
+    );
   app.get('/v1/session', (r) => scoped(r, view));
   app.post(path + 'password', limited, async (r, reply) => {
     const input = z.strictObject({ phone, password }).parse(r.body);

@@ -54,6 +54,10 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT UPDATE(ended_at) ON occupancy TO ${role};
       GRANT UPDATE(revision) ON map_version TO ${role};
       GRANT UPDATE(qr_id) ON guest_session TO ${role};
+      GRANT EXECUTE ON FUNCTION catalog_access(text,boolean),catalog_next_change(),visitor_catalog() TO ${role};
+      GRANT SELECT ON catalog_grant TO ${role};
+      GRANT SELECT,INSERT ON catalog_event,catalog_item TO ${role};
+      GRANT UPDATE(candidate,approved,submitted_by,revision,state,pub,held,stock,units,updated_at) ON catalog_item TO ${role};
       GRANT SELECT ON principal,mall,store,membership TO ${role};
       GRANT UPDATE(contact_email,notify,revision) ON principal TO ${role};
       GRANT UPDATE(active,permissions,revision) ON membership TO ${role};

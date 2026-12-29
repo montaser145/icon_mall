@@ -34,6 +34,8 @@ POST JSON to `/v1/commands/auth/password` with phone, password, Origin and Idemp
 
 For ICON only, run `npm run import:icon -- <mall-uuid>` from `server/` as the migration operator on a mall without floors. This imports the six traced floors, units, approximate walking graph and location codes in a single transaction. Append `--examples` only on a disposable database to create illustrative stores. Verify entrances, step-free transfers, tenants and signs on site before using the map for visitors. Use `#admin-structure` to assign provisioned stores, move them and print codes. The visitor link is `/?mall=<mall-uuid>&zone=floor-0-gate-a#v-stores` on the identity build. The default demo stays offline.
 
+P4 uses the same identity build at `#shop-catalog`, `#admin-catalog` and `#v-catalog`. Until P5, the migration operator can run `npm run provision` with kind `catalog`, mallId, storeId, features (any subset of `product`, `offer`, `profile`), start and end in UTC epoch milliseconds. This replaces that store’s single entitlement window. An empty feature list disables publishing. Public cards also require an active store with a listed, occupied unit. Catalog amounts use integer agorot. Offer value is an integer percentage, 1 for BOGO, or agorot for all other types.
+
 ## Pilot proposals for team review
 
 - Hosting. Start with Docker Compose and Caddy on a single application host and private managed PostgreSQL. Coolify remains an option if the team can operate a private, maintained dashboard. Name an operations owner for updates, monitoring and recovery before provisioning. Test an off-host daily backup restore before pilot. Proposed recovery targets are at most 24 hours of data loss and service restored within 4 hours.

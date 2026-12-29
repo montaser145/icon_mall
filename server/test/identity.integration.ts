@@ -97,7 +97,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 4);
+  assert.equal(await migrate(owner, name), 5);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -640,6 +640,269 @@ test('admin swaps require both occupants, reject duplicate floors and keep unmap
   assert.equal(result.directory[0].shapeId, null);
   assert.equal(result.directory[0].nodeId, null);
   assert.ok(!result.map.occupancy.some((o: { id: string }) => o.id === x.id));
+});
+
+const shop = client(),
+  reviewer = client(),
+  buyer = client(),
+  otherShop = client();
+const commands = '/v1/commands/',
+  catalog = '/v1/views/catalog';
+let store: string, productId: string, offerId: string;
+const productData = { name: { ar: 'قهوة', en: 'Coffee' }, priceMinor: 1250 };
+const match = (revision: number) => ({ 'if-match': String(revision) });
+const published = async () => (await buyer.request(guest(a) + '/catalog')).items;
+const grant = (features = ['product', 'offer', 'profile']) =>
+  provision(owner, {
+    kind: 'catalog',
+    mallId: a,
+    storeId: store,
+    features,
+    start: Date.now() - 2000,
+    end: Date.now() + 3600000,
+  });
+test('catalog defaults closed, limits access to active staff and validates integer prices', async () => {
+  store = (await owner.query('select store_id from listing where mall_id=$1 and listed limit 1', [a])).rows[0]
+    .store_id;
+  await account('p4shop', 'owner', a, store);
+  await account('p4other', 'owner', a, one);
+  await account('p4mod', 'moderator', a);
+  await shop.login('p4shop');
+  await otherShop.login('p4other');
+  await reviewer.login('p4mod');
+  await buyer.request(guest(a) + '/catalog', undefined, 401);
+  await buyer.request(guest(a) + '/session', {});
+  await shop.request(commands + 'shop/product', { submit: true, data: productData }, 403);
+  await grant();
+  for (const priceMinor of [-1, 0, 1.25, '1'])
+    await shop.request(
+      commands + 'shop/product',
+      { submit: true, data: { ...productData, priceMinor } },
+      422,
+    );
+  await shop.request(commands + 'shop/product', { submit: true, data: productData, storeId: one }, 422);
+  await reviewer.request(commands + 'shop/product', { submit: true, data: productData }, 403);
+  for (const table of ['catalog_item', 'catalog_event', 'catalog_grant'])
+    assert.equal((await pool.query('select * from ' + table)).rowCount, 0);
+});
+test('merchant submit, once-only decision, tenant isolation and public projection', async () => {
+  const body = { submit: true, data: productData },
+    headers = { 'idempotency-key': randomUUID() };
+  const result = await shop.request(commands + 'shop/product', body, 200, headers);
+  productId = result.id;
+  assert.deepEqual(await shop.request(commands + 'shop/product', body, 200, headers), result);
+  assert.deepEqual(await published(), []);
+  assert.equal((await reviewer.request(catalog + '?state=pending')).items[0].id, productId);
+  assert.equal((await otherShop.request(catalog)).items.length, 0);
+  await otherShop.request(commands + 'shop/stock', { id: productId, stock: 'out' }, 404, match(1));
+  const review = { id: productId, kind: 'product', ok: true };
+  await shop.request(commands + 'admin/review', review, 403, match(1));
+  await reviewer.request(commands + 'admin/review', { ...review, ok: false, reason: '  ' }, 422, match(1));
+  await reviewer.request(commands + 'admin/review', review, 200, match(1));
+  await reviewer.request(commands + 'admin/review', review, 409, match(1));
+  const [p] = await published();
+  assert.equal(p.data.priceMinor, 1250);
+  assert.ok(!p.history && !p.candidate);
+  const v = client();
+  await v.request(guest(b) + '/session', {});
+  assert.deepEqual((await v.request(guest(b) + '/catalog')).items, []);
+});
+test('linked discounts use approved price, block overrides, expire and follow stock', async () => {
+  const data = {
+    name: productData.name,
+    productId,
+    type: 'percent',
+    value: 15,
+    beforeMinor: 1250,
+    start: Date.now() - 1000,
+    end: Date.now() + 600000,
+    qty: 10,
+    perVisitor: 2,
+    terms: '',
+  };
+  for (const bad of [
+    { priceMinor: 888 },
+    { beforeMinor: 1400 },
+    { productId: randomUUID() },
+    { value: 101 },
+    { qty: 1 },
+    { start: data.end },
+  ])
+    await shop.request(commands + 'shop/offer', { submit: true, data: { ...data, ...bad } }, 422);
+  offerId = (await shop.request(commands + 'shop/offer', { submit: true, data })).id;
+  await reviewer.request(commands + 'admin/review', { kind: 'offer', id: offerId, ok: true }, 200, match(1));
+  const offer = async () => (await buyer.request(guest(a) + '/catalog?kind=offer')).items[0];
+  assert.equal((await offer()).data.priceMinor, 1063);
+  await shop.request(commands + 'shop/stock', { id: productId, stock: 'out' }, 200, match(2));
+  assert.deepEqual(await published(), []);
+  await shop.request(commands + 'shop/stock', { id: productId, stock: 'in' }, 200, match(3));
+  assert.equal((await published()).length, 2);
+  await grant(['offer']);
+  assert.deepEqual(await published(), []);
+  await grant();
+  await reviewer.request(
+    commands + 'admin/hold',
+    { id: productId, kind: 'product', on: true, reason: 'check' },
+    200,
+    match(4),
+  );
+  assert.deepEqual(await published(), []);
+  await reviewer.request(
+    commands + 'admin/hold',
+    { id: productId, kind: 'product', on: false, reason: 'ok' },
+    200,
+    match(5),
+  );
+  assert.equal((await published()).length, 2);
+  await owner.query(
+    "update catalog_item set approved=approved||jsonb_build_object('end',$2::bigint),candidate=candidate||jsonb_build_object('end',$2::bigint) where id=$1",
+    [offerId, Date.now() - 1],
+  );
+  assert.equal(await offer(), undefined);
+});
+test('pending and rejected edits preserve published content, revision checks protect resubmission', async () => {
+  const body = { id: productId, submit: true, data: { ...productData, priceMinor: 1800 } };
+  await shop.request(commands + 'shop/product', body, 200, match(6));
+  assert.equal((await published())[0].data.priceMinor, 1250);
+  const decision = { id: productId, kind: 'product', ok: false, reason: 'راجع السعر' };
+  await reviewer.request(commands + 'admin/review', decision, 200, match(7));
+  assert.equal((await published())[0].data.priceMinor, 1250);
+  assert.equal((await shop.request(catalog + '?kind=product')).items[0].history[0].reason, decision.reason);
+  await shop.request(commands + 'shop/product', body, 409, match(6));
+  await shop.request(commands + 'shop/product', body, 200, match(8));
+  await reviewer.request(
+    commands + 'admin/review',
+    { id: productId, kind: 'product', ok: true },
+    200,
+    match(9),
+  );
+  assert.equal((await published())[0].data.priceMinor, 1800);
+  const rows = [
+    { id: productId, kind: 'product', revision: '10' },
+    { id: offerId, kind: 'offer', revision: '1' },
+  ];
+  await reviewer.request(commands + 'admin/suspendSelected', { rows, reason: 'audit' }, 409);
+  assert.equal((await published()).length, 1);
+  await shop.request(
+    commands + 'shop/publication',
+    { id: productId, kind: 'product', pub: 'paused' },
+    200,
+    match(10),
+  );
+  assert.deepEqual(await published(), []);
+});
+test('profile is unique, can be withdrawn and is only published after approval', async () => {
+  const data = { name: productData.name, phone: '0591234567', desc: 'قهوة طازجة', color: '#800021' };
+  const { id } = await shop.request(commands + 'shop/profile', { submit: true, data });
+  await shop.request(commands + 'shop/profile', { submit: true, data }, 409);
+  await shop.request(commands + 'shop/withdraw', { id, kind: 'profile' }, 200, match(1));
+  await reviewer.request(commands + 'admin/review', { id, kind: 'profile', ok: true }, 409, match(2));
+  await shop.request(commands + 'shop/profile', { id, submit: true, data }, 200, match(2));
+  await reviewer.request(commands + 'admin/review', { id, kind: 'profile', ok: true }, 200, match(3));
+  assert.equal((await published())[0].data.desc, data.desc);
+  await owner.query(
+    "update catalog_grant set starts_at=now()-interval '2 days',ends_at=now()-interval '1 day' where store_id=$1",
+    [store],
+  );
+  assert.deepEqual(await published(), []);
+});
+
+test('quantity zero blocks sales, review races commit once and stale linked discounts stay hidden', async () => {
+  await grant();
+  await shop.request(
+    commands + 'shop/publication',
+    { id: productId, kind: 'product', pub: 'active' },
+    200,
+    match(11),
+  );
+  await shop.request(commands + 'shop/stock', { id: productId, units: 0, stock: 'in' }, 422, match(12));
+  await shop.request(commands + 'shop/stock', { id: productId, units: 0, stock: 'out' }, 200, match(12));
+  assert.equal((await shop.request(catalog + '?kind=product')).items[0].units, 0);
+  assert.equal((await published()).length, 1);
+  await shop.request(commands + 'shop/stock', { id: productId, units: 4, stock: 'in' }, 200, match(13));
+  const data = {
+    name: productData.name,
+    productId,
+    type: 'amount',
+    value: 300,
+    beforeMinor: 1800,
+    start: Date.now() - 1000,
+    end: Date.now() + 600000,
+    qty: 4,
+    perVisitor: 2,
+    terms: '',
+  };
+  const { id } = await shop.request(commands + 'shop/offer', { submit: true, data });
+  const decision = { id, kind: 'offer', ok: true };
+  const results = await Promise.allSettled(
+    [reviewer, operatorSession].map((c) => c.request(commands + 'admin/review', decision, 200, match(1))),
+  );
+  assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1);
+  const failure = results.find((x) => x.status === 'rejected');
+  assert.match(String(failure?.reason), /409/);
+  assert.equal(
+    (await owner.query("select * from catalog_event where item_id=$1 and action='approve'", [id])).rowCount,
+    1,
+  );
+  assert.equal((await published()).length, 3);
+  await shop.request(
+    commands + 'shop/product',
+    { id: productId, submit: true, data: { ...productData, priceMinor: 2000 } },
+    200,
+    match(14),
+  );
+  assert.equal((await published()).length, 3);
+  await reviewer.request(
+    commands + 'admin/review',
+    { id: productId, kind: 'product', ok: true },
+    200,
+    match(15),
+  );
+  assert.equal((await published()).length, 2);
+  const copied = await shop.request(
+    commands + 'shop/duplicate',
+    { id: productId, kind: 'product' },
+    200,
+    match(16),
+  );
+  assert.notEqual(copied.id, productId);
+  assert.equal((await shop.request(catalog + '?state=draft')).items[0].id, copied.id);
+  assert.equal((await published()).length, 2);
+});
+test('catalog pagination is bound to the selected session and filters, merchant drafts stay private', async () => {
+  const path = guest(a) + '/catalog?limit=1';
+  const first = await buyer.request(path);
+  const next = path + '&after=' + first.after;
+  assert.notEqual(first.items[0].id, (await buyer.request(next)).items[0].id);
+  await buyer.request(next + '&kind=product', undefined, 409);
+  const visitor = client();
+  await visitor.request(guest(a) + '/session', {});
+  await visitor.request(next, undefined, 409);
+  const page = await shop.request(catalog + '?limit=1');
+  await reviewer.request(catalog + '?limit=1&after=' + page.after, undefined, 409);
+  assert.deepEqual((await reviewer.request(catalog + '?state=draft')).items, []);
+  assert.equal((await buyer.request(guest(a) + '/catalog?q=Coffee')).items.length, 2);
+});
+test('catalog excludes suspended malls, expired grants and restricted staff even on session reuse', async () => {
+  const cashier = client();
+  await account('p4cash', 'cashier', a, store);
+  await cashier.login('p4cash');
+  await cashier.request(catalog, undefined, 403);
+  await cashier.request(commands + 'shop/stock', { id: productId, stock: 'out' }, 403, match(16));
+  await owner.query("update membership set permissions=ARRAY['m.offers'] where id=$1", [member.p4shop]);
+  await shop.request('/v1/session');
+  assert.deepEqual((await shop.request(catalog + '?kind=product')).items, []);
+  await shop.request(commands + 'shop/stock', { id: productId, stock: 'out' }, 403, match(16));
+  await owner.query('update mall set active=false where id=$1', [a]);
+  await buyer.request(guest(a) + '/catalog', undefined, 401);
+  await reviewer.request('/v1/session');
+  await reviewer.request(
+    commands + 'admin/hold',
+    { kind: 'product', id: productId, on: true, reason: 'pause' },
+    403,
+    match(16),
+  );
+  await owner.query('update mall set active=true where id=$1', [a]);
 });
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));

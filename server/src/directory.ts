@@ -111,11 +111,14 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
   const start = cursor === undefined ? 0 : rows.findIndex((s) => key(s.id) === cursor) + 1;
   requireAccess(cursor === undefined || start > 0, 409);
   const page = rows.slice(start, start + opts.limit);
+  const published = new Set(
+    (await tx.execute(sql`select distinct store_id from visitor_catalog()`)).rows.map((r) => r.store_id),
+  );
   return {
     asOf: Date.now(),
     revision: String(map.revision),
     ...info,
-    directory: page,
+    directory: page.map((row) => ({ ...row, hasCatalog: published.has(row.id) })),
     total: rows.length,
     nextCursor: start + page.length < rows.length ? key(page.at(-1)!.id) : undefined,
     map: {

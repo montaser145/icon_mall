@@ -8,6 +8,7 @@ const paths: Record<string, string> = {
   paste: 'M8 5H5v16h14V5h-3M8 3h8v4H8zM9 11h6M9 15h5',
   home: 'M3 3h7v7H3zM14 3h7v5h-7zM3 14h7v7H3zM14 12h7v9h-7z',
   redeem: 'M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M3 12h18M8 8v8M12 6v12M16 8v8',
+  catalog: 'M3 4h18v16H3zM7 9h10M7 14h6',
   products: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
   reports: 'M3 20h18M5 16v-4M12 16V4M19 16V8',
   staff: 'M9 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 8a7 6 0 0 1 14 0M16 5a3 3 0 0 1 0 6m2 4q4 1 4 5',

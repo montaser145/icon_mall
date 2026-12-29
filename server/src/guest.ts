@@ -1,3 +1,4 @@
+import { catalogVisitor } from './catalog.ts';
 import { anchor, slug, directory, route } from './directory.ts';
 import { randomBytes, createHmac } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
@@ -30,8 +31,10 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
         (config.origin.startsWith('https:') ? '; Secure' : ''),
     );
   const endpoint = '/v1/visitor/:mallId/session';
-  for (const view of ['directory', 'route'] as const) {
-    app.get('/v1/visitor/:mallId/' + view, async (r) => {
+  for (const view of ['directory', 'route', 'catalog'] as const) {
+    // Keep periodic catalog refreshes separate from sign-in, map and mutation traffic.
+    const options = view === 'catalog' ? { config: { rateLimit: { max: 120, timeWindow: 60000 } } } : {};
+    app.get('/v1/visitor/:mallId/' + view, options, async (r) => {
       const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
       const device = opaque.safeParse(read(r, 'icon_device')).data;
       const bearer = opaque.safeParse(read(r, 'icon_guest_' + mallId)).data;
@@ -47,6 +50,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
           );
           requireAccess(visit, 401);
           await bind(tx, 'visit', visit.id);
+          if (view === 'catalog') return catalogVisitor(tx, r.query, visit.id, config.secret);
           return view === 'directory' ? directory(tx, visit.id, r.query, config.secret) : route(tx, r.query);
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },

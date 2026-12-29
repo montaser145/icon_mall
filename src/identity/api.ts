@@ -66,6 +66,8 @@ export function errorText(err: unknown) {
         'تغيّرت الجلسة أو البيانات. حدّث الصفحة وراجع التعديل.',
         'Session or details changed. Refresh and review.',
       );
+    case 410:
+      return t('انتهت الصلاحية. راجع التواريخ.', 'Expired. Check the dates.');
     case 422:
       return t('تحقّق من الحقول المطلوبة.', 'Check the required fields.');
     case 429:
