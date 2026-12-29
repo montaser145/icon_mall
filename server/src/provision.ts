@@ -24,6 +24,8 @@ const spec = z.discriminatedUnion('kind', [
     storeId: z.uuid().nullable(),
     role: z.enum(['admin', 'moderator', 'finance', 'owner', 'employee', 'cashier']),
   }),
+  // Lost authenticator and no recovery codes left. Verify the person before running this.
+  z.strictObject({ kind: z.literal('resetMfa'), accountId: z.uuid() }),
 ]);
 export async function provision(pool: pg.Pool, input: unknown): Promise<string> {
   const item = spec.parse(input);
@@ -69,6 +71,21 @@ export async function provision(pool: pg.Pool, input: unknown): Promise<string> 
           .then((r) => {
             if (!r.rowCount) throw new Error('Invalid principal');
           });
+        break;
+      case 'resetMfa': {
+        const user = await client.query(
+          'update "user" set "twoFactorEnabled"=false,"updatedAt"=now() where id=$1',
+          [item.accountId],
+        );
+        if (!user.rowCount) throw new Error('Unknown account');
+        await client.query('delete from "twoFactor" where "userId"=$1', [item.accountId]);
+        await client.query('delete from "session" where "userId"=$1', [item.accountId]);
+        await client.query('delete from verification where value=$1', [item.accountId]);
+        await client.query(
+          `insert into access_log(id,actor,action,target,details) values($1,$2,'reset-mfa',$2,'{"by":"operator"}')`,
+          [id, item.accountId],
+        );
+      }
     }
     await client.query('COMMIT');
     return id;

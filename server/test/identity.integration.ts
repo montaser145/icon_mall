@@ -86,7 +86,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 2);
+  assert.equal(await migrate(owner, name), 3);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -174,7 +174,8 @@ test('enroll and require a real second factor on subsequent admin and platform l
     await c.request('logout', {});
     assert.equal((await c.login(who)).step, 'verify-mfa');
     await c.request('/v1/session', undefined, 401);
-    const current = await totp.totp();
+    // A code already used for enrollment is refused. The next interval is accepted within clock tolerance.
+    const current = await totp.hotp(Math.floor(Date.now() / 30000) + 1);
     await c.request('verifyMfa', { code: current === '000000' ? '999999' : '000000' }, 401);
     assert.equal((await c.request('verifyMfa', { code: current })).role, first.role);
     if (who === 'platform') {
