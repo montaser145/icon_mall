@@ -470,11 +470,15 @@ try {
   current = a;
   // The open page learned that the mall was stopped. It is running again before the next session check.
   await owner.query('update mall set active=false where id=$1', [mallId]);
+  const told = a.waitForResponse((r) => r.url().endsWith('/v1/session'));
+  const redrawn = a.waitForResponse((r) => r.url().endsWith('/views/admin-structure'));
   await a.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal((await (await told).json()).data.readOnly, true);
   await a.getByText('المول موقوف. القراءة فقط.').waitFor();
+  assert.ok((await redrawn).ok());
   await owner.query('update mall set active=true where id=$1', [mallId]);
   await a.locator('[data-key=billing]').tap();
-  await a.locator('[name=billingStore]').waitFor({ timeout: 5000 });
+  await a.locator('[name=billingStore]').waitFor({ timeout: 1500 });
   await check(a, 'a page recovers by itself when the mall comes back');
   await a.selectOption('[name=billingStore]', storeId);
   await exact(a, 'إنشاء باقة').tap();
