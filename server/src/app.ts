@@ -1,3 +1,4 @@
+import { billingOps, billingView, billingCommand } from './billing.ts';
 import { catalogOps, catalogCommand, catalogStaff } from './catalog.ts';
 import { structure, editStructure } from './directory.ts';
 import { randomUUID, createHmac } from 'node:crypto';
@@ -157,9 +158,29 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
   app.get('/v1/platform/malls', (r) =>
     scoped(r, async (tx, c) => {
       requireAccess(c.platform_owner && !c.step && !c.preview);
-      return (await tx.execute(sql`select id,name,active from mall order by name,id`)).rows;
+      return (
+        await tx.execute(
+          sql`select id,name,(active and (saas_end is null or saas_end>now())) as active from mall order by name,id`,
+        )
+      ).rows;
     }),
   );
+  app.get('/v1/views/billing', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
+    scoped(r, async (tx, c) => billingView(tx, await resolve(tx, c), r.query)),
+  );
+  for (const op of billingOps)
+    app.post('/v1/commands/' + op, (r) =>
+      scoped(r, async (tx, c) =>
+        billingCommand(
+          tx,
+          await resolve(tx, c),
+          key(r),
+          r.headers['if-match'] === undefined ? null : revision(r),
+          op,
+          r.body,
+        ),
+      ),
+    );
   app.get('/v1/views/catalog', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
     scoped(r, async (tx, c) => catalogStaff(tx, await resolve(tx, c), r.query, config.secret)),
   );

@@ -81,13 +81,20 @@ export function errorText(err: unknown) {
 }
 export async function api<T>(
   path: string,
-  opts: { body?: object; context?: string; revision?: string; remove?: boolean; signal?: AbortSignal } = {},
+  opts: {
+    body?: object;
+    nonce?: string;
+    context?: string;
+    revision?: string;
+    remove?: boolean;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<T> {
   const url = path.startsWith('/') ? path : '/commands/auth/' + path;
   const headers = new Headers({ accept: 'application/json' });
   if (opts.body) {
     headers.set('Content-Type', 'application/json');
-    headers.set('Idempotency-Key', crypto.randomUUID());
+    headers.set('Idempotency-Key', opts.nonce ?? crypto.randomUUID());
   }
   if (opts.context) headers.set('X-Icon-Context', opts.context);
   if (opts.revision) headers.set('If-Match', opts.revision);

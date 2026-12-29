@@ -19,6 +19,8 @@ export type Entry = Occupant & {
 type MapInfo = { asset: string; id: string; revision: number };
 type Meta = { floors: Floor[]; places: Place[]; categories: Named[]; directory: Entry[] };
 export type Results = Meta & {
+  asOf: number;
+  nextAt: number | null;
   map: MapInfo & { occupancy: Occupant[] };
   total: number;
   nextCursor?: string;

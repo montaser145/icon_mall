@@ -29,9 +29,11 @@ export async function bind(
 export async function checkRuntime(pool: pg.Pool) {
   const { rows } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb
     OR has_schema_privilege('public','CREATE') OR pg_has_role(c.relowner,'MEMBER')
-    OR has_table_privilege('principal','INSERT') OR has_column_privilege('principal','platform_owner','UPDATE'))
+    OR has_any_column_privilege('billing_posting','UPDATE') OR has_table_privilege('billing_posting','DELETE')
+    OR has_table_privilege('bank_reference','INSERT') OR has_table_privilege('principal','INSERT') OR has_column_privilege('principal','platform_owner','UPDATE'))
     AND NOT EXISTS (SELECT FROM pg_class t WHERE t.oid IN
-      ('public.catalog_item'::regclass,'public.catalog_event'::regclass,'public.catalog_grant'::regclass,'public.mall_floor'::regclass,'public.map_version'::regclass,'public.directory_category'::regclass,
+      ('public.store_plan'::regclass,'public.billing_invoice'::regclass,'public.billing_posting'::regclass,'public.bank_reference'::regclass,
+       'public.catalog_item'::regclass,'public.catalog_event'::regclass,'public.catalog_grant'::regclass,'public.mall_floor'::regclass,'public.map_version'::regclass,'public.directory_category'::regclass,
        'public.mall_unit'::regclass,'public.unit_shape'::regclass,'public.listing'::regclass,'public.occupancy'::regclass,
        'public.map_node'::regclass,'public.map_edge'::regclass,'public.mall_qr'::regclass,'public.principal'::regclass,'public.auth_context'::regclass,'public.mall'::regclass,'public.store'::regclass,'public.guest'::regclass,'public.guest_session'::regclass,
        'public.membership'::regclass,'public.access_log'::regclass,'public.command_result'::regclass)

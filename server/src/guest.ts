@@ -46,7 +46,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
           const {
             rows: [visit],
           } = await tx.execute<{ id: string }>(
-            sql`select g.id from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active`,
+            sql`select g.id from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active and (x.saas_end is null or x.saas_end>now())`,
           );
           requireAccess(visit, 401);
           await bind(tx, 'visit', visit.id);
@@ -80,7 +80,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
           await bind(tx, 'subject', subject);
           const {
             rows: [mall],
-          } = await tx.execute(sql`select name from mall where id=${mallId} and active`);
+          } = await tx.execute(sql`select name from mall where id=${mallId} and active and (saas_end is null or saas_end>now())`);
           requireAccess(mall, 404);
           if (bearer) {
             const {

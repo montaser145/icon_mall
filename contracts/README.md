@@ -34,7 +34,9 @@ POST JSON to `/v1/commands/auth/password` with phone, password, Origin and Idemp
 
 For ICON only, run `npm run import:icon -- <mall-uuid>` from `server/` as the migration operator on a mall without floors. This imports the six traced floors, units, approximate walking graph and location codes in a single transaction. Append `--examples` only on a disposable database to create illustrative stores. Verify entrances, step-free transfers, tenants and signs on site before using the map for visitors. Use `#admin-structure` to assign provisioned stores, move them and print codes. The visitor link is `/?mall=<mall-uuid>&zone=floor-0-gate-a#v-stores` on the identity build. The default demo stays offline.
 
-P4 uses the same identity build at `#shop-catalog`, `#admin-catalog` and `#v-catalog`. Until P5, the migration operator can run `npm run provision` with kind `catalog`, mallId, storeId, features (any subset of `product`, `offer`, `profile`), start and end in UTC epoch milliseconds. This replaces that store’s single entitlement window. An empty feature list disables publishing. Public cards also require an active store with a listed, occupied unit. Catalog amounts use integer agorot. Offer value is an integer percentage, 1 for BOGO, or agorot for all other types.
+The identity build uses `#shop-catalog`, `#admin-catalog` and `#v-catalog`. Catalog amounts use integer agorot. Offer value is an integer percentage, 1 for BOGO, or agorot for all other types.
+
+P5 requires the PostgreSQL `btree_gist` extension. Existing P4 grants keep their original dates. Existing malls keep access until their first managed term. New malls start read-only. In `#platform-billing`, set the annual USD fee and trial switch, then explicitly renew. In `#admin-billing`, set up a plan and activate a term for a listed store with a current unit. New paid terms issue an invoice in the mall currency (default ILS). `#shop-billing` is read-only. The posting and numbered receipt share an immutable row. Reversals are separate negative documents. Payments and reversals never change access.
 
 ## Pilot proposals for team review
 

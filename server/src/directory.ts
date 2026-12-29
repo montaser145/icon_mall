@@ -1,3 +1,4 @@
+import { catalogClock } from './catalog.ts';
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -115,7 +116,7 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
     (await tx.execute(sql`select distinct store_id from visitor_catalog()`)).rows.map((r) => r.store_id),
   );
   return {
-    asOf: Date.now(),
+    ...(await catalogClock(tx)),
     revision: String(map.revision),
     ...info,
     directory: page.map((row) => ({ ...row, hasCatalog: published.has(row.id) })),

@@ -112,6 +112,14 @@ function pagination(secret: string, scope: string[], query: { after?: string }) 
   if (after !== undefined) requireAccess(key && id.safeParse(key).success && token(key) === after, 409);
   return { key, token };
 }
+export async function catalogClock(tx: Tx) {
+  const {
+    rows: [clock],
+  } = await tx.execute(
+    sql`select ${now}::text as ms, least(catalog_next_change(),floor(extract(epoch from saas_end)*1000)::bigint)::text as next,timezone from mall where id=scope_id('mall')`,
+  );
+  return { timezone: clock.timezone, asOf: Number(clock.ms), nextAt: clock.next ? Number(clock.next) : null };
+}
 export async function catalogVisitor(tx: Tx, query: unknown, visit: string, secret: string) {
   const q = z
     .strictObject({
@@ -130,17 +138,11 @@ export async function catalogVisitor(tx: Tx, query: unknown, visit: string, secr
  ${q.kind ? sql`and kind=${q.kind}` : sql.empty()} ${cursor.key ? sql`and id>${cursor.key}` : sql.empty()}
  ${q.q ? sql`and strpos(lower(concat_ws(' ',data->'name',data->'keywords',store_name)),lower(${q.q}))>0` : sql.empty()}
  order by id limit ${q.limit + 1}`);
-  const {
-    rows: [clock],
-  } = await tx.execute(
-    sql`select ${now}::text as ms, catalog_next_change()::text as next,timezone from mall where id=scope_id('mall')`,
-  );
+  const clock = await catalogClock(tx);
   const items = rows.slice(0, q.limit);
   return {
     items,
-    timezone: clock.timezone,
-    asOf: Number(clock.ms),
-    nextAt: clock.next ? Number(clock.next) : null,
+    ...clock,
     after: rows.length > q.limit ? cursor.token(items.at(-1)!.id) : null,
   };
 }
@@ -171,7 +173,7 @@ export async function catalogStaff(tx: Tx, a: Actor, query: unknown, secret: str
   const {
     rows: [meta],
   } = await tx.execute(sql`select ${now}::text as ms,timezone,
- (select features from catalog_grant where mall_id=${a.mallId} and store_id=${a.storeId} and now()>=starts_at and now()<ends_at) as features
+ (select features from catalog_grant where mall_id=${a.mallId} and store_id=${a.storeId} and state='active' and now()>=starts_at and now()<ends_at) as features
  from mall where id=${a.mallId}`);
   const { rows: categories } = await tx.execute(
     sql`select id,name from directory_category where mall_id=${a.mallId} order by id`,
@@ -219,7 +221,7 @@ type Row = {
 async function eligible(tx: Tx, a: Actor, store: string, k: Kind, d: Data) {
   const grant =
     await tx.execute(sql`select 1 from catalog_grant g join store s on s.mall_id=g.mall_id and s.id=g.store_id
- where g.mall_id=${a.mallId} and g.store_id=${store} and s.active and ${k}=any(g.features) and starts_at<=now() and ends_at>now()`);
+ where g.mall_id=${a.mallId} and g.store_id=${store} and g.state='active' and s.active and ${k}=any(g.features) and starts_at<=now() and ends_at>now()`);
   requireAccess(grant.rowCount);
   if ('catId' in d && d.catId)
     requireAccess(
@@ -234,7 +236,7 @@ async function eligible(tx: Tx, a: Actor, store: string, k: Kind, d: Data) {
       (
         await tx.execute(sql`select p.id from catalog_item p join catalog_grant g using(mall_id,store_id)
  where p.mall_id=${a.mallId} and p.store_id=${store} and p.id=${d.productId} and p.kind='product'
- and 'product'=any(g.features) and not p.held and p.pub='active' and p.stock='in'
+ and g.state='active' and g.starts_at<=now() and now()<g.ends_at and 'product'=any(g.features) and not p.held and p.pub='active' and p.stock='in'
  and (p.approved->>'priceMinor')::integer=${d.beforeMinor} for share of p`)
       ).rowCount,
       422,

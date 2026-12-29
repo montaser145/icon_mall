@@ -92,6 +92,7 @@ try {
   await importIcon(owner, mallId, true);
   const other = await provision(owner, { kind: 'mall', name: 'Mall B' });
   const storeId = await provision(owner, { kind: 'store', name: 'متجر الورد', mallId });
+  await owner.query("update mall set saas_end=now()+interval '1 month'");
   const roles = ['owner', 'cashier', 'employee', 'admin', 'super', 'finance', 'moderator'];
   for (const [i, role] of roles.entries()) {
     const accountId = await provision(owner, {
@@ -383,21 +384,75 @@ try {
   await denied.reload();
   await denied.getByText('هذا المحل غير متاح على الخريطة.').waitFor();
   await check(denied, 'hidden shop disappears from deep links');
-  await Promise.all([p, e, cashier, m, s, live, denied, g].map((screen) => screen.context().close()));
-  // P4. Restore the listing from the hide test and grant dated rights using the operator connection.
+  await Promise.all([p, e, cashier, m, live, denied, g].map((screen) => screen.context().close()));
+  // P5. Restore the hidden listing. The subscribed features now come from the real billing UI.
   await owner.query('update listing set listed=true where mall_id=$1 and store_id=$2', [mallId, storeId]);
-  await provision(owner, {
-    kind: 'catalog',
-    mallId,
-    storeId,
-    features: ['product', 'offer', 'profile'],
-    start: Date.now() - 1000,
-    end: Date.now() + 3600000,
-  });
-  const merchant = await page(320);
-  await merchant.goto(origin + '/#shop-catalog');
-  await login(merchant, 0);
   const tap = async (screen, name) => screen.getByRole('button', { name, exact: true }).tap();
+  const exact = (screen, name) => screen.getByText(name, { exact: true });
+  current = a;
+  await a.locator('[data-key=billing]').tap();
+  await a.selectOption('[name=billingStore]', storeId);
+  await exact(a, 'إنشاء باقة').tap();
+  await a.fill('.billing [name=ar]', 'الباقة الشهرية');
+  await a.fill('.billing [name=price]', '١٢٥٫٥٠');
+  await check(a, '390 mobile plan, price and feature settings');
+  await tap(a, 'حفظ الباقة');
+  await a.selectOption('[name=plan]', { index: 1 });
+  await tap(a, 'تفعيل وإصدار فاتورة');
+  await exact(a, 'فعّال').waitFor();
+  await check(a, 'explicit activation creates a term and an invoice');
+  await tap(a, 'الفواتير والسندات');
+  await exact(a, 'غير مدفوعة').waitFor();
+  await exact(a, 'تسجيل دفعة').tap();
+  await a.fill('.bill-pay [name=amount]', '150');
+  assert.ok(await a.getByRole('button', { name: 'تأكيد القبض وإصدار سند' }).isDisabled());
+  await a.fill('.bill-pay [name=amount]', '50');
+  await a.selectOption('.bill-pay [name=method]', 'bank');
+  await a.fill('.bill-pay [name=ref]', 'IB-501');
+  await check(a, 'partial bank payment and overpayment protection');
+  await tap(a, 'تأكيد القبض وإصدار سند');
+  await exact(a, 'مدفوعة جزئيًا').waitFor();
+  await exact(a, '75.50 ILS').waitFor();
+  await check(a, 'invoice balance and numbered receipt');
+  const merchant = await page(320);
+  await merchant.goto(origin + '/#shop-billing');
+  await login(merchant, 0);
+  await exact(merchant, 'فعّال').waitFor();
+  await tap(merchant, 'الفواتير والسندات');
+  await merchant.locator('.bill-slip').waitFor();
+  assert.equal(await merchant.locator('.bill-pay').count(), 0);
+  assert.equal(await exact(merchant, 'عكس الدفعة').count(), 0);
+  await check(merchant, '320 merchant reads receipt without finance actions');
+  await merchant.emulateMedia({ media: 'print' });
+  await merchant.evaluate(() => {
+    window.print = () => {
+      const target = document.querySelector('[data-print]');
+      document.body.dataset.printed = target?.className + '|' + document.body.innerText;
+    };
+  });
+  await tap(merchant, 'طباعة السند');
+  const printed = await merchant.locator('body').getAttribute('data-printed');
+  assert.match(printed, /bill-slip.*[|]/);
+  assert.match(printed, /IB-501/);
+  assert.ok(!printed.includes('تحديث البيانات'));
+  assert.equal(await merchant.locator('[data-print]').count(), 0);
+  await merchant.emulateMedia({ media: 'screen' });
+  await tap(merchant, 'EN');
+  await exact(merchant, 'Partly paid').waitFor();
+  await check(merchant, '320 English receipt');
+  await tap(merchant, 'ع');
+  current = a;
+  await exact(a, 'عكس الدفعة').tap();
+  await a.fill('.bill-slip [name=reason]', 'تصحيح الحوالة');
+  await tap(a, 'تأكيد العكس');
+  await exact(a, 'تم عكسه').waitFor();
+  await exact(a, '-50.00 ILS').waitFor();
+  await check(a, 'separate negative reversal and unchanged original receipt');
+  await exact(a, 'تسجيل دفعة').tap();
+  await tap(a, 'تأكيد القبض وإصدار سند');
+  await exact(a, 'مدفوعة').waitFor();
+  await check(a, 'full cash settlement');
+  await merchant.locator('[data-key=catalog]').tap();
   await tap(merchant, 'إضافة منتج');
   await merchant.fill('[name=ar]', 'باقة ورد');
   await merchant.fill('[name=en]', 'Roses');
@@ -484,6 +539,63 @@ try {
   assert.ok(visitor.url().endsWith('#v-map/' + storeId));
   await check(visitor, 'catalog links to mapped store');
 
+  current = a;
+  await a.locator('[data-key=billing]').tap();
+  await a.selectOption('[name=billingStore]', storeId);
+  await tap(a, 'إيقاف مؤقت');
+  await a.fill('.bill-term [name=reason]', 'مراجعة');
+  await tap(a, 'تأكيد إيقاف مؤقت');
+  await exact(a, 'موقوف').waitFor();
+  await visitor.goto(origin + '/?mall=' + mallId + '#v-catalog/' + storeId);
+  await visitor.getByText(/Nothing available|لا توجد نتائج/).waitFor();
+  await check(visitor, 'suspension removes paid cards');
+  current = visitor;
+  await visitor.locator('a[href="#v-stores"]').tap();
+  const freeResult = visitor.waitForResponse(
+    (r) => r.url().includes('/directory?') && r.url().includes('Flowers') && r.ok(),
+  );
+  await visitor.locator('.geo-filters input').fill('Flowers');
+  const found = (await (await freeResult).json()).data.directory;
+  assert.equal(found.find((row) => row.id === storeId)?.hasCatalog, false);
+  const freeListing = visitor
+    .locator('.geo-list article')
+    .filter({ has: visitor.locator('a[href="#v-map/' + storeId + '"]') });
+  await freeListing.waitFor();
+  assert.match(await freeListing.innerText(), /Flowers|متجر الورد/);
+  assert.equal(await freeListing.locator('a[href^="#v-catalog"]').count(), 0);
+  await check(visitor, 'free listing keeps store name and location');
+  await tap(a, 'استئناف');
+  await tap(a, 'تأكيد استئناف');
+  await exact(a, 'فعّال').waitFor();
+  await visitor.reload();
+  await visitor.locator('.geo-filters input').fill('Flowers');
+  await freeListing.locator('a[href^="#v-catalog"]').tap();
+  await visitor.getByText('12.50 ₪').waitFor();
+  await check(visitor, 'resuming restores the previously approved catalog');
+  await owner.query("update catalog_grant set ends_at=now()+interval '4 seconds' where store_id=$1", [
+    storeId,
+  ]);
+  await visitor.locator('a[href="#v-stores"]').tap();
+  await visitor.locator('.geo-filters input').fill('Flowers');
+  const promo = freeListing.locator('a[href^="#v-catalog"]');
+  await promo.waitFor();
+  await promo.waitFor({ state: 'detached', timeout: 9000 });
+  await freeListing.waitFor();
+  assert.equal(await promo.count(), 0);
+  await check(visitor, 'subscription expiry removes directory promotion without a reload');
+  await s.setViewportSize({ width: 375, height: 812 });
+  await s.locator('[data-key=billing]').click();
+  await s.selectOption('[name=billingStore]', mallId);
+  await s.fill('[name=annual]', '1500');
+  await s.check('[name=trial]');
+  await s.getByRole('button', { name: 'حفظ إعدادات العقد' }).click();
+  await exact(s, 'تجديد سنوي').click();
+  await s.getByRole('button', { name: /تأكيد سنة/ }).click();
+  await s.getByText('حُفظت العملية وصدرت الفاتورة.').waitFor();
+  await s.getByRole('button', { name: 'الفواتير والسندات' }).click();
+  await s.getByText('1500.00 USD').first().waitFor();
+  assert.equal(await s.locator('.bill-invoice').count(), 1);
+  await check(s, 'platform annual USD invoice isolated from store payments');
   const offline = await page(375);
   await offline.route('**/v1/**', (r) => r.abort());
   await offline.goto(origin + '/?demo=1#platform-home');

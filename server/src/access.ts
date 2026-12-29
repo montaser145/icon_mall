@@ -114,7 +114,7 @@ export async function resolve(tx: Tx, c: Context): Promise<Actor> {
     permissions,
     mallId: m.mall_id,
     storeId: m.store_id,
-    readOnly: !mall.active,
+    readOnly: !mall.active || !m.writable,
     scope: m.id,
     preview: false,
   };
@@ -191,7 +191,7 @@ export async function once(
   tx: Tx,
   a: Actor,
   key: string,
-  operation: 'profile' | 'access' | 'structure' | 'catalog',
+  operation: 'profile' | 'access' | 'structure' | 'catalog' | 'billing',
   input: unknown,
   write: () => Promise<Record<string, unknown>>,
 ) {

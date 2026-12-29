@@ -17,6 +17,7 @@ import {
 import { Memberships } from './SignIn';
 
 import type { Structure as Snapshot } from './directoryTypes';
+const Billing = lazy(() => import('./Billing'));
 const Catalog = lazy(() => import('./Catalog'));
 const Structure = lazy(() => import('./Structure'));
 type Props = {
@@ -294,6 +295,8 @@ export function Workspace(props: Props) {
     items.push({ k: 'staff', label: t('الموظفون', 'Staff') });
   if (s.permissions.some((p) => ['m.store', 'm.products', 'm.offers', 'moderation', 'content'].includes(p)))
     items.push({ k: 'catalog', label: s.storeId ? t('الكتالوج', 'Catalog') : t('المراجعة', 'Review') });
+  if (s.permissions.some((p) => ['subs', 'finance', 'm.billing', 'platform'].includes(p)))
+    items.push({ k: 'billing', label: t('الفوترة', 'Billing') });
   if (s.permissions.includes('structure')) items.push({ k: 'structure', label: t('الخريطة', 'Map') });
   if (s.memberships.length > 1) items.push({ k: 'switch', label: t('تبديل الجهة', 'Switch') });
   if (!s.preview) items.push({ k: 'account', label: t('حسابي', 'Account') });
@@ -392,6 +395,11 @@ export function Workspace(props: Props) {
                     {(data) => <Account profile={data} {...props} />}
                   </Read>
                 </fieldset>
+              )}
+              {page === 'billing' && (
+                <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
+                  <Billing key={s.context} s={s} run={run} />
+                </Suspense>
               )}
               {page === 'catalog' && (
                 <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>

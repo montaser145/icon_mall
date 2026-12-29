@@ -97,10 +97,11 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 5);
+  assert.equal(await migrate(owner, name), 6);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
+  await owner.query("update mall set saas_end=now()+interval '1 month'");
   one = await provision(owner, { kind: 'store', name: 'A1', mallId: a });
   two = await provision(owner, { kind: 'store', name: 'A2', mallId: a });
   await account('owner', 'owner', a, one);
@@ -653,14 +654,10 @@ const productData = { name: { ar: 'قهوة', en: 'Coffee' }, priceMinor: 1250 }
 const match = (revision: number) => ({ 'if-match': String(revision) });
 const published = async () => (await buyer.request(guest(a) + '/catalog')).items;
 const grant = (features = ['product', 'offer', 'profile']) =>
-  provision(owner, {
-    kind: 'catalog',
-    mallId: a,
-    storeId: store,
-    features,
-    start: Date.now() - 2000,
-    end: Date.now() + 3600000,
-  });
+  owner.query(
+    "insert into catalog_grant(mall_id,store_id,features,starts_at,ends_at,id) values($1,$2,$3,now()-interval '2 seconds',now()+interval '1 hour',$4) on conflict(mall_id,id) do update set starts_at=excluded.starts_at, ends_at=excluded.ends_at, features=excluded.features",
+    [a, store, features, store],
+  );
 test('catalog defaults closed, limits access to active staff and validates integer prices', async () => {
   store = (await owner.query('select store_id from listing where mall_id=$1 and listed limit 1', [a])).rows[0]
     .store_id;
@@ -903,6 +900,211 @@ test('catalog excludes suspended malls, expired grants and restricted staff even
     match(16),
   );
   await owner.query('update mall set active=true where id=$1', [a]);
+});
+const billing = '/v1/views/billing',
+  admin = commands + 'admin/',
+  platform = commands + 'platform/';
+const root = client(),
+  manager = operatorSession,
+  finance5 = client(),
+  merchant5 = client(),
+  foreign5 = client();
+const plan5 = {
+  name: { ar: 'احترافي', en: 'Pro' },
+  priceMinor: 12550,
+  months: 1,
+  features: ['product', 'offer'],
+  trialDays: 7,
+  remindDays: 3,
+  active: true,
+};
+let planId: string, termId: string, invoiceId: string, paidId: string;
+test('billing permissions, empty entitlement and explicit trial switch', async () => {
+  await account('root5', 'super', a);
+  await root.login('root5');
+  const setup = await root.request('enrollMfa', { password: pw });
+  await root.request('verifyMfa', {
+    code: await createOTP(base32.decode(new URL(setup.totpURI).searchParams.get('secret')!)).totp(),
+  });
+  await account('finance5', 'finance', a);
+  await owner.query("update membership set permissions=ARRAY['finance'] where id=$1", [member.finance5]);
+  await finance5.login('finance5');
+  await account('shop5', 'owner', a, store);
+  await merchant5.login('shop5');
+  await account('foreign5', 'finance', b);
+  await foreign5.login('foreign5');
+  await manager.request('/v1/session');
+  await owner.query(
+    "update catalog_grant set ends_at=now()-interval '1 second',starts_at=now()-interval '2 days' where store_id=$1",
+    [store],
+  );
+  assert.deepEqual(await published(), []);
+  for (const table of ['store_plan', 'billing_invoice', 'billing_posting'])
+    assert.equal((await pool.query('select * from ' + table)).rowCount, 0);
+  await reviewer.request('/v1/session');
+  await reviewer.request(billing, undefined, 403);
+  await merchant5.request(billing + '?storeId=' + one, undefined, 422);
+  await finance5.request(admin + 'plan', plan5, 403);
+  await manager.request(admin + 'plan', { ...plan5, priceMinor: 1.5 }, 422);
+  planId = (await manager.request(admin + 'plan', plan5)).id;
+  await manager.request(admin + 'subscribe', { storeId: one, planId, planRevision: '1', trial: true }, 403);
+  await root.request(
+    platform + 'contract',
+    { mallId: a, annualMinor: 150000, trialEnabled: true },
+    200,
+    match(1),
+  );
+});
+test('one introductory trial, no charge, cancellation does not restore trial eligibility', async () => {
+  const req = { storeId: one, planId, planRevision: '1', trial: true };
+  const result = await manager.request(admin + 'subscribe', req);
+  assert.equal(result.invoiceId, null);
+  assert.equal((await finance5.request(billing + '?storeId=' + one)).invoices.length, 0);
+  await manager.request(admin + 'sub', { id: result.id, act: 'cancel', reason: 'إلغاء' }, 200, match(1));
+  await manager.request(admin + 'subscribe', req, 409);
+});
+test('explicit activation bills once, restores approved features before payment and rejects overlapping periods', async () => {
+  const body = { storeId: store, planId, planRevision: '1', trial: false },
+    headers = { 'idempotency-key': randomUUID() };
+  const doc = await manager.request(admin + 'subscribe', body, 200, headers);
+  termId = doc.id;
+  invoiceId = doc.invoiceId;
+  assert.deepEqual(await manager.request(admin + 'subscribe', body, 200, headers), doc);
+  await manager.request(admin + 'subscribe', body, 409);
+  const page = await merchant5.request(billing);
+  assert.equal(page.invoices.length, 1);
+  assert.equal(page.invoices[0].amountMinor, 12550);
+  assert.equal(page.invoices[0].paidMinor, 0);
+  assert.equal(page.terms[0].effective, true);
+  assert.equal((await published()).length, 1);
+  assert.equal((await published())[0].kind, 'product');
+  assert.deepEqual((await otherShop.request(billing)).invoices, []);
+});
+test('partial payment, idempotency, bank reference and remaining balance under concurrent writers', async () => {
+  const request = { invoiceId, amountMinor: 5000, currency: 'ILS', method: 'bank', ref: ' TX-501 ' };
+  const headers = { ...match(1), 'idempotency-key': randomUUID() };
+  await merchant5.request(admin + 'pay', request, 403, headers);
+  await foreign5.request(admin + 'pay', request, 404, headers);
+  await finance5.request(admin + 'pay', { ...request, currency: 'USD' }, 422, headers);
+  await finance5.request(admin + 'pay', { ...request, amountMinor: 0 }, 422, headers);
+  await finance5.request(admin + 'pay', { ...request, amountMinor: 12551 }, 409, headers);
+  const result = await finance5.request(admin + 'pay', request, 200, headers);
+  paidId = result.paymentId;
+  assert.deepEqual(await finance5.request(admin + 'pay', request, 200, headers), result);
+  await finance5.request(admin + 'pay', { ...request, amountMinor: 3000 }, 409, headers);
+  await finance5.request(admin + 'pay', { ...request, ref: 'tx-501' }, 409, match(2));
+  await finance5.request(admin + 'voidInvoice', { id: invoiceId, reason: 'خطأ' }, 409, match(2));
+  const attempts = await Promise.allSettled(
+    [finance5, manager].map((c) =>
+      c.request(
+        admin + 'pay',
+        { invoiceId, method: 'cash', currency: 'ILS', amountMinor: 7550 },
+        200,
+        match(2),
+      ),
+    ),
+  );
+  assert.equal(attempts.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.match(String(attempts.find((x) => x.status === 'rejected')?.reason), /409/);
+  const [doc] = (await merchant5.request(billing)).invoices;
+  assert.equal(doc.paidMinor, 12550);
+  assert.equal(doc.receipts.length, 2);
+  assert.equal(doc.receipts[1].receiptId, result.receiptId);
+  await assert.rejects(pool.query('update billing_posting set amount_minor=1'), { code: '42501' });
+  await assert.rejects(pool.query('delete from billing_posting'), { code: '42501' });
+});
+test('one exact reversal, independent access state, reference reuse and zero-net void only', async () => {
+  const body = { paymentId: paidId, reason: 'حوالة خاطئة' };
+  await finance5.request(admin + 'reverse', { ...body, reason: ' ' }, 422, match(3));
+  await finance5.request(admin + 'reverse', body, 200, match(3));
+  await finance5.request(admin + 'reverse', body, 409, match(4));
+  const [doc] = (await merchant5.request(billing)).invoices;
+  assert.equal(doc.paidMinor, 7550);
+  assert.equal(doc.receipts[0].amountMinor, -5000);
+  assert.equal(doc.receipts[0].reverses, paidId);
+  assert.equal(new Set(doc.receipts.map((r: { number: string }) => r.number)).size, 3);
+  await finance5.request(
+    admin + 'reverse',
+    { paymentId: doc.receipts[1].id, reason: 'تصحيح' },
+    200,
+    match(4),
+  );
+  await finance5.request(admin + 'voidInvoice', { id: invoiceId, reason: 'خطأ' }, 200, match(5));
+  assert.equal((await published()).length, 1);
+  const bill = await finance5.request(admin + 'invoice', {
+    storeId: store,
+    amountMinor: 4000,
+    currency: 'ILS',
+    description: 'رسوم',
+    due: Date.now() + 60000,
+  });
+  await finance5.request(
+    admin + 'pay',
+    { invoiceId: bill.id, amountMinor: 4000, currency: 'ILS', method: 'bank', ref: 'tx-501' },
+    200,
+    match(1),
+  );
+  assert.equal(
+    (await owner.query("select count(*)::int as n from access_log where action='billing.admin/reverse'"))
+      .rows[0].n,
+    2,
+  );
+});
+test('suspension preserves directory, resume restores promotions, renewal schedules frozen features', async () => {
+  const id = termId;
+  await manager.request(admin + 'sub', { id, act: 'suspend', reason: 'مراجعة' }, 200, match(1));
+  assert.deepEqual(await published(), []);
+  const entry = (
+    await owner.query("select name->>'ar' as name from listing where mall_id=$1 and store_id=$2", [a, store])
+  ).rows[0];
+  const free = (
+    await buyer.request(guest(a) + '/directory?limit=100&q=' + encodeURIComponent(entry.name))
+  ).directory.find((r: { id: string }) => r.id === store);
+  assert.ok(free);
+  assert.equal(free.hasCatalog, false);
+  await manager.request(admin + 'sub', { id, act: 'resume' }, 200, match(2));
+  assert.equal((await published()).length, 1);
+  await manager.request(admin + 'sub', { id, act: 'extend', days: 2 }, 200, match(3));
+  await manager.request(
+    admin + 'plan',
+    { ...plan5, id: planId, features: ['profile'], active: false },
+    200,
+    match(1),
+  );
+  await manager.request(admin + 'sub', { id, act: 'renew', planRevision: '2' }, 404, match(4));
+  assert.equal((await published())[0].kind, 'product');
+  await manager.request(admin + 'plan', { ...plan5, id: planId, features: ['profile'] }, 200, match(2));
+  await manager.request(admin + 'sub', { id, act: 'renew', planRevision: '3' }, 200, match(4));
+  const { terms } = await merchant5.request(billing);
+  assert.equal(terms[0].start, terms[1].end);
+  assert.equal(terms[0].effective, false);
+  assert.equal(terms[1].effective, true);
+  assert.equal((await published())[0].kind, 'product');
+  await manager.request(admin + 'sub', { id, act: 'extend', days: 2 }, 409, match(5));
+});
+test('expired mall is read-only until platform renewal, SaaS USD documents are isolated', async () => {
+  await owner.query("update mall set saas_end=now()-interval '1 day' where id=$1", [a]);
+  await buyer.request(guest(a) + '/catalog', undefined, 401);
+  assert.equal((await finance5.request('/v1/session')).readOnly, true);
+  await finance5.request(
+    admin + 'invoice',
+    { storeId: store, amountMinor: 4000, currency: 'ILS', description: 'رسوم', due: Date.now() },
+    403,
+  );
+  const result = await root.request(platform + 'renew', { mallId: a }, 200, match(2));
+  await root.request(platform + 'renew', { mallId: a }, 409, match(2));
+  const page = await root.request(billing + '?mallId=' + a);
+  assert.equal(page.invoices.length, 1);
+  assert.equal(page.invoices[0].currency, 'USD');
+  assert.equal(page.invoices[0].amountMinor, 150000);
+  await finance5.request('/v1/session');
+  const data = { invoiceId: result.invoiceId, currency: 'USD', method: 'cash', amountMinor: 150000 };
+  await finance5.request(admin + 'pay', data, 404, match(1));
+  await root.request(platform + 'pay', { mallId: a, data }, 200, match(1));
+  const updated = await root.request(billing + '?mallId=' + a);
+  assert.equal(updated.mall.saasEnd, page.mall.saasEnd);
+  assert.equal(updated.invoices[0].paidMinor, 150000);
+  assert.equal((await published()).length, 1);
 });
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));

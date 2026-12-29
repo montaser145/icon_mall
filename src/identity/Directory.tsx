@@ -414,8 +414,14 @@ export default function Directory({
   }).toString();
   useEffect(() => {
     const c = new AbortController();
-    if (shopping) return;
+    if (shopping) {
+      set(undefined);
+      more('');
+      return;
+    }
+    let boundary: number | undefined;
     const update = async () => {
+      const started = performance.now();
       wait(true);
       fail('');
       try {
@@ -423,16 +429,34 @@ export default function Directory({
           base + '/directory?' + filters + (cursor ? '&cursor=' + cursor : ''),
           { signal: c.signal },
         );
-        if (!c.signal.aborted)
-          set((old) => {
-            if (
-              old?.map.id === data.map.id &&
-              old.map.revision === data.map.revision &&
-              JSON.stringify(old.map.occupancy) === JSON.stringify(data.map.occupancy)
-            )
-              data.map = old.map;
-            return cursor && old ? { ...data, directory: [...old.directory, ...data.directory] } : data;
-          });
+        if (c.signal.aborted) return;
+        if (data.nextAt !== null) {
+          const delay = data.nextAt - data.asOf - (performance.now() - started);
+          if (delay < 2147483647)
+            boundary = window.setTimeout(
+              () => {
+                set(
+                  (old) =>
+                    old && {
+                      ...old,
+                      directory: old.directory.map((entry) => ({ ...entry, hasCatalog: false })),
+                    },
+                );
+                more('');
+                refresh((v) => v + 1);
+              },
+              Math.max(75, delay + 5),
+            );
+        }
+        set((old) => {
+          if (
+            old?.map.id === data.map.id &&
+            old.map.revision === data.map.revision &&
+            JSON.stringify(old.map.occupancy) === JSON.stringify(data.map.occupancy)
+          )
+            data.map = old.map;
+          return cursor && old ? { ...data, directory: [...old.directory, ...data.directory] } : data;
+        });
       } catch (e) {
         if (!c.signal.aborted) {
           if (e instanceof ApiFault && e.status === 401) expired();
@@ -451,6 +475,7 @@ export default function Directory({
     const timer = setTimeout(update, 180);
     return () => {
       clearTimeout(timer);
+      clearTimeout(boundary);
       c.abort();
     };
   }, [base, filters, count, cursor, expired, shopping]);
