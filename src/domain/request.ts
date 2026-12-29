@@ -4,13 +4,16 @@ import { norm } from '../i18n';
 
 // Budget is for the whole group. Never count a single item as a group meal
 // without a declared capacity, or multiply a discount that may be single-use.
+export const priceText = (s:string) => norm(s).replaceAll('٫','.');
+export const validPrice = (s:string) => !s || (/^\d{1,5}(?:\.\d{1,2})?$/.test(s) && Number(s)>0);
 export function constraints(text:string) {
-  const q = norm(text).replaceAll('٫','.');
+  const q = priceText(text);
   const party = q.match(/(?:ل|for )?(\d+)\s*(?:اشخاص|افراد|شخص|people|persons)/u)
     ?? q.match(/for (\d+)(?![\d.]|\s*(?:ils|nis|₪))/);
   const people = party ? Number(party[1]) : /شخصين|لاثنين|for two|two people/.test(q) ? 2 : /لشخص واحد|for one/.test(q) ? 1 : undefined;
   const range = q.match(/(?:بين |من |between |from )?(\d+(?:\.\d+)?)\s*(?:-|–|الي|و|and|to)\s*(\d+(?:\.\d+)?)/);
-  const m = q.match(/(?:خليها|خليه|خليهم|معاي|عندي|تحت|اقل من|لحد|حدود|معي|ميزانيه|ميزانيتي|حوالي|within|around|under|below|max|less than|have|budget|make it|up to)\D{0,8}(\d+(?:\.\d+)?)/)
+  const money = q.replace(/\d+\s*(?:اشخاص|افراد|شخص|people|persons)/gu,' ');
+  const m = money.match(/(?:خليها|خليه|خليهم|معاي|عندي|تحت|اقل من|لحد|حدود|معي|ميزانيتي|ميزانيه|حوالي|within|around|under|below|max|less than|have|budget|make it|up to)\D{0,8}(\d+(?:\.\d+)?)/)
     ?? q.match(/(\d+(?:\.\d+)?)\s*(?:شيكل|شيقل|ils|nis|₪)/);
   const budget = range ? Number(range[2]) : Number(m?.[1] ?? 0);
   const minPrice = range ? Number(range[1]) : undefined;

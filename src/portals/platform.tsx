@@ -23,6 +23,9 @@ export function PlatformHome() {
   const costs = db.malls.map(mall => ({ mall, cost: of(mall.id) })).sort((a, b) => b.cost - a.cost);
   const maxCost = costs[0]?.cost ?? 0;
   const remaining = Math.max(0, c - all);
+  const today=new Date(now);
+  const projection=all*new Date(today.getFullYear(),today.getMonth()+1,0).getDate()/today.getDate();
+  const warning=all>=c||all>=c*0.8||projection>=c;
   return <Page title={t('كيف منصتك اليوم؟', 'Your platform today')} sub={date(now)}
     actions={<Btn kind="main" onClick={() => mallForm()}>{t('أضف مولًا', 'Add mall')}</Btn>}>
     <div className="platform-overview">
@@ -35,6 +38,10 @@ export function PlatformHome() {
         <div className="row between">
           <span>{t('المتبقي', 'Remaining')} <bdi className="n">{usd(remaining)}</bdi></span>
           {all >= c && <Badge tone="warn">{t('بلغت الحد', 'Limit reached')}</Badge>}
+        </div>
+        <div className="spend-outlook" data-warning={warning}>
+          <span>{t('تقدير نهاية الشهر قبل السقف','Month-end projection before cap')} · <bdi>{usd(projection)}</bdi></span>
+          <b>{warning?t('راجع حدود الصرف','Review spending limits'):t('ضمن السقف','Within cap')}</b>
         </div>
         <p className="capacity">{all>0&&asks()>0
           ?t(`حوالي ${num(Math.floor(remaining*asks()/all))} سؤال إضافي بمتوسط تكلفة هذا الشهر قبل حدود كل مول`,

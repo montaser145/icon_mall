@@ -1,3 +1,5 @@
+import {readVisit,useJourney} from './journey';
+import {Suspense} from 'react';
 import { slotFor } from '../ui/tour/tenants';
 import { TourCover } from '../ui/TourCover';
 import { draft, useRouteFocus } from '../ui/nav';
@@ -6,7 +8,7 @@ import { DAY, dayKey, entitled, mallLive } from '../domain/rules';
 import { visibleOffers, blockerOf, cardState, todayOffers, visitorSpot } from '../domain/selectors';
 import type { Card, DB, Store } from '../domain/types';
 import { norm, getLang, n, num, shops, t, when } from '../i18n';
-import { setSession, useApp } from '../data/store';
+import { getDB, now as currentTime, setSession, useApp } from '../data/store';
 import { call, wait } from '../data/tx';
 import { visitor, visitorOf } from '../data/visitorServices';
 import { Art, Icon, litOf, Logo, MallModel } from '../ui/art';
@@ -20,6 +22,7 @@ import { describeCard } from '../domain/request';
 import { answer, searchTerms } from '../domain/assistant';
 import { Deferred } from '../ui/Deferred';
 
+const VisitBar=lazy(()=>import('./Visit').then(m=>({default:m.VisitBar})));
 const VisitorPages = lazy(() => import('./visitorPages'));
 
 function CardView({ c, db }: { c: Card; db: DB }) {
@@ -87,6 +90,7 @@ function HomeQuestion() {
 
 function Home() {
   const { db, mall, v, offers, stores, now, lvl, flo } = useV();
+  const journey=useJourney(v);
   const spot = visitorSpot(db, v), since = dayKey(now - 7 * DAY);
   const views = new Map<string, number>();
   for (const stat of db.stats) {
@@ -95,6 +99,7 @@ function Home() {
   const cats = db.categories.filter((c) => c.mallId === mall.id && c.active && !c.parentId).sort((a, b) => a.order - b.order), pro = stores.filter((s) => entitled(db, s.id, 'profile', now)), events = db.events.filter((e) => e.mallId === mall.id && e.active && e.end > now).sort((a, b) => a.start - b.start), fac = db.facilities.filter((f) => f.mallId === mall.id && f.active);
   const recent = v.recent.map((r) => (r.kind === 'offer' ? offers.find((o) => o.id === r.id) : stores.find((s) => s.id === r.id))).filter(Boolean).slice(0, 4), today = todayOffers(db, mall.id, now).slice(0, 6), trend = [...offers].sort((a, b) => (views.get(b.id) ?? 0) - (views.get(a.id) ?? 0)).slice(0, 5);
   return <>
+    {!!journey?.stops.length&&<div className="vw"><Suspense fallback={null}><VisitBar open={()=>go('v-chat')}/></Suspense></div>}
     <section className="vw hero">
       <div className="hero-place">
         <span><Icon k="map" s={18} />{n(mall.name)}{t('، ', ', ')}{n(mall.city)}</span>
@@ -136,6 +141,8 @@ function Chat() {
     [busy, setBusy] = useState(false),
     box = useRef<HTMLDivElement>(null),
     once = useRef(false);
+  const journey=useJourney(v);
+  const resume=()=>openAgent('plan',t('خطة الزيارة','Visit plan'),send);
   const conv = db.convs.find((c) => c.id === v.convId && c.mallId === mall.id && c.visitorId === session.visitorId),
     msgs = conv?.msgs ?? [],
     cfg = db.ai.find((a) => a.mallId === mall.id)!;
@@ -156,10 +163,12 @@ function Chat() {
     message.current = id;
     setBusy(true);
     try {
-      await wait(360);
+      const [visit]=await Promise.all([journey?.stops.length?import('../domain/visit'):undefined,wait(360)]);
       if (active.current === token)
         await call(() => {
-          if (active.current === token) visitor.reply(text.trim(), id);
+          if (active.current !== token) return;
+          const plan=readVisit(v);
+          visitor.reply(text.trim(), id,visit&&plan?visit.visitReply(text,plan,()=>visit.project(getDB(),visitorOf(),currentTime(),plan)):undefined);
         });
     } catch {
       if (active.current === token) visitor.failMsg(id);
@@ -203,13 +212,13 @@ function Chat() {
       ? reply.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop - 10
       : log.scrollHeight;
     log.scrollTop = msgs.length ? start : 0;
-    setAbove(log.scrollHeight - log.clientHeight - log.scrollTop > 12);
+    setAbove(log.scrollHeight - log.clientHeight - log.scrollTop > 2);
     const observer = new ResizeObserver(() => {
       if (reply && log.scrollTop <= start + 1) {
         const top = reply.getBoundingClientRect().top - log.getBoundingClientRect().top + log.scrollTop;
         if (top >= log.scrollTop && top - log.scrollTop > 12) log.scrollTop = top - 10;
       }
-      setAbove(log.scrollHeight - log.clientHeight - log.scrollTop > 12);
+      setAbove(log.scrollHeight - log.clientHeight - log.scrollTop > 2);
     });
     observer.observe(log);
     return () => observer.disconnect();
@@ -228,6 +237,21 @@ function Chat() {
     go(slotFor(destination)?'v-tour-'+destination.id+'-route':'v-way-'+destination.id,{fromAgent:true});
   },[busy,destination,last,requestId]);
   const memory = cfg.enabled && conv?.ctx;
+  const visitFocus=last?.source?.startsWith('visit');
+  useEffect(()=>{
+    if(!journey||busy||requestId!==message.current||!last?.source?.startsWith('visit-route:'))return;
+    const stop=last.source.split(':')[1];
+    let cancelled=false;
+    void import('./Visit').then(async mod=>{
+      const {project}=await import('../domain/visit');
+      const row=project(db,v,now,journey).rows.find(r=>r.id===stop);
+      if(!cancelled&&row&&requestId===message.current){
+        message.current='';
+        mod.showRoute(journey,row,db.stores.filter(s=>s.mallId===mall.id));
+      }
+    });
+    return ()=>{cancelled=true};
+  },[journey,busy,requestId,last,db,v,now,mall.id]);
   // Re-evaluate against the current clock and inventory. This is a pure
   // local projection, never a new question or a charge.
   const minimum = memory && last?.minimum && answer(db,{
@@ -246,7 +270,7 @@ function Chat() {
         ...(memory && memory.results && memory.results.length>1?[t('قارن الأول والثاني','Compare first and second')]:[])]
         .map(q=><button key={q} onClick={()=>{ui.close();void send(q)}}>{q}</button>)}
     </div>);
-  const suggestions = (memory || destination) && !busy && (
+  const suggestions = (memory || destination) && !busy && !visitFocus && (
     <div className="chips">
       {minimum && <button className="agent-minimum" onClick={() => send(t('ميزانيتي ' + minimum + ' شيكل', 'My budget is ' + minimum + ' ILS'))}>
         {memory && memory.strict && minimum===memory.budget ? t('اشمل سعر ','Include ') : t('ارفع الحد إلى ', 'Raise limit to ')}<bdi dir="ltr">₪{minimum}</bdi>
@@ -266,6 +290,7 @@ function Chat() {
     ui.show(
       t('المهام وخيارات المحادثة', 'Tasks and chat options'),
       <div className="agent-panel">
+        {memory&&<button onClick={()=>{ui.close();openAgent('memory',t('ذاكرة الطلب','Request memory'),send)}}>{t('ذاكرة الطلب','Request memory')}</button>}
         {cfg.enabled && <TaskGrid inSheet send={send} />}
         <Btn
           kind="text"
@@ -290,7 +315,7 @@ function Chat() {
   return (
     <div className={'chat agent' + (compact ? ' compact' : '') + (msgs.length ? ' ongoing' : '')}>
       {(msgs.length > 0 || !cfg.enabled) && <h1 className="vh">{t('مساعد المول', 'Mall assistant')}</h1>}
-      <div className="agent-bar">
+      <div><div className="agent-bar">
         {cfg.enabled ? (
           <button className="agent-location" onClick={() => locate()}>
             <AgentIcon name="pin" />
@@ -320,10 +345,12 @@ function Chat() {
           </>
         )}
       </div>
+      {!compact&&!!journey?.stops.length&&<Suspense fallback={null}><VisitBar open={resume}/></Suspense>}
+      </div>
       <div
         className="log"
         ref={box}
-        onScroll={({ currentTarget: el }) => setAbove(el.scrollHeight - el.clientHeight - el.scrollTop > 12)}
+        onScroll={({ currentTarget: el }) => setAbove(el.scrollHeight - el.clientHeight - el.scrollTop > 2)}
         role="log"
         aria-label={t('المحادثة', 'Conversation')}
         tabIndex={0}
@@ -356,7 +383,11 @@ function Chat() {
           ) : (
             <div key={m.id} className={`bot ${now - m.at < 2000 ? 'fresh' : ''}`}>
               <p dir="auto">{m.text}</p>
-              {m.source==='visit'&&<button className="agent-run" onClick={()=>openAgent('plan:'+msgs[index-1]?.text,t('خطة الزيارة','Visit plan'),send)}>{t('راجع خطة الزيارة','Review visit plan')}</button>}
+              {m.source==='coupon-select'&&<button className="agent-run" onClick={()=>go('v-offers')}>{t('تصفّح العروض','Browse offers')}</button>}
+              {m.source==='visit'&&<button className="agent-run" onClick={()=>openAgent('plan:'+m.id+':'+msgs[index-1]?.text,t('خطة الزيارة','Visit plan'),send)}>{journey?.origin===m.id?t('كمّل خطة الزيارة','Resume visit plan'):t('راجع خطة الزيارة','Review visit plan')}</button>}
+              {m.source?.startsWith('visit-budget:')&&!!journey?.stops.length&&last===m&&<button className="agent-run"
+                onClick={()=>openAgent(m.source!,t('عدّل ميزانية الزيارة','Edit visit budget'),send)}>{t('راجع التعديل','Review change')}</button>}
+              {m.source==='visit-summary'&&!!journey?.stops.length&&<button className="agent-run" onClick={resume}>{t('افتح خطتي','Open plan')}</button>}
               {mall.id === 'm1' && m.source?.match(/^v-tour-[0-5]-[0-9]+$/) && (
                 <div className="row">
                   <Btn sm kind="dark" onClick={() => go(m.source! + '-route', { fromAgent: true })}>
@@ -368,11 +399,11 @@ function Chat() {
                 </div>
               )}
               {m.source==='choice-compare' && <div className="compare-choices">
-                {m.cards.map(c=>{
+                {m.cards.map((c,i)=>{
                   const item=describeCard(db,mall.id,c,now);
                   if(!item) return <span className="gone" key={c.id}>{t('لم يعد متاحًا','No longer available')}</span>;
                   return <button key={c.id} onClick={()=>go('v-'+c.kind+'-'+c.id)}>
-                    <strong>{n(item.title)}</strong>
+                    <strong>{m.positions?.[i]?m.positions[i]+' · ':''}{n(item.title)}</strong>
                     <bdi>{item.price} ₪</bdi>
                     <span>{n(item.store.name)} · {item.floor&&n(item.floor.name)}</span>
                   </button>

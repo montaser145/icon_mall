@@ -6,7 +6,7 @@ import { dayKey, isOpen, entitled, remaining } from './rules';
 import { bestDiscount, blockerOf, defaultSpot, distance, listedStores, liveCampaigns, nextCampaign, spotOf, visibleOffers, visibleProducts, type Spot } from './selectors';
 import type { Card, ChatCtx, DB, FacilityType, ID, Loc, Store, Txt } from './types';
 
-export interface Ask { mallId: ID; q: string; lang: 'ar' | 'en'; loc: Loc | null; ctx?: ChatCtx | null; seen?: ID[] }
+export interface Ask { visit?: {text:string;source:string}; mallId: ID; q: string; lang: 'ar' | 'en'; loc: Loc | null; ctx?: ChatCtx | null; seen?: ID[] }
 export interface Answer { minimum?: number; eligibleStores?: ID[]; text: string; cards: Card[]; steps: string[]; chips: string[]; ctx: ChatCtx | null; miss: boolean; source: string; browse: boolean; needLoc: boolean; loc: Loc | null; campaignId: ID | null; catId: ID | null }
 interface Hit { card: Card; price: number; store: Store; score: number; shown: number }
 
@@ -17,7 +17,7 @@ const FAC: [FacilityType, string[]][] = [
 ];
 const FLOORS: [number, string[]][] = [[0, ['الطابق الارضي', 'ground floor']], [1, ['الطابق الاول', 'طابق 1', 'floor 1', 'first floor']], [2, ['الطابق الثاني', 'طابق 2', 'floor 2', 'second floor']], [3, ['الطابق الثالث', 'طابق 3', 'floor 3', 'third floor']], [4, ['الطابق الرابع', 'طابق 4', 'floor 4', 'fourth floor']], [5, ['الطابق الخامس', 'طابق 5', 'floor 5', 'fifth floor']]];
 const FOLLOW = /ارخص|غيره|غيرها|كمان|الاقرب|اقرب|قريب|cheap|else|more|near|close/, NEAR = /قريب|اقرب|حدي|جنبي|near|closest|close to me/, CHEAP = /ارخص|cheap/, OTHER = /غيره|غيرها|كمان|else|more/, OFFERS = /عرض|عروض|خصم|تخفيض|offer|deal|discount/;
-const STOP = new Set('الارخص خليها خليه خليهم معاي عندي ورجيني الاشي نفس بس مش كل الطوابق بين الي شخص لشخص واحد طابق اثنين اشخاص افراد make it up all floors just not between from persons one فقط only بحدود ميزانيتي بميزانيه حوالي بنفس الميزانيه بدون same around within limit no available currently now whats متاح متاحه متوفر متوفره هسا هلا علي بلاقي الاقي عندكم عندكو فين فيه اقترح اقترحلي اعطيني الي لل عندك اليوم حاليا لشخصين شخصين شي اشي ايش لو سمحت حد لحد حدود ميزانيه خصومات تخفيضات تخفيض بهذا بالقرب هنا where show can are there do you some looking please deal discount discounts two people below less than max budget nis بدي تحت اقل باقل من في شو وين كم معي شيكل شيقل لي عن على اليوم كبيره وجبه عرض عروض خصم محل محلات انا هون بالمول المول عند اي كل ارخص غيره غيرها كمان الاقرب اقرب قريب قريبه خيارات the for under want need find me ils is to and today offers offer any where what am at in on store shop stores nearest near cheaper cheapest anything else more options have have closest my mall deals'.split(' '));
+const STOP = new Set('الارخص خليها خليه خليهم معاي عندي ورجيني الاشي نفس بس مش كل الطوابق بين الي شخص لشخص واحد طابق اثنين اشخاص افراد make it up all floors just not between from persons one فقط only بحدود ميزانيتي بميزانيه حوالي بنفس الميزانيه المبلغ السعر بدون same around within limit no available currently now whats متاح متاحه متوفر متوفره هسا هلا علي بلاقي الاقي عندكم عندكو فين فيه اقترح اقترحلي اعطيني الي لل عندك اليوم حاليا لشخصين شخصين شي اشي ايش لو سمحت حد لحد حدود ميزانيه خصومات تخفيضات تخفيض بهذا بالقرب هنا where show can are there do you some looking please deal discount discounts two people below less than max budget nis بدي تحت اقل باقل من في شو وين كم معي شيكل شيقل لي عن على اليوم كبيره وجبه عرض عروض خصم محل محلات انا هون بالمول المول عند اي كل ارخص غيره غيرها كمان الاقرب اقرب قريب قريبه خيارات the for under want need find me ils is to and today offers offer any where what am at in on store shop stores nearest near cheaper cheapest anything else more options have have closest my mall deals'.split(' '));
 const has = (q: string, w: string[]) => w.some((x) => x.length > 1 && q.includes(x));
 const words = (s: string) => norm(s).split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 1);
 const bare = (w: string) => w.length > 4 ? w.replace(/^(?:ال|لل)/, '') : w;
@@ -88,15 +88,21 @@ export function answer(db: DB, a: Ask, now: number): Answer {
   const say = (dialect: string, formal: string, short: string, en: string) => (lang === 'en' ? en : cfg.style === 'formal' ? formal : cfg.style === 'short' ? short : dialect);
   const card = (s: Store): Card => ({ kind: 'store', id: s.id, sponsored: false });
 
+  if (a.visit) return out(a.visit);
   if (/^(شكرا|يسلمو|thanks|thank you|thx)/.test(q)) return out({ text: say('أهلًا وسهلًا! أنا هون إذا بدك إشي ثاني.', 'على الرحب والسعة.', 'أهلًا.', 'You are welcome! I am here if you need anything else.') });
   if (/^(مرحبا|اهلا|السلام|هاي|hi|hello|hey)\b/.test(q) && q.length < 16) return out({ text: say('أهلًا! احكيلي شو بدك وكم معك.', 'أهلًا بك. ما الذي تبحث عنه؟', 'تفضّل.', 'Hi! Tell me what you need and your budget.') });
 
+  if (/^(?:انس[ي]? (?:طلبي|الطلب|هالطلب|كل شي)|(?:امسح|صفر) (?:الذاكره|ذاكره الطلب|طلبي)|(?:forget|clear|reset) (?:my |this |the )?(?:request|search|memory))(?: السابق)?[.!؟ ]*$/.test(q))
+    return out({source:'forget',ctx:null,text:L('مسحت ذاكرة الطلب. خطة الزيارة والتفضيلات المحفوظة ما تغيّرت.','Request cleared. Your visit and saved preferences are unchanged.')});
+  const coupon = /^(?:بدي |هات |اعطيني |خذ |احجزلي |احصل علي |get |claim |i want )?(?:ال)?(?:كوبون|(?:the |a )?coupon)(?: تبعه| تبعها| له| اله| لهذا العرض| لهذا| هاد| للعرض| please)?[.؟? ]*$/.test(q);
+  if (coupon && !a.ctx?.results?.length) return out({source:'coupon-select',
+    text:L('لأي عرض بدك الكوبون؟ اختار عرض أولاً.','Which coupon would you like? Choose an offer first.')});
   if (/رتبلي|رتب لي|خطط|خطه زيار|plan (?:my|a) visit|itinerary/.test(q))
     return out({source:'visit',text:L('جهّزت لك مسودة زيارة. راجع المحطات والميزانية قبل البدء.','Review the proposed stops and budget before starting.')});
 
   // معرفة راجعتها الإدارة ونشرتها
   const know = db.knowledge.filter((k) => k.mallId === mallId && k.status === 'published').map((k) => ({ k, s: words(k.keywords).filter((w) => q.includes(w)).length + (norm(k.q) === q ? 9 : 0) })).sort((x, y) => y.s - x.s)[0];
-  if (know && know.s >= 2) return out({ text: N(know.k.a), source: know.k.id });
+  if (know && know.s >= 2 && !(coupon && a.ctx?.results?.length)) return out({ text: N(know.k.a), source: know.k.id });
   const directPlan = mallId==='m1' && !at && !stores.some(s=>q.includes(norm(s.name.ar)) || q.includes(norm(s.name.en))) ? askedPlace(a.q) : undefined;
   if(directPlan){
     const {level,place}=directPlan;
@@ -121,7 +127,7 @@ export function answer(db: DB, a: Ask, now: number): Answer {
       steps: [known ? L(`أنت عند ${N(known.label)}`, `You are at ${N(known.label)}`) : L('من المدخل الرئيسي إلى المصعد', 'From the main entrance to the elevator'), known?.floorId === s.floorId ? L('ابقَ في نفس الطابق', 'Stay on this floor') : L(`خذ المصعد إلى ${fname(s.floorId)}`, `Take the elevator to ${fname(s.floorId)}`), N(s.way)].filter(Boolean), cards: [card(s)], ctx:a.ctx ? {...a.ctx, focus:undefined} : null, catId: s.catId, source: 'directory',
     });
   }
-  const ref = refer(q,a.ctx);
+  const ref = refer(coupon ? 'كوبون تبعه' : q,a.ctx);
   if (ref && a.ctx) {
     const { cards, action, picks } = ref;
     if (!cards.length || (action !== 'compare' && cards.length > 1))
@@ -147,10 +153,10 @@ export function answer(db: DB, a: Ask, now: number): Answer {
   const cat0 = catIn(q), floor = FLOORS.find(([, w]) => has(q, w))?.[0];
   const limits = constraints(q);
   if (limits.invalid) return out({text:L('راجع المبلغ وعدد الأشخاص، واكتب أرقاماً أكبر من صفر.', 'Check the range and enter positive numbers.')});
-  const amount = limits.budget, clearBudget = /بدون (?:ميزانيه|حد)|no budget limit/.test(q);
-  const sameBudget = /بنفس الميزانيه|same budget/.test(q);
+  const amount = limits.budget, clearBudget = /بدون (?:ميزانيه|حد)|(?:شيل|الغي|الغ|احذف|امسح) (?:الميزانيه|الحد|حد السعر)|no budget limit|(?:clear|remove) (?:my |the )?(?:budget|limit)/.test(q);
+  const sameBudget = /نفس (?:الميزانيه|المبلغ|السعر)|same budget/.test(q);
   const refineOffers = offersOnly && /فقط|only/.test(q);
-  const refinement = resume || clearOffers || clearFloor || (!cat0 && !own.length && (!offersOnly || refineOffers) &&
+  const refinement = resume || clearOffers || clearFloor || (clearBudget && /^(?:شيل|الغي|الغ|احذف|امسح|remove|clear) /.test(q)) || (!cat0 && !own.length && (!offersOnly || refineOffers) &&
     (FOLLOW.test(q) || !!amount || floor !== undefined || clearBudget || refineOffers || !!limits.people));
   const previous = refinement && a.ctx?.q ? a.ctx : null;
   const follow = !!previous;

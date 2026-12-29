@@ -30,6 +30,7 @@ export function ShopHome() {
   const vs = (k: Parameters<typeof sumStat>[1], ids: string[]): [number, number] => [sumStat(db.stats, k, ids, from, to), sumStat(db.stats, k, ids, pf, pt)];
   const report = can(me, 'm.analytics') && entitled(db, s.id, 'analytics', now) ? () => go('shop-reports', { period: days }) : undefined;
   const trend = daily(db.stats, 'view', mine, from, to);
+  const ranking=offers.map(o=>({o,views:sumStat(db.stats,'view',[o.id],from,to)})).sort((a,b)=>b.views-a.views);
   const views = sumStat(db.stats,'view',mine,from,to);
   const act2 = inboxOf(me).slice(0, 5), live = visibleOffers(db, s.mallId, now).filter((o) => o.storeId === s.id);
   return <Page title={t('كيف محلك اليوم؟', 'How is your store today?')} sub={n(s.name)} actions={<><Btn kind="main" disabled={!pro} why={noPro()} onClick={() => quick(prods, now)}>{t('انشر عرضًا بدقيقة', 'Quick offer')}</Btn><Btn onClick={() => go('shop-redeem')}>{t('أكّد كوبونًا', 'Redeem a coupon')}</Btn></>}>
@@ -65,6 +66,10 @@ export function ShopHome() {
             </div>
             <Btn sm onClick={report}>{t('التقرير المفصّل', 'Full report')}</Btn>
           </div>
+          {!!ranking[0]?.views&&<button className="lead-offer" onClick={()=>go('shop-offer-'+ranking[0].o.id)}>
+            <span>{t('الأكثر مشاهدة','Most viewed')} · {num(ranking[0].views)}</span>
+            <b>{n(ranking[0].o.title)} ↗</b>
+          </button>}
           {views>0&&<p className="trend-key">{t('متوسط المشاهدات اليومي','Average daily views')} · <bdi>{num(views/days,1)}</bdi></p>}
           <Days data={trend} prev={daily(db.stats, 'view', mine, pf, pt)} label={t(`مشاهدات العروض في آخر ${days} أيام`, `Daily offer views over ${days} days`)} />
         </div>
@@ -392,7 +397,7 @@ export function Redeem() {
       <div className="row register-actions"><span className="grow" style={{ display: 'grid' }}><Btn type="submit" kind="main" disabled={!ready} why={code ? t('أكمل الرقم: حرف ثم 5 أرقام', 'Complete the code: one letter then 5 digits') : t('اكتب رقم الكوبون أولًا', 'Enter a coupon code first')}>{t('تحقق', 'Check')}</Btn></span><Btn onClick={scan}><StaffIcon name="redeem" />{t('امسح QR', 'Scan QR')}</Btn></div></form>
     : <div className="col check-result" tabIndex={-1} ref={result} data-result={res.done ? 'done' : res.r} role="status"><div className="result-message">{res.done && <span className="stamp hit" aria-hidden="true">{t('استُخدم', 'USED')}</span>}<span className="outcome" aria-hidden="true">{res.r==='valid'?(res.done?'✓':'◉'):'!'}</span><h1>{res.done ? t('تم. صحتين!', 'Done!') : m![0]}</h1><p style={{ marginTop: 8, fontWeight: 600 }}>{res.done ? t('استُخدم الكوبون ولا يعمل مرة ثانية.', 'The coupon is redeemed and cannot be used again.') : m![1]}</p>{res.r === 'used' && cp?.redeemedAt && <p>{t('استُخدم ', 'Used ')}{when(cp.redeemedAt)}</p>}{res.r === 'expired' && cp && <p>{t('انتهى ', 'Expired ')}{when(cp.expiresAt)}</p>}</div>{cp && o && <div className="row between"><div><h2>{n(o.title)}</h2><span className="mute ltr">{res.code}</span></div><span className="price n">{num(cp.price, 2)} <small>{t('شيكل', 'ILS')}</small></span></div>}
     {cp && o && res.r==='valid' && o.before>cp.price && <b className="saving">{t('التوفير','Savings')} · {ils(o.before-cp.price)}</b>}
-    {quota && o && <p className="mute">{t(`هذا الزبون أخذ ${quota.taken} من ${quota.limit} مسموحة${quota.left ? `، ويقدر يأخذ ${quota.left}` : '، ولا يقدر يأخذ غيرها'}. بقي من العرض ${remaining(db, o)} كوبون.`, `This customer claimed ${quota.taken} of ${quota.limit} allowed${quota.left ? `, ${quota.left} more available` : ', no more available'}. ${remaining(db, o)} coupons left in the offer.`)}</p>}<div className="row result-actions">
+    {quota && o && <p className="mute">{t(`هذا الزبون أخذ ${quota.taken} من ${quota.limit} مسموحة${quota.left ? `، ويقدر يأخذ ${quota.left}` : '، ولا يقدر يأخذ غيرها'}. بقي من العرض ${remaining(db, o)} كوبون.`, `This customer claimed ${quota.taken} of ${quota.limit} allowed${quota.left ? `, ${quota.left} more available` : ', no more available'}. ${remaining(db, o)} coupons left in the offer.`)}</p>}<div className="row result-actions" data-hand={hand}>
     {fast && (res.done||res.r!=='valid') && <Btn kind="main" onClick={nextScan}>{t('امسح التالي','Scan next')}</Btn>}
     {res.r === 'valid' && !res.done && <Btn kind="main" onClick={confirm}>{t('أكّد الاستخدام', 'Confirm redemption')}</Btn>}<Btn onClick={next}>{res.r === 'valid' && !res.done ? t('إلغاء', 'Cancel') : t('الزبون التالي', 'Next customer')}</Btn></div></div>}</div>
     <div className="attempt-log"><section className="shift-summary">

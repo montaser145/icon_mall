@@ -88,7 +88,7 @@ export const visitor = {
     });
   },
   failMsg(id: ID,cancelled=false) { tx((t) => { const c = conversationFor(t,id); if (!c) return; t.set('convs', c.id, { msgs: c.msgs.map((m) => (m.id === id ? { ...m, failed: true, cancelled } : m)) }); }); },
-  reply(text: string, messageId?: ID) {
+  reply(text: string, messageId?: ID, visit?: {text:string;source:string}) {
     tx((t) => {
       const c = conversationFor(t,messageId);
       if (!c) return;
@@ -109,7 +109,7 @@ export const visitor = {
       const resting = () => plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
       if (!cfg.enabled) return resting();
       if (!rates) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }
-      const a = answer(t.db, { mallId: v.mallId, q: text, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: location, ctx: c.ctx, seen: c.msgs.slice(c.memorySince ?? 0).flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
+      const a = answer(t.db, { mallId: v.mallId, q: text, visit, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: location, ctx: c.ctx, seen: c.msgs.slice(c.memorySince ?? 0).flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
       // The simulator knows the entire token count before delivery. Reserve the exact
       // quote in this synchronous transaction, before logging or showing any cards.
       const inTok = baseTokens.input + text.length * 2 + a.cards.length * 40;
@@ -128,8 +128,10 @@ export const visitor = {
         const card=a.cards[0], key=card.kind==='offer'?'favOffers':'favProducts';
         if(!v[key].includes(card.id)) t.set('visitors',v.id,{[key]:[...v[key],card.id]});
       }
-      say({ text: a.text, minimum: a.minimum, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
-      t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? location, ...(a.catId ? { catId: a.catId } : {}) });
+      const positions = a.source==='choice-compare' && c.ctx?.results
+        ? a.cards.map(card=>c.ctx!.results!.findIndex(x=>x.id===card.id&&x.kind===card.kind)+1) : undefined;
+      say({ positions, text: a.text, minimum: a.minimum, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
+      t.set('convs', c.id, { ctx: a.ctx, ...(a.source==='forget'?{memorySince:c.msgs.length}:{}), loc: a.loc ?? location, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);
       for (const id of a.eligibleStores ?? []) {
         t.stat(v.mallId,'eligible',id);

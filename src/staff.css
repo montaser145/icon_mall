@@ -424,3 +424,27 @@
   .shell section:has(.saved-filters) .tools .f>.inp {min-width:0;width:100%}
   .shell section:has(.saved-filters) .tools .f:only-child {grid-column:1/-1}
 }
+
+.lead-offer,.spend-outlook {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  text-align:start;gap:6px 12px;border-radius:14px;width:100%;padding:10px 14px;min-height:48px;
+  background:#ffffff18;color:white;overflow-wrap:anywhere;font-size:15px}
+.lead-offer b,.spend-outlook b {color:var(--yellow)}
+.spend-outlook[data-warning=true],.spend-outlook[data-warning=true] b {background:#ffe09a;color:var(--wine)}
+.queue-count {margin-inline-start:10px;background:#d1f1e3;color:#154333;font-size:14px;padding:4px 8px;border-radius:12px}
+.queue-controls .prev-review {min-height:44px;border:1px solid #fce3df;border-radius:12px;color:white;padding:4px 10px}
+.check-result .result-actions .btn {min-height:52px;border-radius:14px;font-weight:700}
+.check-result[data-result=done] .result-actions .btn:last-child {color:#154333;background:#bce8d5}
+.result-actions[data-hand=right]:dir(ltr),.result-actions[data-hand=left]:dir(rtl){flex-direction:row-reverse}
+.check-result[data-result=valid] .result-message {border-inline-start:6px solid #d6800a}
+.check-result[data-result=done] .result-message {border-inline-start:6px solid #207856}
+.check-result:not([data-result=valid],[data-result=done]) .result-message {border-inline-start:6px solid #b22820}
+@media(max-width:540px){
+ .queue-controls {gap:5px;font-size:14px}
+ .queue-controls .n {order:-1;width:100%}
+ .queue-controls button {flex:1}
+ .workspace:has(.offer-performance) .head,.workspace:has(.mall-overview) .head,.workspace:has(.platform-overview) .head {padding-block:12px}
+ .workspace .offer-performance .panel,.workspace .platform-budget,.workspace .queue {padding:15px;border-radius:18px}
+ .workspace .store-snapshot .stat {padding:10px}
+ .workspace .month-budget .budget-values {gap:8px;line-height:1.5}
+ .workspace .month-budget .budget-values bdi {font-size:1rem}
+}

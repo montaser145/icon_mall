@@ -87,6 +87,15 @@ export function useKept<T>(key: string, init: T, scope = route()): [T, (v: T) =>
   const [k] = useState(() => `${scope}::${key}`), [v, set] = useState<T>(() => (k in st.kept ? (st.kept[k] as T) : init));
   return [v, (x) => { st.kept[k] = x; save(); set(x); }];
 }
+// Session-only visit state shared by the agent, home and route views.
+const listeners = new Set<() => void>();
+export const subscribeVisit = (notify:()=>void) => {listeners.add(notify);return ()=>{listeners.delete(notify)}};
+export const visitState = (key:string) => st.kept['visit::'+key];
+export function writeVisit(key:string,value:unknown) {
+  st.kept['visit::'+key]=value;
+  flushSaved();
+  listeners.forEach(notify=>notify());
+}
 // Explicit partial saves must survive an immediate reload. Autosaves stay debounced.
 export function persistDraft(k:string,v:Record<string,unknown>) {
   st.drafts[k]=v;

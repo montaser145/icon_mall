@@ -24,6 +24,13 @@ try {
       const sum = await chart.evaluateAll(bars => bars.reduce((n, bar) => n + Number(bar.title.split(': ').at(-1)), 0));
       assert.equal(monthly, sum);
       assert.ok(monthly >= initial);
+      const lead = p.locator('.lead-offer');
+      const title = (await lead.locator('b').innerText()).replace('↗','').trim();
+      await lead.click();
+      await p.waitForURL(/#shop-offer-/);
+      await p.getByText(title,{exact:false}).first().waitFor();
+      await p.goBack();
+      await lead.waitFor();
       await p.locator('.live-offers button.li').first().click();
       await p.waitForURL(/#shop-offer-/);
       await p.goBack();
@@ -75,6 +82,9 @@ try {
       await p.locator('.next-review').click();
       const next = await item.innerText();
       assert.notEqual(next, first);
+      await p.locator('.prev-review').click();
+      assert.equal(await item.innerText(), first);
+      await p.locator('.next-review').click();
       await p.locator('.queue-item .btn.main').click();
       const dialog = p.getByRole('dialog');
       await dialog.waitFor();
@@ -93,6 +103,7 @@ try {
       const [spent, cap, remaining] = await budget.locator('bdi').allInnerTexts();
       const number = s => Number(s.replace(/[^0-9.]/g, ''));
       assert.ok(Math.abs(number(spent) + number(remaining) - number(cap)) < 0.011);
+      assert.ok(await budget.locator('.spend-outlook[data-warning]').isVisible());
       await budget.locator('button').click();
       await p.waitForURL(/#platform-usage/);
       await p.goBack();

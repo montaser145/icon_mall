@@ -1,3 +1,4 @@
+import {useVisitRoute} from '../../portals/Visit';
 import { useMemo } from 'react';
 import { visitorSpot } from '../../domain/selectors';
 import { t, n } from '../../i18n';
@@ -51,7 +52,7 @@ export function useTrip(state: Travel, level: number, place: string, points: Des
             'Take the ' + transfer.toLowerCase() + ' to ' + floors[level],
           )
         : t('اتبع الخط إلى ' + title, 'Follow the line to ' + title);
-  return { here, origin, start, via, cross, arrive, current, level, path, target, title, status, transfer };
+  return { place, here, origin, start, via, cross, arrive, current, level, path, target, title, status, transfer };
 }
 export type Trip = ReturnType<typeof useTrip>;
 export function RoutePanel({
@@ -73,8 +74,10 @@ export function RoutePanel({
   follow?: boolean;
   locate: () => void;
 }) {
+  const visit=useVisitRoute(r.place.startsWith('@')?r.place.slice(1):'');
   return (
     <section className="route-panel">
+      {visit?.rail}
       <div className="map-title">
         <strong>
           {r.cross ? (r.arrive ? '2/2' : '1/2') + ' · ' : ''}
@@ -123,6 +126,7 @@ export function RoutePanel({
         </div>
         <p role="status">{r.status}</p>
         <div className="route-buttons">
+          {visit&&(!r.cross||r.arrive)&&<button className="route-action visit-arrive" onClick={visit.arrive}>{t('وصلت','Arrived')}</button>}
           {r.cross && (
             <button className="route-step" onClick={() => change({ arrive: !r.arrive })}>
               {r.arrive ? t('اعرض البداية', 'View start') : t('اعرض الوصول', 'View arrival')} ·{' '}

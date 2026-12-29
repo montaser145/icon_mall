@@ -17,7 +17,8 @@ import { visitor } from '../data/visitorServices';
 import { Art, Icon, isPhoto, litOf, MallModel, ShopFront } from '../ui/art';
 import { act, ask, back, Badge, Btn, copy, Empty, go, saveFile, share, Tabs, ui, useKept } from '../ui/kit';
 import { offerTag } from '../ui/labels';
-import { Here, locate, legsTo, WayPage } from './places';
+import { Here, locate } from './places';
+import { legsTo, WayPage } from './Way';
 import { distance, defaultSpot, visitorSpot } from '../domain/selectors';
 import { Peek, useV, Fav, OfferTile, zoom, StoreLine, ClaimBtn, justCut } from './visitorCards';
 
@@ -35,7 +36,9 @@ function Directory({ id, startAsk }: { id: string; startAsk: Ask }) {
   useEffect(() => { if (norm(q).length < 3) return; const x = setTimeout(() => visitor.search(q), 1200); return () => clearTimeout(x); }, [q]);
   return <div className="vw" style={{ paddingBottom: 40 }}><div className="row between" style={{ padding: '10px 0 16px' }}><h1>{t('وين بدك تروح؟', 'Where to?')}</h1>{mall.id === 'm1' && <Btn kind="dark" sm onClick={() => go('v-tour')}>{t('جولة ثلاثية الأبعاد', '3D tour')}</Btn>}</div><div className="two"><div><div className="say"><label className="vh" htmlFor="dq">{t('ابحث عن محل', 'Find a store')}</label><input id="dq" type="search" placeholder={t('اسم محل أو نوعه', 'Store name or type')} value={q} onChange={(e) => setQ(e.target.value)} /></div>
     <div style={{ margin: '8px 0' }}><Tabs label={t('الطوابق', 'Floors')} value={fl} set={setFl} items={[['', t('كل الطوابق', 'All floors')], ...floorTabs.map((f) => [f.id, f.name] as [string, string])]} /></div>
+    <details className="directory-filters"><summary>{t('تصفية المحلات','Filter stores')}{cat?' · '+n(cats.find(c=>c.id===cat)?.name):''}{open?' · '+t('مفتوح الآن','Open now'):''}</summary>
     <div className="picks" style={{ marginBottom: 14 }}>{cats.filter((c) => !c.parentId).map((c) => <button key={c.id} type="button" className="pick" aria-pressed={cat === c.id} onClick={() => setCat(cat === c.id ? '' : c.id)}>{n(c.name)}</button>)}<button type="button" className="pick" aria-pressed={open} onClick={() => setOpen(!open)}>{t('مفتوح الآن', 'Open now')}</button>{any && <Btn sm kind="text" onClick={() => { setQ(''); setCat(''); setFl(''); setOpen(false); }}>{t('امسح التصفية', 'Clear filters')}</Btn>}</div>
+    </details>
     {list.length ? <><p className="mute" role="status">{t(`عدد المحلات: ${list.length}`, `${list.length} stores`)}</p><div className="lines">{list.map((s) => <StoreLine key={s.id} s={s} />)}</div></> : landmarks.length ? null : <Empty title={t('ما لقينا محلًا بهذا الوصف', 'No matching stores')} body={t('جرّب كلمة أقصر، أو اسأل المساعد.', 'Try a shorter word, or ask the assistant.')} action={<Btn kind="dark" onClick={() => startAsk(q)}>{t('اسأل المساعد', 'Ask the assistant')}</Btn>} />}
     {landmarks.length>0&&<section className="lines" aria-label={t('وجهات الخريطة','Map locations')}><h3 style={{paddingBlock:14}}>{t('وجهات الخريطة','Map locations')} · {landmarks.length}</h3>
       {landmarks.map(d=><button key={tourLink(d.level,d.place)} className="row between" style={{width:'100%',paddingBlock:12,textAlign:'start',gap:10}} onClick={()=>go(tourLink(d.level,d.place))}><bdi>{d.title}</bdi><small>{names[d.level]} · {t('الخريطة','Map')}</small></button>)}

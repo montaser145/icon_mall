@@ -819,3 +819,55 @@ body:has(.agent) {
   .agent .rail>.tile:not(:only-child) .pic svg {width:92px;height:60px}
   .agent .bot .rail {margin-top:4px}
 }
+
+/* One live visit, shared by home, chat and directions. */
+.visit-strip {
+  display:flex;align-items:stretch;gap:6px;margin:6px auto 10px;
+  padding:5px;background:var(--wine);color:#fff;border-radius:18px;
+  max-width:680px;box-shadow:0 4px 12px #48122614;
+}
+.agent .visit-strip {margin:4px var(--g) 6px}
+.visit-resume {flex:1;min-width:0;display:flex;align-items:center;gap:3px 12px;flex-wrap:wrap;
+  justify-content:space-between;text-align:start;padding:6px 10px;line-height:1.4;font-size:15px}
+.visit-resume span {color:#ffe590;font-size:14px}
+.visit-resume i {display:block;width:100%;height:4px;background:#ffffff40;border-radius:10px}
+.visit-resume i i {background:#ffdc63}
+.visit-strip .visit-go {background:var(--yellow);color:var(--wine);font-size:14px;font-weight:700;border-radius:14px;padding:5px 10px}
+.visit-strip :focus-visible {outline:2px solid white;outline-offset:-2px}
+.visit-legs {display:flex;gap:5px;align-items:stretch;padding-block:4px;overflow:auto}
+.visit-legs button {min-height:44px;flex:1 0 auto;font-weight:600;font-size:14px;background:#fff4db;
+  color:var(--wine);border:1px solid #ebd5be;border-radius:12px;padding:4px 10px}
+.visit-legs button[aria-current=step]:disabled {background:var(--wine);color:white;opacity:1}
+.route-panel:has(.visit-legs) .route-buttons {flex-wrap:wrap}
+.route-panel .route-buttons .visit-arrive {text-decoration:none;background:var(--wine);color:white;border-radius:12px;padding:6px 13px;min-height:44px}
+@media(max-width:759px){.route-panel:has(.visit-legs){max-height:52dvh}}
+.trip-fields {display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:10px;align-items:end}
+.trip-fields .inp {min-width:0;min-height:48px;border-radius:14px;font-size:16px}
+.trip-summary progress {margin-top:5px;width:100%;height:7px;accent-color:var(--yellow)}
+.trip-summary[data-over=true] span {background:#ffdf91;color:var(--wine);border-radius:8px;padding:3px 8px;justify-self:start;font-weight:700}
+.trip-stop[data-done=true] {background:#eff9ef;border-color:#b3d7bf}
+.trip-stop[data-done=true] .trip-buttons button {grid-column:1/-1}
+.trip-stop .trip-buttons button[aria-pressed=true] {background:#d8efdf;color:#154333}
+.trip-stop .inp {text-overflow:ellipsis}
+.trip .trip-stop .agent-rows button {min-height:44px}
+.directory-filters {margin-bottom:12px;background:#fff6dc;border:1px solid #e7bb58;border-radius:16px}
+.directory-filters summary {cursor:pointer;padding:10px 14px;min-height:46px;font-weight:600}
+.directory-filters .picks {padding:4px 12px}
+.directory-filters .pick {border-radius:12px}
+@media(max-width:360px){
+  .agent .visit-strip {margin-inline:8px}
+  .visit-resume {font-size:14px;padding:3px 7px}
+  .agent .chips button {min-height:44px}
+  .agent-panel.trip {gap:11px}
+  .trip-stop {padding:8px}
+  .trip .trip-stop .agent-rows button {padding-inline:4px}
+  .agent .compare-choices button {padding:10px}
+}
+@media(max-height:620px) {
+  .agent.ongoing .visit-strip {padding:0;margin-block:2px;border-radius:13px}
+  .agent.ongoing .visit-resume {padding:2px 9px;line-height:1.2;gap:1px}
+  .agent.ongoing .visit-resume i {height:3px}
+  .agent.ongoing .visit-strip .visit-go {border:2px solid var(--wine)}
+  .agent.ongoing:has(.visit-strip) .tile:only-child .tx {padding:5px 8px}
+  .agent.ongoing:has(.visit-strip) .tile:only-child:has(.spon) .tx {padding-top:28px}
+}

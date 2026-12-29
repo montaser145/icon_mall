@@ -38,7 +38,7 @@ export function AdminHome() {
     {can('ai')&&budget.state!=='ok'&&<button type="button" className="li tint" onClick={()=>go('admin-ai')}>
       {budget.state==='blocked'?t('توقف المساعد عند حد الإنفاق','Assistant spending blocked'):t('اقترب الصرف من الحد','Spending near the limit')} · {t('راجع الآن','Review now')}</button>}
     <details className="fold task-center">
-      <summary>{t('مركز المهام','Task centre')}</summary>
+      <summary>{t('مركز المهام','Task centre')}{can('moderation')&&q.length>0&&<span className="queue-count">{q.length} {t('للمراجعة','to review')}</span>}</summary>
       <div className="lines">
         {can('moderation')&&<button className="li" type="button" onClick={()=>go('admin-moderation')}>{t('طلبات تحتاج مراجعة','Awaiting review')} · {q.length}</button>}
         {can('subs')&&<button className="li" type="button" onClick={()=>go('admin-subs-is-soon')}>{t('تجديدات قريبة','Upcoming renewals')} · {soon.length}</button>}
@@ -64,6 +64,9 @@ export function AdminHome() {
               <Btn kind="main" onClick={() => review(current.kind, current.id)}>{t('راجع الآن', 'Review now')}</Btn>
             </div>
             {q.length > 1 && <div className="row between queue-controls">
+              <button type="button" className="prev-review" onClick={()=>{
+                const prev=q[(index+q.length-1)%q.length];setSelection(prev.kind+':'+prev.id);
+              }}>{t('السابق','Previous')}</button>
               <span className="n">{t(`طلب ${index + 1} من ${q.length}`, `Request ${index + 1} of ${q.length}`)}</span>
               <button type="button" className="next-review" onClick={advance}>
                 {index === q.length - 1 ? t('الطلب الأول', 'First request') : t('الطلب التالي', 'Next request')}
