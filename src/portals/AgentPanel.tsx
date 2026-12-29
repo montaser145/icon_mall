@@ -1,8 +1,10 @@
+import { answer, budgetIn } from '../domain/assistant';
+import { describeCard } from '../domain/request';
 import { useEffect, useState } from 'react';
 import { visitor } from '../data/visitorServices';
-import { topicWords } from '../domain/assistant';
+import { queryFor, subjectOf } from './requestSummary';
 import { useKept } from '../ui/nav';
-import { n, t } from '../i18n';
+import { n, t, norm } from '../i18n';
 import { go, ui } from '../ui/kit';
 import { directory, matches, tourLink } from '../ui/tour/search';
 import { demoServices, levelNames } from '../ui/tour/services';
@@ -17,6 +19,7 @@ const subjects = () => ({
   burger: t('برجر', 'Burger'),
   coffee: t('قهوة', 'Coffee'),
   food: t('أكل', 'Food'),
+  gift: t('هدية','Gift'),
   shoes: t('حذاء رياضي', 'Running shoes'),
   coat: t('معطف', 'Coat'),
   perfume: t('عطر', 'Perfume'),
@@ -32,6 +35,7 @@ const groups: Record<string, Choice[]> = {
   save: ['deal', 'pizza', 'coffee', 'shoes'],
 };
 function searchFor(id: Choice) {
+
   if (id === 'deal') return t('شو في عروض اليوم؟', 'What offers are available today?');
   if (id === 'dessert') return t('كنافة', 'Knafeh');
   return subjects()[id];
@@ -148,50 +152,99 @@ function Directions() {
     </section>
   );
 }
-function Plan({ run }: { run: Finish }) {
-  const { v, mall } = useV();
-  const [steps, set] = useKept<Choice[]>('agent-plan:' + mall.id + ':' + v.id, [], 'visit');
-  const [ready, review] = useState(steps.length > 0);
-  const options: Choice[] = ['food', 'coffee', 'shoes', 'kids', 'perfume', 'deal'];
-  return (
-    <section className="agent-panel">
-      <p>
-        {ready
-          ? t('ابدأ بأي محطة لاكتشاف خياراتها', 'Pick a stop to explore its options')
-          : t('اختار لحدّ ٣ محطات بترتيب زيارتك', 'Choose up to 3 stops in the order you want to visit')}
-      </p>
-      <div className={ready ? 'agent-rows' : 'agent-choices'}>
-        {(ready ? steps : options).map((id) => {
-          const index = steps.indexOf(id);
-          return (
-            <button
-              key={id}
-              data-stop={id}
-              disabled={index < 0 && steps.length === 3}
-              aria-pressed={ready ? undefined : index >= 0}
-              onClick={() => (ready ? run(searchFor(id)) : set(index < 0 ? [...steps, id] : steps.filter((k) => k !== id)))}
-            >
-              {index >= 0 && index + 1 + ' · '}
-              {subjects()[id]}
-            </button>
-          );
-        })}
-      </div>
-      <button className="agent-run" disabled={!steps.length} onClick={() => review(!ready)}>
-        {ready ? t('عدّل المحطات', 'Edit stops') : t('راجع ترتيب الزيارة', 'Review visit')}
-      </button>
-      {steps.length > 0 && (
-        <button
-          onClick={() => {
-            set([]);
-            review(false);
-          }}
-        >
-          {t('مسح المحطات', 'Clear stops')}
+function Plan({ run, prompt }: { run: Finish; prompt:string }) {
+  const { v, mall,db,session,now } = useV();
+  const key = mall.id + ':' + v.id;
+  const [saved, save] = useKept<Choice[]>('agent-plan:' + key, [], 'visit');
+  type Picks = Partial<Record<Choice,string>>;
+  const [trip,update]=useKept<{choices:Picks;done:Picks;budget:string}>('trip:'+key,{choices:{},done:{},budget:''},'visit');
+  const [draft,edit]=useState<Choice[]>(()=>{
+    if(!prompt)return saved;
+    const rules:[Choice,RegExp][]=[['food',/غد|اكل|أكل|اتغد|food|lunch/i],['coffee',/قهو|coffee/i],['gift',/هدي|gift/i],['shoes',/حذاء|احذ|shoe/i],['kids',/طفل|اطفال|kids/i]];
+    return rules.map(([id,r])=>({id,pos:prompt.search(r)})).filter(x=>x.pos>=0).sort((a,b)=>a.pos-b.pos).slice(0,3).map(x=>x.id);
+  });
+  const [budget,setBudget]=useState(prompt?String(budgetIn(prompt)||''):trip.budget);
+  const [ready, review] = useState(!prompt && saved.length > 0);
+  const options:Choice[]=['food','coffee','shoes','kids','perfume','deal','gift','dessert'];
+  const rows=(ready?saved:draft).map(id=>{
+    const queries=id==='gift'?['perfume','kids','dessert'] as Choice[]:[id];
+    const items=queries.flatMap(choice=>answer(db,{mallId:mall.id,lang:session.lang,loc:v.loc,
+      q:searchFor(choice)+t(' الأرخص',' cheapest')},now).cards)
+      .map(card=>({id:card.id,item:describeCard(db,mall.id,card,now)}))
+      .filter(x=>x.item?.price!==undefined).sort((a,b)=>a.item!.price!-b.item!.price!);
+    const selected=trip.choices[id]?items.find(x=>x.id===trip.choices[id]):items[0];
+    return {id,items,selected,done:!!selected&&trip.done[id]===selected.id};
+  });
+  const total=rows.reduce((a,row)=>a+(row.selected?.item?.price??0),0);
+  const incomplete=rows.some(r=>!r.selected);
+  const next=rows.find(r=>!r.done);
+  const over=Number(trip.budget)>0 && total>Number(trip.budget);
+  function confirm(){
+    const choices:Picks={}, done:Picks={};
+    for(const id of draft){
+      choices[id]=(!prompt&&trip.choices[id]) || rows.find(r=>r.id===id)?.items[0]?.id;
+      done[id]=!prompt?trip.done[id]:undefined;
+    }
+    save(draft);update({budget,choices,done});review(true);
+  }
+  return <section className="agent-panel col trip">
+    {!ready ? <>
+      <p>{t('اختار لحدّ ٣ محطات بترتيب زيارتك','Pick up to three stops in order')}</p>
+      <div className="agent-choices">{options.map(id=>{
+        const index=draft.indexOf(id);
+        return <button key={id} data-stop={id} aria-pressed={index>=0} disabled={index<0&&draft.length>=3}
+          onClick={()=>edit(index<0?[...draft,id]:draft.filter(k=>k!==id))}>
+          {index>=0&&index+1+' · '}{subjects()[id]}
         </button>
-      )}
-    </section>
-  );
+      })}</div>
+      <label>{t('ميزانية الزيارة بالشيكل','Visit budget in ILS')}
+        <input className="inp" value={budget} placeholder={t('اختياري','Optional')} inputMode="numeric" maxLength={5}
+          onChange={e=>setBudget(norm(e.target.value).replace(/\D/g,''))}/>
+      </label>
+      <button className="agent-run" disabled={!draft.length || (!!budget&&!Number(budget))} onClick={confirm}>
+        {prompt&&saved.length?t('استبدل خطة الزيارة','Replace visit plan'):t('راجع ترتيب الزيارة','Review visit')}
+      </button>
+    </> : <>
+      <div className="trip-summary">
+        <strong>{incomplete?t('مجموع جزئي','Partial total'):t('مجموع الزيارة','Visit total')} · <bdi>₪{total}</bdi></strong>
+        {Number(trip.budget)>0&&<span>{over?t('فوق الميزانية','Over budget'):t('المتبقي','Left')} · <bdi>₪{Math.abs(Number(trip.budget)-total)}</bdi></span>}
+        <small>{t('أسعار تقديرية حسب الخيارات المتاحة','Estimates based on available items')}</small>
+      </div>
+      {rows.map(({id,items,selected,done},i)=>{
+        const item=selected?.item;
+        return <div key={id} className="trip-stop" data-current={next?.id===id}>
+          <div className="agent-rows">
+            <button data-stop={id} onClick={()=>run(id==='gift'&&item?n(item.title):searchFor(id))}>
+              <strong>{i+1} · {subjects()[id]}</strong>
+              <small>{t('استكشف','Explore')}</small>
+            </button>
+          </div>
+          <select className="inp" aria-label={subjects()[id]} value={selected?.id??''} onChange={e=>update({...trip,choices:{...trip.choices,[id]:e.target.value},done:{...trip.done,[id]:undefined}})}>
+            {!selected&&<option disabled value="">{t('غير متاح، اختر بديلاً','Unavailable, choose another')}</option>}
+            {items.map(x=><option key={x.id} value={x.id}>{n(x.item!.title)} · ₪{x.item!.price}</option>)}
+          </select>
+          {item&&<>
+            <small>{n(item.store.name)} · {item.floor&&n(item.floor.name)}</small>
+            <div className="trip-buttons">
+              <button className="visit-route" onClick={()=>{
+                update({...trip,choices:{...trip.choices,[id]:selected.id}});
+                ui.close();
+                go(slotFor(item.store)?'v-tour-'+item.store.id+'-route':'v-way-'+item.store.id,{fromAgent:true});
+              }}>{next?.id===id?t('ابدأ المسار','Start route'):t('الخريطة','Map')}</button>
+              <button aria-pressed={done} onClick={()=>update({...trip,choices:{...trip.choices,[id]:selected.id},done:{...trip.done,[id]:done?undefined:selected.id}})}>
+                {done?t('✓ تمت الزيارة','✓ Visited'):t('أنهيت المحطة','Mark visited')}
+              </button>
+            </div>
+          </>}
+        </div>
+      })}
+      <p role="status">{next?t('المحطة التالية','Next stop')+' · '+subjects()[next.id]:t('أنهيت زيارتك!','Visit completed!')}</p>
+      <button className="agent-run" onClick={()=>review(false)}>{t('عدّل المحطات','Edit stops')}</button>
+    </>}
+    {!!draft.length&&<button onClick={()=>{edit([]);review(false);if(ready){save([]);update({budget:'',choices:{},done:{}});setBudget('')}}}>
+      {t('مسح المحطات','Clear stops')}
+    </button>}
+  </section>;
 }
 function Voice({ insert }: { insert: Finish }) {
   const [recording, set] = useState(false);
@@ -273,27 +326,60 @@ function Memory({ run }: { run: Finish }) {
   const { db, v, mall, session } = useV();
   const ctx = db.convs.find(c => c.id === v.convId && c.mallId === mall.id && c.visitorId === session.visitorId)?.ctx;
   const [value, setValue] = useState(String(ctx?.budget || ''));
+  const [subject,setSubject] = useState(ctx?subjectOf(ctx):'');
+  const [floor,setFloor] = useState(ctx?.floor);
+  const [offersOnly,only] = useState(!!ctx?.offersOnly);
+  const [people,group] = useState(ctx?.people);
+  const [strict,exclude] = useState(!!ctx?.strict);
+  const [minimum,lower] = useState(String(ctx?.minPrice||''));
   if (!ctx) return null;
-  const floor = db.floors.find(f => f.mallId === mall.id && f.level === ctx.floor);
-  const topic = topicWords(ctx.q).join(' ');
-  const valid = /^[1-9][0-9]{0,4}$/.test(value);
-  return <form className="agent-panel col" onSubmit={e => {
+  const number = (s:string)=>s.replace(/[٠-٩]/g, d=>String(d.charCodeAt(0)-1632)).replace('٫','.');
+  const money = (s:string)=>!s||(/^\d{1,5}(?:\.\d{1,2})?$/.test(s)&&Number(s)>0);
+  const valid = (subject.trim()||offersOnly||value) && money(value) && money(minimum) && Number(minimum)<=Number(value);
+  const updated={q:subject,catId:null,budget:Number(value),floor,offersOnly,people,strict:!!value&&!minimum&&strict,minPrice:Number(minimum)||undefined};
+  const query=queryFor(updated);
+  return <form className="agent-panel col memory-editor" onSubmit={e=>{
     e.preventDefault();
-    if (!valid) return;
-    run(t('ميزانيتي ' + value + ' شيكل', 'My budget is ' + value + ' ILS'));
+    if(valid&&query)run(query);
   }}>
-    <strong dir="auto">{[topic, ctx.offersOnly && t('عروض فقط', 'Offers only'), floor && n(floor.name)].filter(Boolean).join(' · ') || ctx.q || t('بانتظار اختيارك', 'Waiting for a topic')}</strong>
-    <label className="f">{t('حد الميزانية بالشيكل', 'Budget limit in ILS')}
-      <input className="inp" type="text" inputMode="numeric" maxLength={5} required value={value}
-        placeholder={t('بدون حد', 'No limit')} onChange={e => setValue(e.target.value.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 1632)))} />
-    </label>
-    <button className="agent-run" type="submit" disabled={!valid}>{t('ابحث بالميزانية الجديدة', 'Search with this budget')}</button>
-    {ctx.budget > 0 && <button type="button" className="pick" onClick={() => run(t('بدون ميزانية', 'No budget limit'))}>
-      {t('ابحث بدون حد للسعر', 'Search without a price limit')}
-    </button>}
-    <p>{t('تُحفظ التفضيلات لهذه المحادثة على هذا الجهاز. مسحها يُبقي الرسائل والموقع وخطة الزيارة.', 'Preferences stay in this chat on this device. Clearing them keeps messages, location and your visit plan.')}</p>
-    <button type="button" className="pick agent-forget" onClick={() => { visitor.forgetContext(); ui.close(); }}>
-      {t('امسح تفضيلات الطلب', 'Clear request preferences')}
+    <strong dir="auto">{query||t('اختار موضوع البحث','Choose a topic')}</strong>
+    <div className="memory-fields">
+      <label>{t('حد الميزانية بالشيكل','Budget limit in ILS')}
+        <input className="inp" inputMode="decimal" value={value} placeholder={t('بدون حد','No limit')}
+          onChange={e=>setValue(number(e.target.value))}/>
+      </label>
+      <label>{t('الحد الأدنى','Minimum')}
+        <input className="inp" inputMode="decimal" value={minimum} placeholder="0" onChange={e=>lower(number(e.target.value))}/>
+      </label>
+      <label className="span">{t('أبحث عن','Looking for')}
+        <input type="search" className="inp" value={subject} maxLength={80} onChange={e=>setSubject(e.target.value)}/>
+      </label>
+      <label>{t('الطابق','Floor')}
+        <select className="inp" value={floor??''} onChange={e=>setFloor(e.target.value===''?undefined:Number(e.target.value))}>
+          <option value="">{t('كل الطوابق','All floors')}</option>
+          {db.floors.filter(f=>f.mallId===mall.id).map(f=><option key={f.id} value={f.level}>{n(f.name)}</option>)}
+        </select>
+      </label>
+      <label>{t('عدد الأشخاص','Group size')}
+        <select className="inp" value={people??''} onChange={e=>group(Number(e.target.value)||undefined)}>
+          <option value="">{t('غير محدد','Any')}</option>
+          {[...new Set([1,2,3,4,5,6,7,8,people].filter(Boolean))].map(v=><option key={v}>{v}</option>)}
+        </select>
+      </label>
+      <button className="pick" type="button" aria-pressed={offersOnly} onClick={()=>only(!offersOnly)}>{offersOnly?'✓ ':''}{t('عروض فقط','Offers only')}</button>
+      <button className="pick" type="button" disabled={!value||!!minimum} aria-pressed={updated.strict} onClick={()=>exclude(!strict)}>{updated.strict?'✓ ':''}{t('أقل من الحد','Below limit')}</button>
+    </div>
+    {!valid&&<small role="alert">{t('راجع موضوع الطلب ونطاق السعر','Check the topic and price range')}</small>}
+    <button className="agent-run" type="submit" disabled={!valid||!query}>{t('اعرض النتائج','Show results')}</button>
+    {ctx.budget>0&&<button type="button" className="pick" onClick={()=>{setValue('');lower('');exclude(false)}}>{t('بدون حد للسعر','Remove price limit')}</button>}
+    <small>{t('ذاكرة الطلب تخص هذه المحادثة. الحفظ على الجهاز اختياري، ولا يشمل موقعك أو الرسائل.','Memory is per chat. Optional device preferences exclude location and messages.')}</small>
+    <button type="button" className="pick save-request" disabled={!valid||!query} onClick={()=>{
+      visitor.saveRequest(updated);
+      ui.toast(t('حفظنا تفضيلاتك على هذا الجهاز','Preferences saved on this device'));
+    }}>{t('احفظ تفضيلاتي على الجهاز','Save preferences on device')}</button>
+    {v.savedRequest&&<button type="button" className="pick" onClick={e=>{e.currentTarget.form?.querySelector<HTMLButtonElement>(".save-request")?.focus();visitor.saveRequest();ui.toast(t("حُذفت التفضيلات","Preferences deleted"))}}>{t('احذف التفضيلات المحفوظة','Delete saved preferences')}</button>}
+    <button type="button" className="pick agent-forget" onClick={()=>{visitor.forgetContext();ui.close()}}>
+      {t('امسح ذاكرة هذا الطلب','Clear this request')}
     </button>
   </form>;
 }
@@ -307,6 +393,6 @@ export default function AgentPanel({ task, finish }: { task: string; finish: Fin
   if (task === 'way') return <Directions />;
   if (task === 'voice') return <Voice insert={done} />;
   if (task === 'image') return <ImageSearch insert={done} />;
-  if (task === 'plan') return <Plan run={done} />;
+  if (task === 'plan'||task.startsWith('plan:')) return <Plan run={done} prompt={task.slice(5)} />;
   return <Aim task={task} run={done} />;
 }

@@ -1,3 +1,4 @@
+import { constraints, describeCard, refer } from './request';
 import { askedPlace, tourLink } from '../ui/tour/search';
 /** محاكاة المساعد: يقرأ البيانات المشتركة فقط، ولا يخترع سعرًا ولا محلًا */
 import { both, norm } from '../i18n';
@@ -16,12 +17,12 @@ const FAC: [FacilityType, string[]][] = [
 ];
 const FLOORS: [number, string[]][] = [[0, ['الطابق الارضي', 'ground floor']], [1, ['الطابق الاول', 'طابق 1', 'floor 1', 'first floor']], [2, ['الطابق الثاني', 'طابق 2', 'floor 2', 'second floor']], [3, ['الطابق الثالث', 'طابق 3', 'floor 3', 'third floor']], [4, ['الطابق الرابع', 'طابق 4', 'floor 4', 'fourth floor']], [5, ['الطابق الخامس', 'طابق 5', 'floor 5', 'fifth floor']]];
 const FOLLOW = /ارخص|غيره|غيرها|كمان|الاقرب|اقرب|قريب|cheap|else|more|near|close/, NEAR = /قريب|اقرب|حدي|جنبي|near|closest|close to me/, CHEAP = /ارخص|cheap/, OTHER = /غيره|غيرها|كمان|else|more/, OFFERS = /عرض|عروض|خصم|تخفيض|offer|deal|discount/;
-const STOP = new Set('فقط only بحدود ميزانيتي بميزانيه حوالي بنفس الميزانيه بدون same around within limit no available currently now whats متاح متاحه متوفر متوفره هسا هلا علي بلاقي الاقي عندكم عندكو فين فيه اقترح اقترحلي اعطيني الي لل عندك اليوم حاليا لشخصين شخصين شي اشي ايش لو سمحت حد لحد حدود ميزانيه خصومات تخفيضات تخفيض بهذا بالقرب هنا where show can are there do you some looking please deal discount discounts two people below less than max budget nis بدي تحت اقل باقل من في شو وين كم معي شيكل شيقل لي عن على اليوم كبيره وجبه عرض عروض خصم محل محلات انا هون بالمول المول عند اي كل ارخص غيره غيرها كمان الاقرب اقرب قريب قريبه خيارات the for under want need find me ils is to and today offers offer any where what am at in on store shop stores nearest near cheaper cheapest anything else more options have have closest my mall deals'.split(' '));
+const STOP = new Set('الارخص خليها خليه خليهم معاي عندي ورجيني الاشي نفس بس مش كل الطوابق بين الي شخص لشخص واحد طابق اثنين اشخاص افراد make it up all floors just not between from persons one فقط only بحدود ميزانيتي بميزانيه حوالي بنفس الميزانيه بدون same around within limit no available currently now whats متاح متاحه متوفر متوفره هسا هلا علي بلاقي الاقي عندكم عندكو فين فيه اقترح اقترحلي اعطيني الي لل عندك اليوم حاليا لشخصين شخصين شي اشي ايش لو سمحت حد لحد حدود ميزانيه خصومات تخفيضات تخفيض بهذا بالقرب هنا where show can are there do you some looking please deal discount discounts two people below less than max budget nis بدي تحت اقل باقل من في شو وين كم معي شيكل شيقل لي عن على اليوم كبيره وجبه عرض عروض خصم محل محلات انا هون بالمول المول عند اي كل ارخص غيره غيرها كمان الاقرب اقرب قريب قريبه خيارات the for under want need find me ils is to and today offers offer any where what am at in on store shop stores nearest near cheaper cheapest anything else more options have have closest my mall deals'.split(' '));
 const has = (q: string, w: string[]) => w.some((x) => x.length > 1 && q.includes(x));
 const words = (s: string) => norm(s).split(/[^\p{L}\p{N}]+/u).filter((x) => x.length > 1);
 const bare = (w: string) => w.length > 4 ? w.replace(/^(?:ال|لل)/, '') : w;
 export const topicWords = (s: string) => {
-  let text = s;
+  let text = norm(s).replace(/(?:ل?\d+\s*(?:اشخاص|افراد|شخص)|لشخصين|for (?:two|one|\d+) people)/g,' ');
   for (const [, phrases] of FLOORS) for (const phrase of phrases) text = text.replaceAll(phrase, ' ');
   return words(text).filter(w => !STOP.has(w) && !/^\d+$/.test(w)).map(bare);
 };
@@ -30,8 +31,7 @@ export const topicWords = (s: string) => {
 const broad = new Set('مطعم مطاعم اكل غدا عشا فطور جوعان food hungry lunch dinner eat restaurant restaurants احذيه shoes ملابس fashion clothes اطفال ولاد طفل اولاد العاب ابني بنتي kids children خدمات services'.split(' '));
 
 export function budgetIn(q: string): number {
-  const m = q.match(/(?:تحت|اقل من|باقل من|لحد|حدود|معي|ميزانيه|ميزانيتي|حوالي|within|around|under|below|max|less than|have|budget)\D{0,8}(\d{1,5})/) ?? q.match(/(\d{1,5})\s*(?:شيكل|شيقل|ils|nis|₪)/);
-  return m ? Number(m[1]) : 0;
+  return constraints(q).budget;
 }
 // Keep numbers and product words, even in questions typed into a search field.
 export function searchTerms(raw: string) {
@@ -79,7 +79,7 @@ export function locationIn(db: DB, mallId: ID, q: string): { loc: Loc; rest: str
 }
 
 export function answer(db: DB, a: Ask, now: number): Answer {
-  const { mallId, lang } = a, full = norm(a.q), at = locationIn(db, mallId, full), q = at ? at.rest : full;
+  const { mallId, lang } = a, full = norm(a.q), at = locationIn(db, mallId, full), q = (at ? at.rest : full).replace(/^(?:مش|not) .+?(?:[،,]\s*| بدي | instead )/, '');
   const L = (ar: string, en: string) => (lang === 'en' ? en : ar), N = (x: Txt) => (lang === 'en' ? x.en || x.ar : x.ar || x.en);
   const cfg = db.ai.find((c) => c.mallId === mallId)!, mall = db.malls.find((m) => m.id === mallId)!, stores = listedStores(db, mallId);
   const floors = db.floors.filter((f) => f.mallId === mallId), fname = (id: ID) => N(floors.find((f) => f.id === id)?.name ?? { ar: '', en: '' });
@@ -90,6 +90,9 @@ export function answer(db: DB, a: Ask, now: number): Answer {
 
   if (/^(شكرا|يسلمو|thanks|thank you|thx)/.test(q)) return out({ text: say('أهلًا وسهلًا! أنا هون إذا بدك إشي ثاني.', 'على الرحب والسعة.', 'أهلًا.', 'You are welcome! I am here if you need anything else.') });
   if (/^(مرحبا|اهلا|السلام|هاي|hi|hello|hey)\b/.test(q) && q.length < 16) return out({ text: say('أهلًا! احكيلي شو بدك وكم معك.', 'أهلًا بك. ما الذي تبحث عنه؟', 'تفضّل.', 'Hi! Tell me what you need and your budget.') });
+
+  if (/رتبلي|رتب لي|خطط|خطه زيار|plan (?:my|a) visit|itinerary/.test(q))
+    return out({source:'visit',text:L('جهّزت لك مسودة زيارة. راجع المحطات والميزانية قبل البدء.','Review the proposed stops and budget before starting.')});
 
   // معرفة راجعتها الإدارة ونشرتها
   const know = db.knowledge.filter((k) => k.mallId === mallId && k.status === 'published').map((k) => ({ k, s: words(k.keywords).filter((w) => q.includes(w)).length + (norm(k.q) === q ? 9 : 0) })).sort((x, y) => y.s - x.s)[0];
@@ -115,31 +118,58 @@ export function answer(db: DB, a: Ask, now: number): Answer {
     const s = named[0], open = isOpen(s, now);
     return out({
       text: L(`${N(s.name)} في ${fname(s.floorId)}`, `${N(s.name)} is on ${fname(s.floorId)}`) + (entitled(db, s.id, 'profile', now) ? L(open ? '، ومفتوح الآن.' : '، ومغلق الآن.', open ? ', open now.' : ', closed now.') : '.'),
-      steps: [known ? L(`أنت عند ${N(known.label)}`, `You are at ${N(known.label)}`) : L('من المدخل الرئيسي إلى المصعد', 'From the main entrance to the elevator'), known?.floorId === s.floorId ? L('ابقَ في نفس الطابق', 'Stay on this floor') : L(`خذ المصعد إلى ${fname(s.floorId)}`, `Take the elevator to ${fname(s.floorId)}`), N(s.way)].filter(Boolean), cards: [card(s)], ctx: null, catId: s.catId, source: 'directory',
+      steps: [known ? L(`أنت عند ${N(known.label)}`, `You are at ${N(known.label)}`) : L('من المدخل الرئيسي إلى المصعد', 'From the main entrance to the elevator'), known?.floorId === s.floorId ? L('ابقَ في نفس الطابق', 'Stay on this floor') : L(`خذ المصعد إلى ${fname(s.floorId)}`, `Take the elevator to ${fname(s.floorId)}`), N(s.way)].filter(Boolean), cards: [card(s)], ctx:a.ctx ? {...a.ctx, focus:undefined} : null, catId: s.catId, source: 'directory',
     });
   }
-  // متابعة لنفس الموضوع: "الأقرب لي"، "في أرخص؟"
+  const ref = refer(q,a.ctx);
+  if (ref && a.ctx) {
+    const { cards, action, picks } = ref;
+    if (!cards.length || (action !== 'compare' && cards.length > 1))
+      return out({ text:L('أي خيار تقصد؟ اكتب الأول أو الثاني مثلاً.', 'Which option? Try first or second.') });
+    const info = cards.map(c=>c && describeCard(db,mallId,c,now));
+    const first = info[0];
+    if (!first || info.some((x,i)=>!x || (cards[i].quoted!==undefined && cards[i].quoted!==x.price))) return out({text:L('هذا الخيار غير متاح. جرّب تحديث النتائج.', 'Option unavailable. Refresh the results.'),browse:true,source:'expired'});
+    const ctx = {...a.ctx,focus:picks.length===1?picks[0]:undefined};
+    const floor = fname(first.store.floorId);
+    const label = N(first.title)+' · '+floor;
+    const text = {
+      compare:L('قارن السعر والموقع قبل ما تختار', 'Compare prices and locations'),
+      save:L('حفظته بالمفضلة', 'Saved to favourites'),
+      select:label,route:label,
+      coupon:first.offer?L('تقدر تأخذ الكوبون من البطاقة.', 'Claim the coupon on the card.'):L('ما في كوبون لهذا الخيار.', 'No coupon for this option.'),
+      distance:known?L('أنت عند '+N(known.label)+'، والوجهة في '+floor+'. افتح المسار للتفاصيل.', 'From '+N(known.label)+' to '+floor+'. Open the route for details.'):L('حدد موقعك حتى أعرض المسار.', 'Set your location to see the route.'),
+      discount:first.offer?L('السعر بعد الخصم '+first.price+' شيكل.', 'Discounted price ₪'+first.price+'.'):L('ما في خصم متاح حالياً.', 'No current discount.'),
+    }[action];
+    return out({cards,text,ctx,source:'choice-'+action,needLoc:action==='distance'&&!known});
+  }
+  const clearFloor = /كل الطوابق|all floors/.test(q), clearOffers = /مش بس عروض|not just offers|all products/.test(q);
+  const resume = /^(?:كمل طلبي|تحديث النتائج|resume request|refresh results)$/.test(q);
   const cat0 = catIn(q), floor = FLOORS.find(([, w]) => has(q, w))?.[0];
-  const amount = budgetIn(q), clearBudget = /بدون (?:ميزانيه|حد)|no budget limit/.test(q);
+  const limits = constraints(q);
+  if (limits.invalid) return out({text:L('راجع المبلغ وعدد الأشخاص، واكتب أرقاماً أكبر من صفر.', 'Check the range and enter positive numbers.')});
+  const amount = limits.budget, clearBudget = /بدون (?:ميزانيه|حد)|no budget limit/.test(q);
   const sameBudget = /بنفس الميزانيه|same budget/.test(q);
-  // The offers shortcut starts a new search, even if a limit was entered.
   const refineOffers = offersOnly && /فقط|only/.test(q);
-  const refinement = !cat0 && !own.length && (!offersOnly || refineOffers) &&
-    (FOLLOW.test(q) || !!amount || floor !== undefined || clearBudget || refineOffers);
+  const refinement = resume || clearOffers || clearFloor || (!cat0 && !own.length && (!offersOnly || refineOffers) &&
+    (FOLLOW.test(q) || !!amount || floor !== undefined || clearBudget || refineOffers || !!limits.people));
   const previous = refinement && a.ctx?.q ? a.ctx : null;
   const follow = !!previous;
   if (!follow && !cat0 && !own.length && (amount || clearBudget) && !offersOnly && !near)
     return out({
       text: L('شو بدك أدوّر لك؟', 'What should I look for?'),
-      ctx: amount ? { q: '', catId: null, budget: amount, floor } : null,
+      ctx: amount ? { q: '', catId: null, budget: amount, floor, strict:limits.strict, minPrice:limits.minPrice } : null,
     });
   if (at && !cat0 && !own.length && !follow && !offersOnly && !near) return out({ text: say(`تمام، أنت عند ${N(known!.label)}. شو بدك؟`, `أنت عند ${N(known!.label)}. ما الذي تبحث عنه؟`, 'تمام. شو بدك؟', `Got it, you are at ${N(known!.label)}. What do you need?`), chips: [L('أقرب قهوة', 'Nearest coffee'), L('عروض قريبة', 'Nearby offers')] });
   const topic = previous?.q ?? q, cat = previous ? cats.find(c => c.id === previous.catId) : cat0;
-  const budget = clearBudget ? 0 : amount || previous?.budget || ((sameBudget || a.ctx?.q === '') && a.ctx?.budget) || 0;
-  const wanted = floor ?? (a.ctx?.q === '' ? a.ctx.floor : previous?.floor);
+  const carry = previous ?? ((sameBudget || a.ctx?.q === '') ? a.ctx : null);
+  const budget = clearBudget ? 0 : amount || carry?.budget || 0;
+  const strict = !!budget && (amount ? limits.strict : carry?.strict);
+  const minPrice = budget ? (amount ? limits.minPrice : carry?.minPrice) : undefined;
+  const people = limits.people ?? previous?.people;
+  const wanted = clearFloor ? undefined : floor ?? (a.ctx?.q === '' ? a.ctx.floor : previous?.floor);
   const terms = follow ? topicWords(topic) : own;
-  const onlyOffers = offersOnly || (follow && (previous.offersOnly ?? OFFERS.test(topic))) || (!cat && !terms.length && near);
-  const ctx: ChatCtx = { q: topic, catId: cat?.id ?? null, budget, floor: wanted, offersOnly: onlyOffers };
+  const onlyOffers = clearOffers ? false : offersOnly || (follow && (previous.offersOnly ?? OFFERS.test(topic))) || (!cat && !terms.length && near);
+  const ctx: ChatCtx = { q: topic, people, strict, minPrice, catId: cat?.id ?? null, budget, floor: wanted, offersOnly: onlyOffers };
   const names = new Set(cat ? [norm(cat.name.ar), norm(cat.name.en)] : []);
   const specific = terms.filter(w => !(cat && (broad.has(w) || names.has(w))));
   const match = (s: string) => {
@@ -165,30 +195,41 @@ export function answer(db: DB, a: Ask, now: number): Answer {
     return onlyOffers && !terms.length;
   });
   if (wanted !== undefined) hits = hits.filter(h => floors.some(f => f.id === h.store.floorId && f.level === wanted));
+  if (people && people > 1) hits = hits.filter(({card})=>{
+    const id=card.kind==='offer'?offers.find(o=>o.id===card.id)?.productId:card.id;
+    return (db.products.find(p=>p.id===id)?.serves??0)>=people;
+  });
+  if (minPrice) hits=hits.filter(h=>h.price>=minPrice);
   const pool = hits;
-  if (budget) hits = hits.filter(h => h.price <= budget);
+  if (budget) hits = hits.filter(h => strict ? h.price < budget : h.price <= budget);
   const fresh = OTHER.test(q) && a.seen ? hits.filter((h) => !a.seen!.includes(h.card.id)) : hits;
   if (hits.length && !fresh.length) return out({ text: say('هذا كل المتوفر الآن. الدليل فيه باقي المحلات.', 'هذه كل الخيارات المتاحة الآن.', 'لا يوجد غيرها.', 'That is everything available now. The directory lists the other stores.'), ctx, browse: true, source: 'recommendation' });
   hits = fresh;
   const dist = (s: Store) => (from ? distance(db, from, s) : 0);
   hits.sort((x, y) => (near ? dist(x.store) - dist(y.store) : 0) || (cheap ? x.price - y.price : 0) || y.score - x.score || (cfg.preferNear && known ? dist(x.store) - dist(y.store) : 0) || (cfg.fairRotation ? x.shown - y.shown : 0) || x.price - y.price);
   // خانة واحدة ممولة، من بين المؤهل للسؤال نفسه فقط، وبالدور
-  const camp = nextCampaign(db, liveCampaigns(db, mallId, now).filter((c) => hits.some((h) => h.card.id === c.offerId)), day);
-  let cards = hits.map((h) => h.card);
-  if (camp) cards = [{ kind: 'offer', id: camp.offerId, sponsored: true }, ...cards.filter((c) => c.id !== camp.offerId)];
+  const camp = near || cheap ? undefined : nextCampaign(db, liveCampaigns(db, mallId, now).filter((c) => hits.some((h) => h.card.id === c.offerId)), day);
+  let cards = hits.map(h=>({...h.card,quoted:h.price}));
+  if (camp) cards = [{ kind: 'offer', id: camp.offerId, quoted:hits.find(h=>h.card.id===camp.offerId)!.price, sponsored: true }, ...cards.filter((c) => c.id !== camp.offerId)];
   cards = cards.slice(0, cfg.max);
   if (cards.length) {
+    ctx.results = cards;
+    ctx.focus = cards.length===1 ? 0 : undefined;
     const k = cards.length, best = bestDiscount(cards.map((c) => db.offers.find((o) => o.id === c.id)).filter((o) => !!o)), nAr = k === 1 ? 'خيارًا واحدًا' : k === 2 ? 'خيارين' : `${k} خيارات`, bAr = budget ? `، ضمن ${budget} شيكل` : '', bEn = budget ? ` within ₪${budget}` : '', tail = best ? L(` أعلى خصم أمامك ${best}%.`, ` Best discount here is ${best}%.`) : '';
     const place = near && from ? (known ? L(` رتبتها من الأقرب إلى ${N(from.label)}.`, ` Sorted by distance from ${N(from.label)}.`) : L(` حسبتها من ${N(from.label)}. حدد مكانك لترتيب أدق.`, ` Measured from ${N(from.label)}. Set your location for a better order.`)) : tail;
     return out({ text: say(`لقيت لك ${nAr}${bAr}.${place}`, `وجدت ${nAr}${bAr}.${place}`, `${nAr}${bAr}.${near ? place : ''}`, `I found ${k} option${k > 1 ? 's' : ''}${bEn}.${place}`), eligibleStores:[...new Set(hits.map(h=>h.store.id))], cards, chips: [L('في أرخص؟', 'Anything cheaper?'), L('شو في غيره؟', 'What else?'), L('الأقرب لي', 'Nearest to me')], ctx, catId: cat?.id ?? hits[0].store.catId, needLoc: near && !known, campaignId: camp && cards[0].id === camp.offerId ? camp.id : null, source: 'recommendation' });
   }
   // لا نخترع: نقول الأرخص الموجود، أو نعرض الدليل بلا أسعار
-  if (pool.length && budget) { const min = Math.min(...pool.map((h) => h.price)); if (min > budget) return out({ text: say(`ما في إشي ضمن ${budget} شيكل. الأرخص المتوفر بـ${min} شيكل.`, `لا يوجد خيار ضمن ${budget} شيكل. الأقل سعرًا ${min} شيكل.`, `الأرخص ${min} شيكل.`, `Nothing within ₪${budget}. The cheapest available is ₪${min}.`), minimum: min, source: 'budget', ctx, catId: cat?.id ?? null, miss: true, browse: true }); }
-  if (cat || onlyOffers) return out({
+  if (pool.length && budget) { const min = Math.min(...pool.map((h) => h.price)); if (min > budget || (strict && min===budget)) return out({ text: strict && min===budget ? L(`أقل سعر متاح ${min} شيكل، وهو يساوي الحد اللي طلبت أقل منه.`,`The lowest price is ₪${min}, exactly your excluded limit.`) : say(`ما في إشي ضمن ${budget} شيكل. الأرخص المتوفر بـ${min} شيكل.`, `لا يوجد خيار ضمن ${budget} شيكل. الأقل سعرًا ${min} شيكل.`, `الأرخص ${min} شيكل.`, `Nothing within ₪${budget}. The cheapest available is ₪${min}.`), minimum: min, source: 'budget', ctx, catId: cat?.id ?? null, miss: true, browse: true }); }
+  if(people && people>1 && !pool.length) return out({
+    text:L('ما لقيت وجبة مؤكدة لهذا العدد. جرّب تعديل العدد أو الطابق.','No meal with confirmed servings for this group. Try changing the size or floor.'),
+    ctx,miss:true,browse:true,source:'none',
+  });
+  if (cat || onlyOffers || (previous && !terms.length)) return out({
     text: L('ما لقيت خيار مطابق. بتقدر تتصفّح دليل المحلات.', 'No matching options. You can browse the store directory.'),
     ctx, miss: true, browse: true, source: 'none',
   });
   if (/ساعات العمل|ساعه بيفتح|دوام|تفتح|يفتح|مفتوح|open|hours/.test(q)) return out({ text: L(`المول مفتوح يوميًا من ${mall.hours.open} إلى ${mall.hours.close}، والجمعة من ${mall.hours.friOpen} إلى ${mall.hours.friClose}.`, `The mall opens daily ${mall.hours.open}–${mall.hours.close}, Fridays ${mall.hours.friOpen}–${mall.hours.friClose}.`), source: 'mall' });
   if (know && know.s === 1 && own.length < 3) return out({ text: N(know.k.a), source: know.k.id });
-  return out({ ctx: null, text: say('ما عندي معلومة مؤكدة عن هذا، وما بدي أخمّن. الدليل فيه كل المحلات.', 'لا أملك معلومة مؤكدة عن ذلك، ولن أخمّن. يمكنك تصفّح الدليل.', 'لا أعرف. جرّب الدليل.', 'I have no confirmed information on that and I will not guess. The directory lists every store.'), miss: true, browse: true, source: 'none' });
+  return out({ ctx:a.ctx?{...a.ctx,focus:undefined}:null, text: say('ما عندي معلومة مؤكدة عن هذا، وما بدي أخمّن. الدليل فيه كل المحلات.', 'لا أملك معلومة مؤكدة عن ذلك، ولن أخمّن. يمكنك تصفّح الدليل.', 'لا أعرف. جرّب الدليل.', 'I have no confirmed information on that and I will not guess. The directory lists every store.'), miss: true, browse: true, source: 'none' });
 }

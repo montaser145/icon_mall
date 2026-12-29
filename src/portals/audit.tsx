@@ -1,6 +1,7 @@
 import type { Audit } from '../domain/types';
 import { d, t, when } from '../i18n';
-import { Empty, Grid, ui } from '../ui/kit';
+import { Grid } from '../ui/reporting';
+import { Empty, ui } from '../ui/kit';
 import { roleName } from '../ui/labels';
 
 const A: Record<string, [string, string]> = { create: ['أضاف', 'created'], edit: ['عدّل', 'edited'], approve: ['وافق على', 'approved'], reject: ['رفض', 'rejected'], payment: ['سجّل دفعة على', 'recorded payment on'], reverse: ['عكس', 'reversed'], renew: ['جدّد', 'renewed'], suspend: ['أوقف', 'suspended'], resume: ['أعاد', 'resumed'], activate: ['فعّل', 'activated'], extend: ['مدّد', 'extended'], cancel: ['ألغى', 'cancelled'], redeem: ['أكّد', 'redeemed'], submit: ['أرسل للموافقة', 'submitted'], delete: ['حذف', 'deleted'], owner: ['عيّن مالكًا لـ', 'assigned owner to'], ai: ['غيّر إعداد', 'changed'], relocate: ['نقل', 'moved'], publish: ['نشر', 'published'], void: ['ألغى', 'voided'], stock: ['غيّر توفر', 'changed stock of'], paused: ['أوقف', 'paused'], ended: ['أنهى', 'ended'], archived: ['أرشف', 'archived'], active: ['أظهر', 'made visible'], suspended: ['أخفى', 'hid'], restore: ['أعاد', 'restored'], duplicate: ['نسخ', 'duplicated'], withdraw: ['سحب', 'withdrew'], hours: ['غيّر دوام', 'changed hours of'], 'move-request': ['طلب نقل', 'requested move of'], reorder: ['رتّب', 'reordered'], permissions: ['غيّر صلاحيات', 'changed permissions of'], reply: ['رد على', 'replied to'], resolve: ['أغلق', 'resolved'], flag: ['علّم', 'flagged'], password: ['غيّر كلمة سر', 'changed password of'], test: ['اختبر', 'tested'], tune: ['ضبط', 'tuned'], health: ['غيّر حالة', 'changed health of'], absent: ['علّم كغير موجود', 'marked absent'] };

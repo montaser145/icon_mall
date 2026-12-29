@@ -6,7 +6,8 @@ import type { AiLog, DB, Mall } from '../domain/types';
 import { platform } from '../data/services';
 import { useApp } from '../data/store';
 import { d, date, getLang, n, num, t, usd, when } from '../i18n';
-import { Badge, Bars, Btn, Days, Empty, Form, go, Grid, Meter, opts, Page, Stat, Tabs, useKept } from '../ui/kit';
+import { Bars, Days, Grid, Meter, Stat } from '../ui/reporting';
+import { Badge, Btn, Empty, Form, go, opts, Page, Tabs, useKept } from '../ui/kit';
 import { Period, shiftDay, usePeriod } from './shared';
 
 export const Sim = () => <span className="sim">{t('تكلفة محاكاة', 'Simulated cost')}</span>;
@@ -44,7 +45,7 @@ function MonthBudget({mall,open}:{mall:string;open:()=>void}){
   const today=new Date(now),days=new Date(today.getFullYear(),today.getMonth()+1,0).getDate();
   const forecast=spent*days/today.getDate(),ratio=cap?spent/cap:1;
   const blocked=local?local.state==='blocked':left<=0;
-  const warning=blocked||local?.state==='warn'||ratio>=.8||forecast>=cap;
+  const warning=blocked||local?.state==='warn'||ratio>=(config?.warnAt??80)/100||forecast>=cap;
   return <section className="month-budget" data-warn={warning}>
     <div className="row between"><b>{t('هذا الشهر','This month')} · {selected?n(selected.name):t('كل المولات','All malls')}</b>
       <button type="button" onClick={open}>{blocked?t('بلغت الحد','Limit reached'):warning?t('راجع الحدود','Check limits'):t('الحدود','Limits')}</button></div>
@@ -54,7 +55,8 @@ function MonthBudget({mall,open}:{mall:string;open:()=>void}){
       <div>{t('توقع نهاية الشهر','Projected month end')}<bdi>{usd(forecast)}</bdi></div>
     </div>
     <Meter ratio={ratio} mark={config?.warnAt??80}/>
-    <small>{num(ratio*100,1)}% · {t('توقع حسب المتوسط اليومي قبل تطبيق السقف','Daily average projection before limits')}</small>
+    <small>{num(ratio*100,1)}% {t('من سقف','of cap')} {usd(cap)} · {t('تقدير قبل تطبيق السقف','Before limits')}</small>
+    <small className="vh">{num(ratio*100,1)}% · {t('توقع حسب المتوسط اليومي قبل تطبيق السقف','Daily average projection before limits')}</small>
     {local&&<p>{t('المتاح اليوم','Available today')} · {usd(Math.max(0,Math.min(left,local.daily-local.today)))}</p>}
   </section>;
 }

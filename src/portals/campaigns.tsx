@@ -4,7 +4,8 @@ import type { Campaign, CampaignState, DB, Offer } from '../domain/types';
 import { admin, shop } from '../data/services';
 import { useApp } from '../data/store';
 import { d, date, n, num, t, when } from '../i18n';
-import { act, ask, Badge, Btn, Empty, fromLocal, Grid, opts, Page, Stat, toLocal, ui, useMall, type Field, type V } from '../ui/kit';
+import { Grid, Stat } from '../ui/reporting';
+import { act, ask, Badge, Btn, Empty, fromLocal, opts, Page, toLocal, ui, useMall, type Field, type V } from '../ui/kit';
 import { OfferTile } from './visitorCards';
 
 /* ---------- ماذا يحدث لو توقف الاشتراك ---------- */

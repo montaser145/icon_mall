@@ -1,5 +1,6 @@
 import { d, t, when } from '../i18n';
-import { useMall, Badge, Btn, Empty, Grid, Page, ui } from '../ui/kit';
+import { Grid } from '../ui/reporting';
+import { useMall, Badge, Btn, Empty, Page, ui } from '../ui/kit';
 import { admin } from '../data/services';
 import { useApp } from '../data/store';
 

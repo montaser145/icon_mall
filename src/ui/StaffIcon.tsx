@@ -1,6 +1,10 @@
 import { Icon } from './art';
 
 const paths: Record<string, string> = {
+  sound: 'M3 9h4l5-5v16l-5-5H3zM15 8q4 4 0 8M18 5q7 7 0 14',
+  hand: 'M8 12V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-6a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v7q0 7-7 7h-1q-4 0-6-4L3 12q0-3 3-1l2 2',
+  haptic: 'M8 3h8v18H8zM5 7v10M2 9v6M19 7v10M22 9v6',
+  paste: 'M8 5H5v16h14V5h-3M8 3h8v4H8zM9 11h6M9 15h5',
   home: 'M3 3h7v7H3zM14 3h7v5h-7zM3 14h7v7H3zM14 12h7v9h-7z',
   redeem: 'M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5M3 12h18M8 8v8M12 6v12M16 8v8',
   products: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',

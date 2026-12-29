@@ -1,3 +1,5 @@
+import { queryFor } from './requestSummary';
+import { visitor } from '../data/visitorServices';
 import { lazy, useLayoutEffect, useRef, useState } from 'react';
 import { visitorSpot } from '../domain/selectors';
 import { draft } from '../ui/nav';
@@ -76,6 +78,10 @@ export function AgentStart({ send }: { send: Run }) {
           <use href="./agent.svg#guide" />
         </svg>
       </div>
+      {v.savedRequest && <div className="saved-pref">
+        <button onClick={()=>send(queryFor(v.savedRequest!))}>{t('تفضيلاتي','My preferences')} · {queryFor(v.savedRequest)}</button>
+        <button aria-label={t('احذف التفضيلات المحفوظة','Delete saved preferences')} onClick={()=>visitor.saveRequest()}>×</button>
+      </div>}
       <TaskGrid send={send} />
       <h2>{t('جرّب تسألني', 'Try asking')}</h2>
       <div className="sugg">

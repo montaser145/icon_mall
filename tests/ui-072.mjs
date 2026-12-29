@@ -167,7 +167,7 @@ try {
       await el('.bot').waitFor();
       assert.match(await (await ask(t('ميزانيتي ٥٠', 'My budget is 50'))).innerText(), /69/);
       await tap('.agent-memory');
-      const amount = el('[role=dialog] input');
+      const amount = el('[role=dialog] input[inputmode=decimal]').first();
       assert.equal(await amount.inputValue(), '50');
       await amount.fill(t('٨٠', '80'));
       await tap('[role=dialog] .agent-run');

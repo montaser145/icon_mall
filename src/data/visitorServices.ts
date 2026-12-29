@@ -2,7 +2,7 @@ import { baseTokens, dollars, price, ratesFor, units } from '../domain/pricing';
 import { answer, searchStores } from '../domain/assistant';
 import { visibleOffers as visible } from '../domain/selectors';
 import { budgetOf, canClaim, DAY, dayKey, mallLive, remaining, subOf, subState } from '../domain/rules';
-import type { ID, Loc, Msg, User, VisitorState } from '../domain/types';
+import type { ChatCtx, ID, Loc, Msg, User, VisitorState } from '../domain/types';
 import { norm } from '../i18n';
 import { getDB, getSession, now, setSession } from './store';
 import { fail, tx, type Tx } from './tx';
@@ -124,6 +124,10 @@ export const visitor = {
       const cost = dollars(units(reservation.inputCost) + units(reservation.outputCost));
       log(rates.id === p.primary ? 'ok' : 'fallback', rates.id, inTok, outTok, cost);
       if (active) t.set('visitors', v.id, { spent: dollars(units(v.spent) + units(cost)), ...(a.loc ? { loc: a.loc } : {}) });
+      if(a.source==='choice-save' && a.cards.length===1){
+        const card=a.cards[0], key=card.kind==='offer'?'favOffers':'favProducts';
+        if(!v[key].includes(card.id)) t.set('visitors',v.id,{[key]:[...v[key],card.id]});
+      }
       say({ text: a.text, minimum: a.minimum, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
       t.set('convs', c.id, { ctx: a.ctx, loc: a.loc ?? location, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);
@@ -149,6 +153,16 @@ export const visitor = {
       const c = conversationFor(t);
       if (c) t.set('convs', c.id, { ctx: null, memorySince: c.msgs.length });
     });
+  },
+  pinChat(id:ID) {
+    tx(t=>{
+      const c=t.get('convs',id),s=getSession();
+      if(c.mallId!==s.mallId||c.visitorId!==s.visitorId) fail('المحادثة غير متاحة','Chat unavailable');
+      t.set('convs',id,{pinned:!c.pinned});
+    });
+  },
+  saveRequest(ctx?:ChatCtx) {
+    tx(t=>t.set('visitors',vis(t).id,{savedRequest:ctx?{...ctx,results:undefined,focus:undefined}:undefined}));
   },
   resume(id: ID) { tx((t) => { const c = t.get('convs', id); if (c.mallId !== getSession().mallId || c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.set('visitors', vis(t).id, { convId: id, spent: c.msgs.reduce((a, m) => a + m.cost, 0) }); }); },
   dropChat(id: ID) { tx((t) => { const c = t.get('convs', id), v = vis(t); if (c.mallId !== getSession().mallId || c.visitorId !== getSession().visitorId) fail('هذه المحادثة ليست لك', 'This chat is not yours'); t.del('convs', id); if (v.convId === id) t.set('visitors', v.id, { convId: null, spent: 0 }); }); },

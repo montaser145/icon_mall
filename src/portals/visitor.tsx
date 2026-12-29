@@ -16,7 +16,8 @@ import { homeOf } from '../access';
 import { Here, locate } from './places';
 import { useV, OfferTile, ProductTile, StoreLine, StoreTile, ClaimBtn } from './visitorCards';
 import { openAgent, TaskGrid, AgentStart, AgentInput, AgentIcon, useChatViewport } from './Agent';
-import { searchTerms } from '../domain/assistant';
+import { describeCard } from '../domain/request';
+import { answer, searchTerms } from '../domain/assistant';
 import { Deferred } from '../ui/Deferred';
 
 const VisitorPages = lazy(() => import('./visitorPages'));
@@ -216,45 +217,49 @@ function Chat() {
   const last = msgs.at(-1),
     spot = visitorSpot(db, v);
   const single = last?.cards.length === 1 ? last.cards[0] : null;
-  const storeId =
-    single?.kind === 'offer'
-      ? db.offers.find((o) => o.id === single.id)?.storeId
-      : single?.kind === 'product'
-        ? db.products.find((p) => p.id === single.id)?.storeId
-        : single?.id;
-  const destination =
-    single && cardState(db, single, now) === 'ok' ? db.stores.find((s) => s.id === storeId && s.mallId === mall.id) : null;
-  const chips =
-    cfg.enabled && conv?.ctx && last && !last.me && last.source === 'recommendation'
-      ? single
-        ? [t('شو في غيره؟', 'What else?')]
-        : last.chips
-      : [];
+  const target = single && describeCard(db,mall.id,single,now);
+  const destination = target && (single?.quoted===undefined || single.quoted===target.price) ? target.store : undefined;
+  const requestId=msgs.at(-2)?.id;
+  // Only an explicit, just-submitted instruction can navigate. Restoring a
+  // transcript or pressing Back from the map must not replay the action.
+  useEffect(()=>{
+    if(!destination || busy || last?.source!=='choice-route' || requestId!==message.current) return;
+    message.current='';
+    go(slotFor(destination)?'v-tour-'+destination.id+'-route':'v-way-'+destination.id,{fromAgent:true});
+  },[busy,destination,last,requestId]);
   const memory = cfg.enabled && conv?.ctx;
-  const minimum = memory && last?.minimum;
+  // Re-evaluate against the current clock and inventory. This is a pure
+  // local projection, never a new question or a charge.
+  const minimum = memory && last?.minimum && answer(db,{
+    mallId:mall.id,lang:session.lang,loc:v.loc,ctx:memory,q:'refresh results'
+  },now).minimum;
+  const stale = memory && ((last?.minimum && !minimum) || last?.source==='expired' ||
+    last?.cards.some(c=>{
+      const item=describeCard(db,mall.id,c,now);
+      return !item || (c.quoted!==undefined && item.price!==c.quoted);
+    }));
+  const canRefine = memory && last?.source==='recommendation';
+  const previous = memory && !canRefine && !minimum && !stale && (!destination || last?.source==='directory');
+  const moreOptions=()=>ui.show(t('عدّل النتائج','Refine results'),
+    <div className="agent-panel col">
+      {[t('في أرخص؟','Anything cheaper?'),t('شو في غيره؟','What else?'),t('الأقرب لي','Nearest to me'),
+        ...(memory && memory.results && memory.results.length>1?[t('قارن الأول والثاني','Compare first and second')]:[])]
+        .map(q=><button key={q} onClick={()=>{ui.close();void send(q)}}>{q}</button>)}
+    </div>);
   const suggestions = (memory || destination) && !busy && (
     <div className="chips">
       {minimum && <button className="agent-minimum" onClick={() => send(t('ميزانيتي ' + minimum + ' شيكل', 'My budget is ' + minimum + ' ILS'))}>
-        {t('ارفع الحد إلى ', 'Raise limit to ')}<bdi dir="ltr">₪{minimum}</bdi>
+        {memory && memory.strict && minimum===memory.budget ? t('اشمل سعر ','Include ') : t('ارفع الحد إلى ', 'Raise limit to ')}<bdi dir="ltr">₪{minimum}</bdi>
       </button>}
-      {destination && (
-        <button
-          className="agent-route"
-          onClick={() =>
-            go(slotFor(destination) ? 'v-tour-' + destination.id + '-route' : 'v-way-' + destination.id, { fromAgent: true })
-          }
-        >
-          {t('خذني إليه', 'Take me there')}
-        </button>
-      )}
+      {stale && <button className="agent-refresh" onClick={()=>send(t('تحديث النتائج','Refresh results'))}>{t('حدّث النتائج','Refresh results')}</button>}
+      {destination && <button className="agent-route" onClick={() =>
+        go(slotFor(destination) ? 'v-tour-' + destination.id + '-route' : 'v-way-' + destination.id, { fromAgent: true })
+      }>{t('خذني إليه','Take me there')}</button>}
       {memory && <button className="agent-memory" onClick={() => openAgent('memory', t('ذاكرة الطلب', 'Request memory'), send)}>
         {t('ذاكرة الطلب', 'Memory')}{memory.budget > 0 && <> · <bdi dir="ltr">₪{memory.budget}</bdi></>}
       </button>}
-      {chips.map((c) => (
-        <button key={c} type="button" onClick={() => send(c)}>
-          {c}
-        </button>
-      ))}
+      {previous && memory.q && <button onClick={()=>send(t('كمّل طلبي','Resume request'))}>{t('كمّل طلبي','Resume request')}</button>}
+      {canRefine && !stale && <button className="more-refine" onClick={moreOptions}>{t('المزيد','More')} ⋯</button>}
     </div>
   );
   const more = () =>
@@ -351,6 +356,7 @@ function Chat() {
           ) : (
             <div key={m.id} className={`bot ${now - m.at < 2000 ? 'fresh' : ''}`}>
               <p dir="auto">{m.text}</p>
+              {m.source==='visit'&&<button className="agent-run" onClick={()=>openAgent('plan:'+msgs[index-1]?.text,t('خطة الزيارة','Visit plan'),send)}>{t('راجع خطة الزيارة','Review visit plan')}</button>}
               {mall.id === 'm1' && m.source?.match(/^v-tour-[0-5]-[0-9]+$/) && (
                 <div className="row">
                   <Btn sm kind="dark" onClick={() => go(m.source! + '-route', { fromAgent: true })}>
@@ -361,9 +367,20 @@ function Chat() {
                   </Btn>
                 </div>
               )}
-              {m.cards.length > 1 && (
+              {m.source==='choice-compare' && <div className="compare-choices">
+                {m.cards.map(c=>{
+                  const item=describeCard(db,mall.id,c,now);
+                  if(!item) return <span className="gone" key={c.id}>{t('لم يعد متاحًا','No longer available')}</span>;
+                  return <button key={c.id} onClick={()=>go('v-'+c.kind+'-'+c.id)}>
+                    <strong>{n(item.title)}</strong>
+                    <bdi>{item.price} ₪</bdi>
+                    <span>{n(item.store.name)} · {item.floor&&n(item.floor.name)}</span>
+                  </button>
+                })}
+              </div>}
+              {m.cards.length > 1 && m.source!=='choice-compare' && (
                 <small className="swipe-note">
-                  {t('اسحب لعرض بقية الخيارات', 'Swipe for more options')} · {m.cards.length}
+                  {m.cards.length>2?t('اسحب لباقي الخيارات', 'Swipe for more'):t('اختار بالرقم','Choose by number')} · {m.cards.length}
                 </small>
               )}
               {m.steps.length > 0 && (
@@ -373,7 +390,7 @@ function Chat() {
                   ))}
                 </ol>
               )}
-              {m.cards.length > 0 && (
+              {m.cards.length > 0 && m.source!=='choice-compare' && (
                 <div className="rail">
                   {m.cards.map((c) => (
                     <CardView key={c.id} c={c} db={db} />
@@ -388,7 +405,7 @@ function Chat() {
               {(m.browse || m.needLoc) && (
                 <div className="row" style={{ marginTop: 10 }}>
                   {m.needLoc && !v.loc && (
-                    <Btn sm kind="main" onClick={() => locate(() => void send(t('الأقرب لي', 'Nearest to me')))}>
+                    <Btn sm kind="main" onClick={() => locate(() => void send(m.source==='choice-distance'?t('كم يبعد','How far is it'):t('الأقرب لي', 'Nearest to me')))}>
                       {t('حدد مكاني', 'Set my location')}
                     </Btn>
                   )}

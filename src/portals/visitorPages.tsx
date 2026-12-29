@@ -1,3 +1,6 @@
+import {describeCard} from '../domain/request';
+import {cardState} from '../domain/selectors';
+import {queryFor} from './requestSummary';
 import {categoryFor,directory,matches as mapMatch,tourLink} from '../ui/tour/search';
 import {demoServices,levelNames} from '../ui/tour/services';
 import {slotFor} from '../ui/tour/tenants';
@@ -229,8 +232,41 @@ function EventPage({ id }: { id: string }) {
 }
 /* ---------- سجل المحادثات ---------- */
 function History() {
-  const { db, session, v, mall } = useV(), l = db.convs.filter((c) => c.visitorId === session.visitorId && c.mallId === mall.id && c.msgs.length).sort((a, b) => b.at - a.at);
-  return <div className="vw" style={{ maxWidth: 860, paddingBottom: 44 }}><Btn kind="text" sm onClick={() => back('v-chat')}>{t('المساعد', 'Assistant')}</Btn><h1 style={{ padding: '4px 0 6px' }}>{t('شو حكينا قبل؟', 'Your past chats')}</h1><p className="mute" style={{ marginBottom: 14 }}>{t('الأسعار والعروض تُفحص من جديد عند فتح أي محادثة.', 'Prices and offers are checked again whenever you open a chat.')}</p>{l.length ? <div className="lines">{l.map((c) => { const q = c.msgs.find((m) => m.me)?.text ?? ''; return <div key={c.id} style={{ flexWrap: 'wrap' }}><span className="grow" style={{ flexBasis: 200 }}><h3>{q}</h3><span className="mute">{when(c.at)}{t('، ', ', ')}{t(`${c.msgs.length} رسائل`, `${c.msgs.length} messages`)}{c.id === v.convId && t('، المفتوحة الآن', ', open now')}</span></span><Btn sm kind="dark" label={t(`كمّل: ${q}`, `Resume: ${q}`)} onClick={() => act(() => { visitor.resume(c.id); go('v-chat'); })}>{t('كمّل', 'Resume')}</Btn><Btn sm label={t(`احذف: ${q}`, `Delete: ${q}`)} onClick={() => ask({ title: t('تحذف هذه المحادثة؟', 'Delete this chat?'), body: t('لن تستطيع إرجاعها.', 'This cannot be undone.'), yes: t('احذف', 'Delete') }, () => visitor.dropChat(c.id), t('حُذفت المحادثة', 'Chat deleted'))}>{t('احذف', 'Delete')}</Btn></div>; })}</div> : <Empty title={t('لا محادثات بعد', 'No chats yet')} action={<Btn kind="dark" onClick={() => go('v-chat')}>{t('ابدأ محادثة', 'Start a chat')}</Btn>} />}</div>;
+  const {db,session,v,mall,now}=useV();
+  const [term,search]=useState('');
+  const rows=db.convs.filter(c=>c.visitorId===session.visitorId && c.mallId===mall.id && c.msgs.length)
+    .filter(c=>c.msgs.some(m=>norm(m.text).includes(norm(term))) || (c.ctx && norm(queryFor(c.ctx)).includes(norm(term))))
+    .sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||b.msgs.at(-1)!.at-a.msgs.at(-1)!.at);
+  return <div className="vw history-page">
+    <Btn kind="text" sm onClick={()=>back('v-chat')}>{t('المساعد','Assistant')}</Btn>
+    <h1>{t('شو حكينا قبل؟','Your past chats')}</h1>
+    <input type="search" className="inp history-search" value={term} onChange={e=>search(e.target.value)}
+      aria-label={t('ابحث في المحادثات','Search chats')} placeholder={t('ابحث عن طلب أو محل…','Find a request or shop…')}/>
+    {!rows.length&&<p>{term?t('ما لقيت محادثة مطابقة','No matching chats'):t('محادثاتك رح تظهر هون','Your chats will appear here')}</p>}
+    {rows.map(c=>{
+      const q=c.msgs.find(m=>m.me)?.text??'';
+      const summary=c.ctx?queryFor(c.ctx):'';
+      const changed=c.msgs.some(m=>m.cards.some(card=>{
+        const price=describeCard(db,mall.id,card,now)?.price;
+        return cardState(db,card,now)!=='ok'||(card.quoted!==undefined&&price!==card.quoted);
+      }));
+      return <section className="history-row" key={c.id}>
+        <div className="row between">
+          <small>{when(c.msgs.at(-1)!.at)} · {c.id===v.convId?t('مفتوحة الآن','Open now'):t(c.msgs.length+' رسائل',c.msgs.length+' messages')}</small>
+          <button className="history-pin pick" aria-pressed={!!c.pinned} onClick={()=>visitor.pinChat(c.id)}>
+            {c.pinned?t('إلغاء التثبيت','Unpin'):t('تثبيت','Pin')}
+          </button>
+        </div>
+        <h3 dir="auto">{q}</h3>
+        {summary && summary!==q && <p dir="auto">{summary}</p>}
+        {changed&&<Badge>{t('تغيّر السعر أو التوفّر','Price or availability changed')}</Badge>}
+        <div className="row">
+          <Btn sm kind="dark" label={t('كمّل: '+q,'Resume: '+q)} onClick={()=>act(()=>{visitor.resume(c.id);go('v-chat')})}>{t('كمّل','Resume')}</Btn>
+          <Btn sm label={t('احذف: '+q,'Delete: '+q)} onClick={()=>ask({title:t('تحذف هذه المحادثة؟','Delete this chat?'),body:t('لن تستطيع إرجاعها.','This cannot be undone.'),yes:t('احذف','Delete')},()=>visitor.dropChat(c.id),t('حُذفت المحادثة','Chat deleted'))}>{t('احذف','Delete')}</Btn>
+        </div>
+      </section>;
+    })}
+  </div>;
 }
 /** للتاجر والإدارة: صفحة المحل كما يراها الزائر الآن، بنفس القواعد */
 export const StorePeek = ({ id }: { id: string }) => <Peek.Provider value><div className="peek" onClickCapture={(e) => { if ((e.target as HTMLElement).closest('button,a')) { e.preventDefault(); e.stopPropagation(); ui.toast(t('هذه معاينة فقط', 'Preview only')); } }}><StorePage id={id} /></div></Peek.Provider>;

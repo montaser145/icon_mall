@@ -43,7 +43,7 @@ export interface Store extends StoreProfile {
 export interface User { id: ID; name: string; phone: string; email: string; role: Role; mallId: ID | null; storeId: ID | null; active: boolean; perms: Perm[] | null; createdAt: number; notify: Record<string, boolean>; pw?: string }
 export interface Version { at: number; by: string; note: string; data: Record<string, unknown> }
 export interface Moderated { mod: Moderation; pub: Publication; reason: string; patch: Record<string, unknown> | null; versions: Version[]; updatedAt: number; hold?: boolean }
-export interface Product extends Moderated { id: ID; mallId: ID; storeId: ID; name: Txt; catId: ID; price: number; image: string; stock: 'in' | 'out'; keywords: string }
+export interface Product extends Moderated { serves?: number; id: ID; mallId: ID; storeId: ID; name: Txt; catId: ID; price: number; image: string; stock: 'in' | 'out'; keywords: string }
 export type OfferType = 'percent' | 'amount' | 'price' | 'bundle' | 'bogo';
 export interface Offer extends Moderated {
   id: ID; mallId: ID; storeId: ID; productId: ID | null; title: Txt; type: OfferType; value: number; before: number; after: number;
@@ -60,10 +60,10 @@ export interface Invoice { id: ID; no: string; mallId: ID; storeId: ID; subId: I
 export interface Payment { id: ID; mallId: ID; storeId: ID; invoiceId: ID; amount: number; method: 'cash' | 'bank'; ref: string; at: number; by: ID; reversedBy: ID | null; reverses: ID | null; reason: string }
 /** سند ثابت: لا يعدّل ولا يحذف بعد إصداره */
 export interface Receipt { readonly id: ID; readonly no: string; readonly mallId: ID; readonly storeId: ID; readonly paymentId: ID; readonly invoiceNo: string; readonly amount: number; readonly method: 'cash' | 'bank'; readonly ref: string; readonly at: number; readonly by: string; readonly kind: 'receipt' | 'reversal' }
-export interface Card { kind: 'offer' | 'product' | 'store'; id: ID; sponsored: boolean }
+export interface Card { quoted?:number; kind: 'offer' | 'product' | 'store'; id: ID; sponsored: boolean }
 export interface Msg { minimum?: number; id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; cancelled?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; directoryCategory?: ID; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
-export interface ChatCtx { floor?: number; offersOnly?: boolean; q: string; catId: ID | null; budget: number }
-export interface Conversation { memorySince?: number; id: ID; mallId: ID; visitorId: ID; at: number; catId: ID | null; qrId: ID | null; lang: 'ar' | 'en'; msgs: Msg[]; ctx?: ChatCtx | null; loc?: Loc | null }
+export interface ChatCtx { results?: Card[]; focus?: number; people?: number; strict?: boolean; minPrice?: number; floor?: number; offersOnly?: boolean; q: string; catId: ID | null; budget: number }
+export interface Conversation { pinned?: boolean; memorySince?: number; id: ID; mallId: ID; visitorId: ID; at: number; catId: ID | null; qrId: ID | null; lang: 'ar' | 'en'; msgs: Msg[]; ctx?: ChatCtx | null; loc?: Loc | null }
 export interface Report { id: ID; mallId: ID; convId: ID; question: string; answer: string; note: string; status: 'open' | 'resolved'; at: number; correction: string }
 export interface Unanswered { id: ID; mallId: ID; q: string; count: number; status: 'open' | 'answered' | 'absent'; at: number }
 export interface Knowledge { id: ID; mallId: ID; type: 'mall' | 'faq' | 'custom' | 'store' | 'facility' | 'event'; q: string; a: Txt; keywords: string; status: 'draft' | 'published'; versions: { at: number; by: string; a: Txt }[]; updatedAt: number }
@@ -81,7 +81,7 @@ export interface Audit { id: ID; mallId: ID | null; by: string; role: Role; acti
 export interface Ticket { id: ID; mallId: ID | null; storeId: ID | null; from: string; to: 'admin' | 'platform'; kind: 'support' | 'complaint' | 'upgrade' | 'renewal'; subject: string; body: string; status: 'open' | 'done'; at: number; replies: { by: string; text: string; at: number }[] }
 /** مكان الزائر: من مسح QR أو من اختياره، بلا GPS */
 export interface Loc { kind: 'qr' | 'entrance' | 'zone' | 'floor' | 'store'; id: ID }
-export interface VisitorState { id: ID; mallId: ID; favStores: ID[]; favProducts: ID[]; favOffers: ID[]; searchesClearedAt?: number; recent: { kind: 'store' | 'offer'; id: ID }[]; convId: ID | null; qrId: ID | null; loc: Loc | null; spent: number }
+export interface VisitorState { savedRequest?: ChatCtx; id: ID; mallId: ID; favStores: ID[]; favProducts: ID[]; favOffers: ID[]; searchesClearedAt?: number; recent: { kind: 'store' | 'offer'; id: ID }[]; convId: ID | null; qrId: ID | null; loc: Loc | null; spent: number }
 export interface SaasInvoice { id: ID; no: string; mallId: ID; amount: number; issued: number; due: number; paidAt: number | null; method: string; ref: string }
 export type Conn = 'untested' | 'ok' | 'failed' | 'unavailable';
 export interface Provider { id: ID; name: string; label: string; keyMask: string; conn: Conn; testedAt: number | null; enabled: boolean; simulate: 'ok' | 'failed' | 'unavailable' }

@@ -4,7 +4,8 @@ import { DAY, dayKey, dueOf, isPro, ROLE_PERMS, subState } from '../domain/rules
 import type { Mall, Perm, Role, Store, Txt, User } from '../domain/types';
 import { d, date, left, n, num, t, usd } from '../i18n';
 import { MallModel } from '../ui/art';
-import { act, ask, Badge, Bars, bi, blank, Btn, Days, Empty, Form, go, Grid, opts, Page, printDoc, linkTo, saveFile, Stat, Tabs, ui, type Field, type V } from '../ui/kit';
+import { Bars, Days, Grid, Stat } from '../ui/reporting';
+import { act, ask, Badge, bi, blank, Btn, Empty, Form, go, opts, Page, printDoc, linkTo, saveFile, Tabs, ui, type Field, type V } from '../ui/kit';
 import { FloorPlan, SLOTS } from '../ui/plan';
 import { admin, visitor } from '../data/services';
 import { permName, roleName } from '../ui/labels';

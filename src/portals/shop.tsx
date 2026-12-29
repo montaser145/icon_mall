@@ -9,7 +9,8 @@ import { inboxOf, shop, type OfferInput, type ProductInput } from '../data/servi
 import { getDB, getSession, me as currentUser, useApp } from '../data/store';
 import { d, date, ils, left, n, num, t, when } from '../i18n';
 import { Art, ShopFront } from '../ui/art';
-import { act, ask, Badge, Bars, bi, blank, Btn, Days, Empty, Form, fromLocal, go, Grid, opts, Page, Stat, toLocal, Trend, ui, useMall, type Field, type V } from '../ui/kit';
+import { Bars, Days, Grid, Stat, Trend } from '../ui/reporting';
+import { act, ask, Badge, bi, blank, Btn, Empty, Form, fromLocal, go, opts, Page, toLocal, ui, useMall, type Field, type V } from '../ui/kit';
 import { InvBadge, invName, Life, lifeName, LIFES, offerTag, offerTypes, redeemMsg, roleName, SubBadge } from '../ui/labels';
 import { miss, Period, usePeriod, sumStat, daily, shiftDay, Statement, showReceipt, showInvoice } from './shared';
 import { Impact } from './campaigns';
@@ -362,13 +363,19 @@ export function Redeem() {
   const m = res ? redeemMsg(res.done ? 'valid' : res.r) : null, key = (k: string) => { setCode(c => c.length < 6 ? clean(c + k) : c); setAbc(null); };
   return <Page title={t('رقم الكوبون؟', 'Coupon code?')} sub={n(s.name)}><div className={fast?'fast-register':''}>
     <div className="row register-tools">
-      <button type="button" className="pick" aria-pressed={fast} onClick={()=>{setFast(!fast);focus();}}>{fast?t('اخرج من وضع الكاشير','Exit quick mode'):t('وضع الكاشير السريع','Quick mode')}</button>
-      <button type="button" className="pick" aria-pressed={sound} onClick={toggle}>{sound?t('أوقف الصوت','Mute'):t('فعّل الصوت','Enable sound')}</button>
-      {!res && <Btn sm onClick={paste}>{t('الصق الرمز','Paste code')}</Btn>}
-      <button type="button" className="pick" aria-pressed={!!hand} onClick={()=>setHand(hand==='right'?'left':hand?'':'right')}>
-        {hand==='right'?t('يد يمنى','Right hand'):hand?t('يد يسرى','Left hand'):t('يد واحدة','One hand')}
+      <button type="button" className="pick" aria-pressed={fast} aria-label={fast?t('اخرج من وضع الكاشير','Exit quick mode'):t('وضع الكاشير السريع','Quick mode')} onClick={()=>{setFast(!fast);focus();}}>
+        {fast?t('خروج','Exit'):t('وضع سريع','Quick mode')}
       </button>
-      {typeof navigator.vibrate==='function' && <button type="button" className="pick" aria-pressed={haptic} onClick={()=>setHaptic(!haptic)}>{t('اهتزاز','Vibrate')}</button>}
+      {!res && <button className="pick" onClick={paste} aria-label={t('الصق الرمز','Paste code')}><StaffIcon name="paste"/>{t('لصق','Paste')}</button>}
+      <button type="button" className="pick tool-icon" aria-pressed={sound} title={sound?t('أوقف الصوت','Mute'):t('فعّل الصوت','Enable sound')} onClick={toggle}>
+        <StaffIcon name="sound"/><span>{sound?t('أوقف الصوت','Mute'):t('فعّل الصوت','Enable sound')}</span>
+      </button>
+      <button type="button" className="pick tool-icon" aria-pressed={!!hand} title={hand==='right'?t('يد يمنى','Right hand'):hand?t('يد يسرى','Left hand'):t('يد واحدة','One hand')} onClick={()=>setHand(hand==='right'?'left':hand?'':'right')}>
+        <StaffIcon name="hand"/><span>{hand==='right'?t('يد يمنى','Right hand'):hand?t('يد يسرى','Left hand'):t('يد واحدة','One hand')}</span>
+      </button>
+      {typeof navigator.vibrate==='function' && <button type="button" className="pick tool-icon" aria-pressed={haptic} title={t('اهتزاز','Vibrate')} onClick={()=>setHaptic(!haptic)}>
+        <StaffIcon name="haptic"/><span>{t('اهتزاز','Vibrate')}</span>
+      </button>}
       <b>{n(s.name)}</b>
     </div>
     <div className="two checkout" data-hand={hand}><div className="panel on-wine register">{!res ? <form className="col" onSubmit={(e) => { e.preventDefault(); look(code); }}><div className="f"><label htmlFor="rc">{t('حرف إنجليزي ثم 5 أرقام', 'One letter then 5 digits')}</label><input id="rc" className="inp ltr" autoComplete="off" autoCapitalize="characters" autoFocus={!matchMedia('(pointer:coarse)').matches} dir="ltr" placeholder="A12345" enterKeyHint="done" aria-invalid={malformed} aria-describedby="code-help" value={code} onChange={(e) => { setCode(clean(e.target.value)); setAbc(null); }} />

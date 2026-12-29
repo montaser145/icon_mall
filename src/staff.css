@@ -400,3 +400,27 @@
   .workspace:has(.staff-dock) .checkout[data-hand=""] .register .pad.abc{grid-template-columns:repeat(6,minmax(0,1fr))}
   .workspace:has(.staff-dock) .register .f label{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
 }
+
+.shell .register-tools .pick {display:inline-flex;justify-content:center;align-items:center;gap:5px;min-height:44px}
+.shell .budget-values>div {justify-content:flex-start}
+.shell .month-budget .budget-values {align-items:baseline}
+@media (max-width:760px) {
+  .shell table.grid button.t {min-height:44px;min-width:44px;text-align:start}
+  .shell .register-tools {gap:4px;overflow:visible;flex-wrap:nowrap}
+  .shell .register-tools .pick {font-size:.84rem;padding:4px;min-width:44px;white-space:normal}
+  .shell .register-tools .pick:first-child {flex:1;max-width:145px}
+  .shell .register-tools .tool-icon {width:44px}
+  .shell .register-tools .tool-icon span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .shell .fast-register .register-tools b {display:none}
+  .shell .register-tools [aria-pressed=true] {background:var(--wine);color:white}
+  .shell .templates .btn {border:1px solid #ead3d1;border-radius:12px;background:white;min-height:44px}
+  .shell .month-budget .budget-values {align-items:stretch}
+  .shell .budget-values>div {justify-content:start}
+  .shell .budget-values bdi {margin-top:auto;padding-top:6px}
+}
+@media(max-width:760px) {
+  .shell section:has(.saved-filters) .tools {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:end;gap:8px}
+  .shell section:has(.saved-filters) .tools .f {min-width:0}
+  .shell section:has(.saved-filters) .tools .f>.inp {min-width:0;width:100%}
+  .shell section:has(.saved-filters) .tools .f:only-child {grid-column:1/-1}
+}

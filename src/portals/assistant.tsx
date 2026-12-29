@@ -6,7 +6,8 @@ import type { AiConfig, Loc, MallEvent, Txt } from '../domain/types';
 import { admin } from '../data/services';
 import { useApp } from '../data/store';
 import { d, getLang, ils, n, t, usd, when } from '../i18n';
-import { act, ask, Badge, bi, blank, Btn, Empty, Form, fromLocal, Grid, opts, Page, Tabs, toLocal, ui, type V } from '../ui/kit';
+import { Grid } from '../ui/reporting';
+import { act, ask, Badge, bi, blank, Btn, Empty, Form, fromLocal, opts, Page, Tabs, toLocal, ui, type V } from '../ui/kit';
 import { BudgetView, useM } from './admin';
 import { Period, usePeriod } from './shared';
 

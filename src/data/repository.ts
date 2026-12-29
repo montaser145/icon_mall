@@ -28,6 +28,11 @@ export class LocalRepository implements Repository {
             if (!db.floors.some(x => x.id === f.id || (x.mallId === f.mallId && x.level === f.level))) db.floors.push(f);
           }
         }
+        // Annotate only unchanged sample meals from older demos.
+        const meals = new Set(['p1:بيتزا كبيرة ومشروبان','p5:وجبتا برجر','p8:مقلوبة دجاج لشخصين']);
+        for (const p of db.products ?? []) {
+          if(p.mallId==='m1' && meals.has(p.id+':'+p.name.ar)) p.serves ??= 2;
+        }
         return db;
       }
     } catch { /* Keep the original bytes available even when JSON parsing failed. */ }
