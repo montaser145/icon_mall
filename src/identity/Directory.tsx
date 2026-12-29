@@ -132,6 +132,18 @@ function MapScreen({
   const [error, warn] = useState('');
   const [busy, wait] = useState(false);
   const leg = trip[step];
+  // Edits elsewhere in the mall leave the route alone. Only a move of the destination itself ends it.
+  const place = selected?.nodeId;
+  const seen = useRef(place);
+  useEffect(() => {
+    if (seen.current === place) return;
+    seen.current = place;
+    set([]);
+    setStep(0);
+    to(place ?? '');
+    choose(selected?.floorId ?? '');
+    warn(t('تغيّر موقع المحل. اعرض الطريق من جديد.', 'This store has moved. Show the route again.'));
+  }, [place, selected?.floorId]);
   const overview = !floor && !leg && !flat && !failed;
   const shown = overview ? '' : leg?.floorId || floor || anchor?.floorId || floors[0]?.id;
   const level = floors.find((f) => f.id === shown)?.level ?? -1;
@@ -417,32 +429,35 @@ export default function Directory({
     if (shopping) return;
     const update = async () => {
       wait(true);
-      fail('');
       try {
         const data = await api<Results>(
           base + '/directory?' + filters + (cursor ? '&cursor=' + cursor : ''),
           { signal: c.signal },
         );
-        if (!c.signal.aborted)
+        if (!c.signal.aborted) {
+          fail('');
           set((old) => {
+            // Keep the same object when no store moved, so the 3D model is not rebuilt.
             if (
               old?.map.id === data.map.id &&
-              old.map.revision === data.map.revision &&
               JSON.stringify(old.map.occupancy) === JSON.stringify(data.map.occupancy)
             )
-              data.map = old.map;
+              data.map.occupancy = old.map.occupancy;
             return cursor && old ? { ...data, directory: [...old.directory, ...data.directory] } : data;
           });
+        }
       } catch (e) {
         if (!c.signal.aborted) {
           if (e instanceof ApiFault && e.status === 401) expired();
           else if (e instanceof ApiFault && e.status === 409 && cursor) more('');
-          else
+          else {
+            if (e instanceof ApiFault && e.status === 404) set(undefined);
             fail(
               e instanceof ApiFault && e.status === 404
                 ? t('الدليل غير منشور حاليًا.', 'The directory has not been published yet.')
                 : errorText(e),
             );
+          }
         }
       } finally {
         if (!c.signal.aborted) wait(false);
@@ -523,12 +538,12 @@ export default function Directory({
         </Suspense>
       )}
       {!shopping && !result && !issue && loading()}
+      {/* A failed refresh keeps the last directory and an active route on screen. */}
       {!shopping &&
         result &&
-        !issue &&
         (touring ? (
           <MapScreen
-            key={route + result.map.id + result.map.revision + result.location?.nodeId}
+            key={route + result.map.id + result.location?.nodeId}
             data={result}
             manual={manual}
             setManual={setManual}

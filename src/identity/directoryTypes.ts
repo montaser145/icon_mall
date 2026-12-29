@@ -28,6 +28,6 @@ export type Structure = Meta & {
   map: MapInfo;
   units: { id: string; number: number; floorId: string; shapeId: string | null; storeId: string | null }[];
   qrs: { id: string; nodeId: string; slug: string; enabled: boolean }[];
-  stores: { id: string; name: string }[];
+  stores: { id: string; name: string; active: boolean }[];
 };
 export type Leg = { floorId: string; points: [number, number][]; transfer: string };
