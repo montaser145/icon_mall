@@ -10,6 +10,7 @@
     "start": "node src/main.ts",
     "migrate": "node src/migrate.ts",
     "provision": "node src/provision.ts",
+    "cleanup": "node src/cleanup.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 test/*.integration.ts"
   },

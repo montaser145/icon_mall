@@ -134,6 +134,16 @@ try {
   await p.locator('input[name=name]').waitFor();
   assert.equal(await p.inputValue('input[name=name]'), 'ورد');
   await check(p, 'profile persisted across reload');
+  await p.fill('input[name=name]', 'تعديل لم يُحفظ');
+  await p.route('**/v1/session', (r) => r.abort());
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor();
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await p.unroute('**/v1/session');
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor({ state: 'detached' });
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await check(p, 'a dropped connection keeps unsaved edits');
   await p.click('[data-key=staff]');
   await p.locator('summary').filter({ hasText: 'Staff 2' }).click();
   const edit = p.locator('.person[open]');
@@ -162,6 +172,13 @@ try {
   await active.check();
   await edit.locator('button').click();
   await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  await edit.locator('[value="m.offers"]').check();
+  await edit.locator('button').click();
+  await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  const { rows: restored } = await owner.query(
+    `select m.permissions from membership m join "user" u on u.id=m.user_id where u.name='Staff 2'`,
+  );
+  assert.deepEqual(restored, [{ permissions: null }], 'full access follows the role default');
   await owner.query(
     `with people as (
     insert into "user"(name,email,"phoneNumber")
@@ -276,6 +293,19 @@ try {
   await g.getByText('إنهاء الزيارة').click();
   await g.getByText('انتهت زيارتك.').waitFor();
   await check(g, 'guest start, resume and end');
+  await owner.query('update mall set active=false where id=$1', [mallId]);
+  const paused = await page(390);
+  await paused.goto(origin + '/#shop-account');
+  await login(paused, 2);
+  await paused.locator('[name=old]').waitFor();
+  assert.ok(await paused.getByRole('button', { name: 'احفظ التغييرات' }).isDisabled());
+  await paused.fill('[name=old]', pw);
+  await paused.fill('[name=next]', secret());
+  await paused.fill('[name=confirm]', await paused.inputValue('[name=next]'));
+  await paused.getByRole('button', { name: 'غيّر كلمة السر' }).click();
+  await paused.locator('#lp').waitFor();
+  await check(paused, 'password can be replaced while the mall is suspended');
+  await owner.query('update mall set active=true where id=$1', [mallId]);
   const offline = await page(375);
   await offline.route('**/v1/**', (r) => r.abort());
   await offline.goto(origin + '/?demo=1#platform-home');

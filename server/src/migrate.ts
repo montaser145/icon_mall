@@ -23,6 +23,8 @@ export async function migrate(pool: pg.Pool, runtime: string) {
     );
     if (!rows.length) throw new Error('Create a dedicated restricted login first');
     await db.query('SET LOCAL search_path = public');
+    // Building an index on a grown table can outlast the request timeout. Waiting for a lock must not.
+    await db.query("SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '10s'");
     await db.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
     await db.query(
       'CREATE TABLE IF NOT EXISTS icon_migrations (name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz DEFAULT now())',
@@ -45,6 +47,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT USAGE ON SCHEMA public TO ${role};
       GRANT EXECUTE ON FUNCTION identity_choices(),may_manage_team(boolean),delivery_allowed(uuid,boolean) TO ${role};
       GRANT SELECT,INSERT,UPDATE,DELETE ON "user","account","session",verification,"twoFactor",login_challenge,login_limit,auth_context TO ${role};
+      GRANT SELECT,INSERT,DELETE ON totp_used TO ${role};
       GRANT SELECT ON principal,mall,store,membership TO ${role};
       GRANT UPDATE(contact_email,notify,revision) ON principal TO ${role};
       GRANT UPDATE(active,permissions,revision) ON membership TO ${role};
@@ -63,7 +66,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
   }
 }
 if (import.meta.main) {
-  const pool = connect(process.env.MIGRATION_DATABASE_URL ?? '');
+  const pool = connect(process.env.MIGRATION_DATABASE_URL ?? '', 1);
   try {
     console.log('Applied', await migrate(pool, process.env.APP_DB_ROLE ?? ''));
   } finally {

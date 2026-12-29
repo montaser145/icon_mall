@@ -103,6 +103,9 @@ function App() {
   const pending = useRef(false);
   const refreshQueued = useRef(false);
   const version = useRef(0);
+  const known = useRef<Identity | null>(null);
+  const lost = useRef(false);
+  known.current = identity;
   const next = useRef(initialLink());
   const guest = r.startsWith('v-') || (!r && new URLSearchParams(location.search).has('mall'));
   const go = (to: string) => {
@@ -136,6 +139,8 @@ function App() {
       const current = await api<Identity>('/session');
       if (v !== version.current) return;
       set(current);
+      if (lost.current) fail('');
+      lost.current = false;
       unavailable(false);
       if (!current.step && (!route() || route() === 'login')) {
         history.replaceState(null, '', '#' + home(current));
@@ -143,12 +148,19 @@ function App() {
       }
     } catch (e) {
       if (v !== version.current) return;
+      const denied = e instanceof ApiFault && [401, 403].includes(e.status);
+      // A dropped connection says nothing about the session. Keep the open form. The server still checks every request.
+      if (!denied && known.current) {
+        lost.current = true;
+        fail(errorText(e));
+        return;
+      }
       set((old) =>
         old?.step === 'verify-mfa' && !old.context && e instanceof ApiFault && e.status === 401 ? old : null,
       );
-      if (e instanceof ApiFault && [401, 403].includes(e.status)) {
+      if (denied) {
         unavailable(false);
-        if (e.status === 403) fail(errorText(e));
+        if ((e as ApiFault).status === 403) fail(errorText(e));
       } else {
         fail(errorText(e));
         unavailable(true);
@@ -208,7 +220,8 @@ function App() {
       next.current = '';
       go(requested && requested.split('-')[0] === start.split('-')[0] ? requested : start);
     }
-    if (!s || !s.step) channels?.postMessage('refresh');
+    // Other tabs reload only when the session or workspace changed, not after a saved name.
+    if (!stay && (!s || !s.step)) channels?.postMessage('refresh');
   };
   const run = async (fn: () => Promise<void>) => {
     if (pending.current) return;
