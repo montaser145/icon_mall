@@ -21,6 +21,7 @@ export type Item = {
     serves?: number;
     keywords?: string[];
     catId?: string;
+    claimable?: boolean;
     qty?: number;
     perVisitor?: number;
   };
@@ -285,6 +286,7 @@ export async function answer(
     title?: string;
     itemId?: string;
     validUntil?: number;
+    claimable?: boolean;
     quantity?: number;
   };
   const literal = words(selection ? call.query : local.query);
@@ -464,6 +466,7 @@ export async function answer(
       card: {
         ...links(s),
         kind: row.kind,
+        claimable: d.claimable,
         title: label(d.name),
         itemId: row.id,
         quantity,

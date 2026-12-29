@@ -6,6 +6,7 @@ import { api, ApiFault, errorText } from './api';
 import './agent.css';
 type Card = {
   name: string;
+  claimable?: boolean;
   itemId?: string;
   storeId?: string;
   floor?: string;
@@ -340,6 +341,11 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
               )}
               {c.way && <small dir="auto">{c.way}</small>}
               <div className="ag-chips">
+                {c.claimable && (
+                  <a className="geo-chip cp-claim" href={'#v-coupons/' + c.itemId}>
+                    {t('خذ الكوبون', 'Claim coupon')}
+                  </a>
+                )}
                 {c.itemId && <AddStop j={j} add={items([c])} budget={active?.current?.maxMinor} />}
                 {(c.mapped || c.place) && (
                   <a

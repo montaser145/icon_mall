@@ -10,6 +10,7 @@ import type { Results, Leg, Occupant } from './directoryTypes';
 import '../ui/tour/tour.css';
 import './directory.css';
 
+const Wallet = lazy(() => import('./Wallet'));
 const Agent = lazy(() => import('./Agent'));
 const VisitorCatalog = lazy(() => import('./VisitorCatalog'));
 function Unsupported({ failed }: { failed: () => void }) {
@@ -451,7 +452,8 @@ export default function Directory({
   }, [route]);
   const [cursor, more] = useState('');
   const [path, params] = route.split('?');
-  const planning = path === 'v-visit';
+  const wallet = path === 'v-coupons' || path.startsWith('v-coupons/') || path.startsWith('v-cancel/');
+  const planning = path === 'v-visit' || wallet;
   const assisting = path === 'v-agent' || path === 'v-chat';
   const shopping = path === 'v-catalog' || path.startsWith('v-catalog/');
   const touring = path === 'v-map' || path.startsWith('v-map/');
@@ -590,6 +592,9 @@ export default function Directory({
           <Logo />
           <b>{visit.mallName}</b>
         </span>
+        <a className="geo-chip cp-link" href="#v-coupons" aria-current={wallet ? 'page' : undefined}>
+          {t('كوبوناتي', 'Coupons')}
+        </a>
         <button className="ib" onClick={toggle}>
           {getLang() === 'ar' ? 'EN' : 'ع'}
         </button>
@@ -613,7 +618,15 @@ export default function Directory({
           {t('الخريطة', 'Map')}
         </a>
       </nav>
-      {planning ? <JourneyPage j={j} /> : <VisitLink j={j} />}
+      {wallet ? (
+        <Suspense fallback={loading()}>
+          <Wallet key={path} base={base} offer={id} cancel={path.startsWith('v-cancel/')} expired={expired} />
+        </Suspense>
+      ) : planning ? (
+        <JourneyPage j={j} />
+      ) : (
+        <VisitLink j={j} />
+      )}
       {(error || (!planning && !shopping && issue)) && (
         <div role="alert">
           {error || issue}{' '}

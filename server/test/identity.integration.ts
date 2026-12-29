@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 9);
+  assert.equal(await migrate(owner, name), 10);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -1805,6 +1805,301 @@ test('P8 allocates distinct stops within one shared budget, rechecks stock and p
   assert.equal(blocked.stops[0].paidMinor, 550);
   assert.equal(blocked.incomplete, true);
   await call({ op: 'arrive', revision: blocked.revision, stopId: blocked.stops[1].id }, 409);
+});
+
+const desk9 = client(),
+  deskB9 = client(),
+  foreign9 = client();
+const pos9 = commands + 'shop/';
+
+async function wallet9() {
+  const c = client();
+  const path = guest(a) + '/coupons';
+  await c.request(guest(a) + '/session', {});
+  const send = (input?: object, status = 200, key = randomUUID()) =>
+    c.request(path, input, status, { 'idempotency-key': key });
+  const review = async (offerId: string) => (await send({ op: 'claim', offerId })).proof;
+  const confirm = (proof: string, status = 200, key = randomUUID()) =>
+    send({ op: 'confirm', proof }, status, key);
+  const issue = async (offerId: string) => {
+    const result = await confirm(await review(offerId));
+    return result.coupons.find((x: { id: string }) => x.id === result.id);
+  };
+  return { c, path, send, review, confirm, issue };
+}
+async function deal9(qty = 2, perVisitor = 1) {
+  const data = {
+    name: { ar: 'خصم الورد', en: 'Rose special' },
+    priceMinor: 850,
+    beforeMinor: 1000,
+    type: 'price',
+    value: 850,
+    terms: 'One item',
+    start: Date.now() - 1000,
+    end: Date.now() + 600000,
+    qty,
+    perVisitor,
+  };
+  return (
+    await owner.query(
+      `insert into catalog_item(mall_id,store_id,kind,state,candidate,approved)
+ values($1,$2,'offer','approved',$3,$3) returning id`,
+      [a, store, data],
+    )
+  ).rows[0].id;
+}
+test('P9 proofs and encrypted wallet are scoped by mall, device, session and exact approved price', async () => {
+  await owner.query("update catalog_grant set features=array['ai','product','offer','coupons'] where id=$1", [
+    termId,
+  ]);
+  await account('register', 'cashier', a, store);
+  await account('secondRegister', 'cashier', a, store);
+  await account('unrelated', 'cashier', a, one === store ? two : one);
+  await desk9.login('register');
+  await deskB9.login('secondRegister');
+  await foreign9.login('unrelated');
+  const w = await wallet9(),
+    another = await wallet9(),
+    offerId = await deal9();
+  await w.send({ op: 'claim', offerId, priceMinor: 1 }, 422);
+  const proof = await w.review(offerId);
+  assert.equal((await w.send()).coupons.length, 0);
+  await another.confirm(proof, 409);
+  await w.c.request(guest(b) + '/session', {});
+  await w.c.request(guest(b) + '/coupons', { op: 'confirm', proof }, 409);
+  await owner.query(
+    'update catalog_item set approved=approved||\'{"priceMinor":900}\',candidate=candidate||\'{"priceMinor":900}\' where id=$1',
+    [offerId],
+  );
+  await w.confirm(proof, 409);
+  const p = await w.review(offerId),
+    key = randomUUID();
+  const result = await w.confirm(p, 200, key);
+  const coupon = result.coupons[0];
+  assert.equal(coupon.priceMinor, 900);
+  assert.equal(coupon.code.length, 12);
+  assert.equal((await w.confirm(p, 200, key)).coupons[0].code, coupon.code);
+  await w.confirm(p, 409);
+  await w.send({ op: 'claim', offerId }, 409);
+  await another.send({ op: 'cancel', id: coupon.id }, 404);
+  assert.deepEqual((await another.send()).coupons, []);
+  assert.equal((await pool.query('select * from coupon')).rowCount, 0);
+  assert.ok(!JSON.stringify((await owner.query('select * from coupon')).rows).includes(coupon.code));
+  await w.c.request(guest(a) + '/session', undefined, 200, {}, 'DELETE');
+  await w.send(undefined, 401);
+  await w.c.request(guest(a) + '/session', {});
+  assert.equal((await w.send()).coupons[0].code, coupon.code);
+  const late = await another.review(offerId);
+  await owner.query("update coupon_review set expires_at=now()-interval '1 minute' where id=$1", [late]);
+  await another.confirm(late, 410);
+});
+test('P9 one last unit across parallel visitors, cancellation restores quota only once', async () => {
+  const offerId = await deal9(1),
+    left = await wallet9(),
+    right = await wallet9();
+  const visitors = [left, right];
+  const proofs = await Promise.all(visitors.map((w) => w.review(offerId)));
+  const results = await Promise.allSettled(visitors.map((w, i) => w.confirm(proofs[i])));
+  assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.match(String(results.find((x) => x.status === 'rejected')?.reason), /409/);
+  const index = results.findIndex((r) => r.status === 'fulfilled'),
+    winner = visitors[index],
+    loser = visitors[1 - index];
+  const coupon = (await winner.send()).coupons[0];
+  assert.ok(
+    !(await loser.c.request(guest(a) + '/catalog?kind=offer')).items.some(
+      (x: { id: string }) => x.id === offerId,
+    ),
+  );
+  const cancel = await winner.send({ op: 'cancel', id: coupon.id });
+  await winner.confirm(cancel.proof);
+  await winner.confirm(cancel.proof, 409);
+  assert.equal((await desk9.request(pos9 + 'redeem', { code: coupon.code })).result, 'cancelled');
+  assert.ok((await loser.issue(offerId)).code);
+  await loser.send({ op: 'claim', offerId }, 409);
+});
+test('P9 two cashiers scan one issued promise after suspension, one audit and safe retry', async () => {
+  const w = await wallet9(),
+    offerId = await deal9(),
+    coupon = await w.issue(offerId);
+  const code = coupon.code;
+  const other = await foreign9.request(pos9 + 'check', { code });
+  assert.equal(other.result, 'invalid');
+  assert.ok(!other.quote);
+  assert.equal((await foreign9.request(pos9 + 'redeem', { code })).result, 'invalid');
+  await desk9.request(pos9 + 'redeem', { code, storeId: store }, 422);
+  await desk9.request('/v1/views/coupons', undefined, 403);
+  const pending = await w.send({ op: 'cancel', id: coupon.id });
+  await owner.query("update catalog_grant set state='suspended' where id=$1", [termId]);
+  try {
+    await owner.query("update catalog_item set pub='ended' where id=$1", [offerId]);
+    const scans = await Promise.all([desk9, deskB9].map((d) => d.request(pos9 + 'check', { code })));
+    assert.ok(scans.every((s) => s.result === 'valid' && s.quote.priceMinor === 850));
+    assert.equal((await w.send()).coupons[0].state, 'ready');
+    const keys = [randomUUID(), randomUUID()];
+    const desks = [desk9, deskB9];
+    const attempts = await Promise.all(
+      desks.map((d, i) => d.request(pos9 + 'redeem', { code }, 200, { 'idempotency-key': keys[i] })),
+    );
+    assert.deepEqual(attempts.map((r) => r.result).sort(), ['used', 'valid']);
+    const winner = attempts.findIndex((x) => x.result === 'valid');
+    const headers = { 'idempotency-key': keys[winner] };
+    const replay = await desks[winner].request(pos9 + 'redeem', { code }, 200, headers);
+    assert.ok(replay.replayed);
+    assert.equal(replay.attemptId, attempts[winner].attemptId);
+    await desks[winner].request(pos9 + 'redeem', { code: '222222222222' }, 409, headers);
+    await w.confirm(pending.proof, 409);
+    const closed = (await w.send()).coupons[0];
+    assert.equal(closed.state, 'used');
+    assert.ok(!closed.code);
+    const evidence = (await owner.query('select * from coupon_attempt')).rows;
+    assert.equal(
+      evidence.filter((r) => r.operation === 'redeem' && r.outcome === 'valid' && r.coupon_id === coupon.id)
+        .length,
+      1,
+    );
+    assert.ok(!JSON.stringify(evidence).includes(code));
+    await shop.request('/v1/views/coupons', undefined, 403);
+    await account('couponManager', 'owner', a, store);
+    const manager9 = client();
+    await manager9.login('couponManager');
+    const summary = await manager9.request('/v1/views/coupons');
+    assert.equal(summary.redeemed, 1);
+    assert.ok(!JSON.stringify(summary).includes(code));
+  } finally {
+    await owner.query("update catalog_grant set state='active' where id=$1", [termId]);
+  }
+});
+test('P9 simultaneous cancellation and redemption have one terminal state, check and review retries are safe', async () => {
+  const w = await wallet9(),
+    offerId = await deal9(1);
+  const key = randomUUID();
+  const order = { op: 'claim', offerId };
+  const { proof } = await w.send(order, 200, key);
+  assert.equal((await w.send(order, 200, key)).proof, proof);
+  await w.send({ ...order, offerId: randomUUID() }, 409, key);
+  const {
+    coupons: [coupon],
+  } = await w.confirm(proof);
+  const { code, id } = coupon;
+  const { proof: cancel } = await w.send({ op: 'cancel', id });
+  const headers = { 'idempotency-key': randomUUID() };
+  const checked = await desk9.request(pos9 + 'check', { code }, 200, headers);
+  assert.equal((await desk9.request(pos9 + 'check', { code }, 200, headers)).attemptId, checked.attemptId);
+  const [redemption, cancellation] = await Promise.allSettled([
+    desk9.request(pos9 + 'redeem', { code }),
+    w.confirm(cancel),
+  ]);
+  assert.equal(redemption.status, 'fulfilled');
+  const state = (await w.send()).coupons[0].state;
+  if (redemption.status === 'fulfilled' && redemption.value.result === 'valid') {
+    assert.equal(state, 'used');
+    assert.equal(cancellation.status, 'rejected');
+    if (cancellation.status === 'rejected') assert.match(String(cancellation.reason), /409/);
+    await w.send(order, 409);
+  } else {
+    assert.equal(state, 'cancelled');
+    assert.equal(cancellation.status, 'fulfilled');
+    assert.ok(await w.review(offerId));
+  }
+  await desk9.request(pos9 + 'check', { code }, 409, headers);
+  assert.equal(
+    (
+      await owner.query(
+        `select count(*)::int n from coupon_attempt where coupon_id=$1 and operation='check'`,
+        [id],
+      )
+    ).rows[0].n,
+    1,
+  );
+});
+test('P9 twenty simultaneous confirmations from independent cashier sessions consume exactly once', async () => {
+  const w = await wallet9(),
+    offerId = await deal9(1),
+    ticket = await w.issue(offerId);
+  const terminals = Array.from({ length: 20 }, () => client());
+  // Establish sessions first to exercise concurrent redemption independently of login throttling.
+  for (const [i, terminal] of terminals.entries()) {
+    const staff = 'terminal-' + i;
+    await account(staff, 'cashier', a, store);
+    await terminal.login(staff);
+  }
+  const responses = await Promise.all(
+    terminals.map((d) => d.request(pos9 + 'redeem', { code: ticket.code })),
+  );
+  assert.equal(responses.filter((r) => r.result === 'valid').length, 1);
+  assert.equal(responses.filter((r) => r.result === 'used').length, 19);
+  const evidence = await owner.query(
+    `select count(*)::int total,count(*) filter(where outcome='valid')::int wins
+ from coupon_attempt where coupon_id=$1 and operation='redeem'`,
+    [ticket.id],
+  );
+  assert.deepEqual(evidence.rows, [{ total: 20, wins: 1 }]);
+});
+
+test('P9 per-visitor cap persists through redemption and expiry, invalid attempts throttled', async () => {
+  const w = await wallet9(),
+    offerId = await deal9(3, 2);
+  const first = await w.issue(offerId),
+    second = await w.issue(offerId);
+  assert.notEqual(first.code, second.code);
+  await desk9.request(pos9 + 'redeem', { code: first.code });
+  await owner.query(
+    "update coupon set issued_at=now()-interval '2 minutes', expires_at=now()-interval '1 minute',promise=promise||jsonb_build_object('expiresAt',1) where id=$1",
+    [second.id],
+  );
+  for (const op of ['check', 'redeem'])
+    assert.equal((await desk9.request(pos9 + op, { code: second.code })).result, 'expired');
+  await w.send({ op: 'cancel', id: second.id }, 410);
+  await w.send({ op: 'claim', offerId }, 409);
+  assert.equal((await w.send()).coupons.find((c: { id: string }) => c.id === second.id).state, 'expired');
+  for (let i = 0; i < 9; i++)
+    await foreign9.request(pos9 + 'check', { code: 'ZZZZZZZZZZZZ' }, i === 8 ? 429 : 200);
+  await owner.query("update membership set permissions='{}',revision=revision+1 where id=$1", [
+    member.register,
+  ]);
+  await desk9.request(pos9 + 'redeem', { code: second.code }, 409);
+  await desk9.request('/v1/session');
+  await desk9.request(pos9 + 'redeem', { code: second.code }, 403);
+});
+
+test('P9 AI recommendations and catalog honor coupon rights and individual remaining quantities', async () => {
+  const offerId = await deal9(2, 1);
+  const { c, send } = await guest7();
+  await owner.query(
+    `update catalog_item set candidate=jsonb_set(candidate,'{name,ar}',to_jsonb('توت'::text)),approved=jsonb_set(approved,'{name,ar}',to_jsonb('توت'::text)) where id=$1`,
+    [offerId],
+  );
+  const url = guest(a) + '/coupons';
+  const features = (list: string[]) =>
+    owner.query('update catalog_grant set features=$1 where id=$2', [list, termId]);
+  const rights = ['ai', 'product', 'offer', 'coupons'];
+  const catalog = async () =>
+    (await c.request(guest(a) + '/catalog?kind=offer')).items.find((x: { id: string }) => x.id === offerId);
+  try {
+    await features(rights.slice(0, 3));
+    assert.equal((await catalog()).data.claimable, false);
+    await c.request(url, { op: 'claim', offerId }, 409);
+    await features(rights);
+    const choice = await send('عروض توت');
+    assert.equal(choice.cards[0].itemId, offerId);
+    assert.equal(choice.cards[0].claimable, true);
+    assert.deepEqual((await c.request(url)).coupons, []);
+    const { proof } = await c.request(url, { op: 'claim', offerId });
+    await c.request(url, { op: 'confirm', proof });
+    assert.equal(await catalog(), undefined);
+    assert.equal((await send('عروض توت')).cards.length, 0);
+    const other = await wallet9();
+    const available = (await other.c.request(guest(a) + '/catalog?kind=offer')).items.find(
+      (x: { id: string }) => x.id === offerId,
+    );
+    assert.equal(available.data.qty, 1);
+    const pending = await other.review(offerId);
+    await features(rights.slice(0, 3));
+    await other.confirm(pending, 409);
+  } finally {
+    await features(rights);
+  }
 });
 
 test('migration runner refuses changed history or a privileged runtime login', async () => {

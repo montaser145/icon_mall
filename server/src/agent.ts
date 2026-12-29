@@ -1,3 +1,4 @@
+import { wallet } from './coupons.ts';
 import { journey, directions } from './journey.ts';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
@@ -55,6 +56,20 @@ export function agentRoutes(
       return work(tx, visit);
     });
   }
+  app.route({
+    method: ['GET', 'POST'],
+    url: '/v1/visitor/:mallId/coupons',
+    config: { rateLimit: { max: 90, timeWindow: 60000 } },
+    handler: async (r) => {
+      const post = r.method === 'POST';
+      z.strictObject({}).parse(r.query);
+      requireAccess(!post || !!r.body, 422);
+      const data = await authorized(r, (tx, v) =>
+        wallet(tx, secret, mallOf(r), v.visitor, post ? r.body : undefined, post ? nonceOf(r) : undefined),
+      );
+      return { ok: true, requestId: r.id, data };
+    },
+  });
   app.route({
     method: ['GET', 'POST'],
     url: '/v1/visitor/:mallId/journey',

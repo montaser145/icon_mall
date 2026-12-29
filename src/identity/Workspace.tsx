@@ -17,6 +17,9 @@ import {
 import { Memberships } from './SignIn';
 
 import type { Structure as Snapshot } from './directoryTypes';
+import type { Summary } from './CouponActivity';
+const Register = lazy(() => import('./Register'));
+const CouponActivity = lazy(() => import('./CouponActivity'));
 const AgentSettings = lazy(() => import('./AgentSettings'));
 const Billing = lazy(() => import('./Billing'));
 const Catalog = lazy(() => import('./Catalog'));
@@ -291,6 +294,9 @@ export function Workspace(props: Props) {
   const start = home(s).split('-')[1];
   const page = route.startsWith(portal + '-') ? route.slice(portal.length + 1) : 'denied';
   const items = [{ k: start, label: start === 'redeem' ? t('الكاشير', 'Cashier') : t('الرئيسية', 'Home') }];
+  if (start !== 'redeem' && s.permissions.includes('m.redeem'))
+    items.push({ k: 'redeem', label: t('الكاشير', 'Cashier') });
+  if (s.permissions.includes('m.coupons')) items.push({ k: 'coupons', label: t('الكوبونات', 'Coupons') });
   if (s.permissions.includes('platform')) items.push({ k: 'malls', label: t('المولات', 'Malls') });
   if (s.permissions.includes(s.storeId ? 'm.staff' : 'staff'))
     items.push({ k: 'staff', label: t('الموظفون', 'Staff') });
@@ -366,7 +372,19 @@ export function Workspace(props: Props) {
             </button>
           ) : (
             <fieldset disabled={busy} className="col">
-              {page === start && (
+              {page === 'redeem' && (
+                <Suspense fallback={<p role="status">…</p>}>
+                  <Register s={s} sync={sync} />
+                </Suspense>
+              )}
+              {page === 'coupons' && (
+                <Suspense fallback={<p role="status">…</p>}>
+                  <Read<Summary> url="/views/coupons" s={s} sync={sync}>
+                    {(data) => <CouponActivity data={data} />}
+                  </Read>
+                </Suspense>
+              )}
+              {page === 'home' && (
                 <div className="card col">
                   <h2>
                     {t('أهلًا', 'Welcome')}, {s.name}

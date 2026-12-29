@@ -1,0 +1,121 @@
+.cp-shell,
+.cp-card,
+.cp-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cp-shell {
+  max-width: 540px;
+  margin: 14px auto;
+  width: 100%;
+}
+.cp-card {
+  border: 1px solid #e6c0a8;
+  padding: 16px;
+  background: #fffaf6;
+  border-radius: 22px;
+  box-shadow: var(--lift);
+  margin: 0;
+  line-height: 1.5;
+}
+.cp-card[data-state='ready'] {
+  border-top: 6px solid #ffcf49;
+}
+.cp-details {
+  gap: 8px;
+}
+.cp-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.cp-line bdi {
+  font-weight: 700;
+}
+.cp-card small {
+  font-size: 14px;
+}
+.cp-shell :is(h1, p) {
+  margin: 0;
+}
+.cp-card .btn {
+  min-height: 46px;
+  justify-content: center;
+}
+.cp-shell .cp-code {
+  font-family: monospace;
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  text-align: center;
+  max-width: 100%;
+  font-weight: 700;
+}
+.cp-card input,
+.cp-card video {
+  min-width: 0;
+  width: 100%;
+}
+.cp-card video {
+  border-radius: 16px;
+  background: #230815;
+  max-height: 320px;
+}
+.cp-qr {
+  margin: auto;
+  background: white;
+  padding: 16px;
+  border: 1px solid #e8cfc2;
+  border-radius: 16px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.cp-outcome {
+  padding: 14px;
+  background: #ffe6d7;
+  border-radius: 12px;
+  color: #751724;
+}
+.cp-outcome:is([data-result='checked'], [data-result='valid']) {
+  background: #dff4e9;
+  color: #084f3a;
+}
+.cp-card [role='alert'] {
+  color: #7d1528;
+}
+.cp-card input::file-selector-button {
+  min-height: 44px;
+  border: 1px solid #ad8276;
+  color: #470d20;
+  background: #ffebce;
+  border-radius: 12px;
+}
+.cp-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.cp-summary div {
+  display: grid;
+  background: #fff1d3;
+  padding: 10px;
+  border-radius: 12px;
+}
+.cp-summary b {
+  font-size: 24px;
+}
+.geo header .cp-link {
+  font-size: 14px;
+  min-height: 44px;
+  text-decoration: none;
+  white-space: nowrap;
+  padding-inline: 9px;
+}
+.geo header .row {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

@@ -141,6 +141,11 @@ export default function VisitorCatalog({
                   <b dir="auto">{n(i.storeName)}</b>
                 </div>
                 <Details data={i.data} zone={page.timezone} />
+                {i.data.claimable && (
+                  <a className="geo-chip cp-claim" href={'#v-coupons/' + i.id}>
+                    {t('خذ الكوبون', 'Claim coupon')}
+                  </a>
+                )}
                 {i.kind !== 'profile' && (
                   <AddStop j={j} add={[{ source: 'catalog', storeId: i.storeId, itemId: i.id }]} />
                 )}

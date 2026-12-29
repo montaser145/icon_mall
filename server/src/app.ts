@@ -1,3 +1,4 @@
+import { register, activity } from './coupons.ts';
 import { controls, updateControls } from './agentSettings.ts';
 import type { Engine } from './agentProvider.ts';
 import { billingOps, billingView, billingCommand } from './billing.ts';
@@ -183,6 +184,17 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
         ),
       ),
     );
+  for (const op of ['check', 'redeem'] as const)
+    app.post('/v1/commands/shop/' + op, { config: { rateLimit: { max: 90, timeWindow: 60000 } } }, (r) => {
+      z.strictObject({}).parse(r.query);
+      return scoped(r, async (tx, c) =>
+        register(tx, await resolve(tx, c), op, r.body, key(r), config.secret),
+      );
+    });
+  app.get('/v1/views/coupons', (r) => {
+    z.strictObject({}).parse(r.query);
+    return scoped(r, async (tx, c) => activity(tx, await resolve(tx, c)));
+  });
   app.get('/v1/views/catalog', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
     scoped(r, async (tx, c) => catalogStaff(tx, await resolve(tx, c), r.query, config.secret)),
   );

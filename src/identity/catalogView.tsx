@@ -18,6 +18,7 @@ export type Data = {
   start?: number;
   end?: number;
   terms?: string;
+  claimable?: boolean;
   qty?: number;
   perVisitor?: number;
   desc?: string;

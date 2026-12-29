@@ -437,6 +437,7 @@ try {
   await a.fill('.billing [name=price]', '١٢٥٫٥٠');
   await check(a, '390 mobile plan, price and feature settings');
   await a.check('[name=features][value=ai]');
+  await a.check('[name=features][value=coupons]');
   await tap(a, 'حفظ الباقة');
   await a.selectOption('[name=plan]', { index: 1 });
   await tap(a, 'تفعيل وإصدار فاتورة');
@@ -546,6 +547,154 @@ try {
   await refocus();
   await visitor.getByText('10.00 ₪').waitFor();
   await check(visitor, '20 percent discount and regular price on mobile');
+  // P9: separate touch devices, two staff identities, one actual QR captured from the wallet.
+  for (const i of [8, 9]) {
+    const account9 = await provision(owner, {
+      kind: 'account',
+      name: 'Cashier ' + i,
+      phone: phone(i),
+      password: pw,
+    });
+    await provision(owner, { kind: 'membership', accountId: account9, role: 'cashier', mallId, storeId });
+  }
+  const wallet9 = await page(320);
+  await wallet9.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-catalog');
+  await wallet9.locator('.cp-claim').tap();
+  await wallet9.locator('.cp-confirm').waitFor();
+  await check(wallet9, '320 coupon terms and exact price before issue');
+  await wallet9.locator('.cp-confirm').tap();
+  await wallet9.locator('.cp-code').waitFor();
+  const getCode = async () => (await wallet9.locator('.cp-code').innerText()).replaceAll(' ', '');
+  const cancelled = await getCode();
+  await wallet9.locator('[href^="#v-cancel/"]').tap();
+  await wallet9.locator('.cp-confirm').tap();
+  await wallet9.locator('[data-state=cancelled]').waitFor();
+  await check(wallet9, '320 cancel releases the visitor quota');
+  await wallet9.locator('nav a[href="#v-catalog"]').tap();
+  await wallet9.locator('.cp-claim').tap();
+  await wallet9.locator('.cp-confirm').tap();
+  await wallet9.locator('.cp-code').waitFor();
+  const liveCode = await getCode();
+  assert.notEqual(cancelled, liveCode);
+  await wallet9.reload();
+  await wallet9.locator('.cp-code').waitFor();
+  assert.equal(await getCode(), liveCode);
+  const qr = await wallet9.locator('.cp-qr').screenshot();
+  await check(wallet9, '320 private wallet restores the same scannable code after reload');
+  const till = await page(320),
+    tillB = await page(390);
+  await Promise.all(
+    [till, tillB].map(async (screen, i) => {
+      await screen.goto(origin);
+      // Use separate OTP logins for the registers on the shared test IP.
+      await screen.getByText('الدخول برمز').tap();
+      await screen.fill('#lp', phone(i + 8));
+      await submit(screen);
+      await screen.locator('#lc').waitFor();
+      await screen.fill('#lc', sms.get(phone(i + 8)));
+      await submit(screen);
+      await screen.locator('#cp-input').waitFor();
+    }),
+  );
+  current = till;
+  await till.locator('#cp-input').fill(cancelled);
+  await till.locator('.cp-check').tap();
+  await till.locator('[data-result=cancelled]').waitFor();
+  assert.equal(await till.locator('.cp-redeem').count(), 0);
+  await check(till, '320 cancelled code has no redemption control');
+  await till.locator('.cp-reset').tap();
+  await till
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'wallet.png', mimeType: 'image/png', buffer: qr });
+  await till.locator('.cp-redeem').waitFor();
+  assert.equal(await till.locator('.cp-code').innerText(), liveCode);
+  await check(till, '320 real QR pixels decoded locally with price before redemption');
+  current = tillB;
+  await tillB.locator('#cp-input').fill(liveCode.toLowerCase());
+  await tillB.locator('.cp-check').tap();
+  await tillB.locator('.cp-redeem').waitFor();
+  await check(tillB, '390 manual verification of the same coupon does not consume it');
+  const countRedeemed = async () =>
+    (
+      await owner.query('select count(*)::int n from coupon where store_id=$1 and redeemed_at is not null', [
+        storeId,
+      ])
+    ).rows[0].n;
+  assert.equal(await countRedeemed(), 0);
+  const outcomes = await Promise.all(
+    [till, tillB].map(async (screen) => {
+      await screen.locator('.cp-redeem').tap();
+      const done = screen.locator('[data-result=valid],[data-result=used]');
+      await done.waitFor();
+      return done.getAttribute('data-result');
+    }),
+  );
+  assert.deepEqual(outcomes.sort(), ['used', 'valid']);
+  assert.equal(await countRedeemed(), 1);
+  await check(till, '320 parallel cashier response');
+  await check(tillB, '390 exactly one redemption and one rejection');
+  current = wallet9;
+  await wallet9.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await wallet9.locator('[data-state=used]').waitFor();
+  assert.equal(await wallet9.locator('.cp-qr,.cp-code').count(), 0);
+  await check(wallet9, '320 used coupon QR removed on resume');
+  // Feed another wallet QR to the actual scanner via a synthetic video stream.
+  const retryWallet = await page(375);
+  await retryWallet.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-catalog');
+  await retryWallet.locator('.cp-claim').tap();
+  await retryWallet.locator('.cp-confirm').tap();
+  const videoQR = await retryWallet.locator('.cp-qr').screenshot();
+  current = till;
+  await till.locator('.cp-reset').tap();
+  await till.evaluate(
+    async (data) => {
+      const image = new Image();
+      image.src = data;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext('2d');
+      const stream = canvas.captureStream(10);
+      const paint = setInterval(() => {
+        if (stream.active) ctx.drawImage(image, 0, 0);
+        else clearInterval(paint);
+      }, 75);
+      window.registerStream = stream;
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: async () => stream,
+        configurable: true,
+      });
+    },
+    'data:image/png;base64,' + videoQR.toString('base64'),
+  );
+  await till.locator('.cp-scan').tap();
+  await till.locator('.cp-redeem').waitFor();
+  await till.waitForFunction(() => !window.registerStream.active);
+  assert.equal(await countRedeemed(), 1);
+  await check(till, '320 QR video check releases camera before confirmation');
+  const keys = [];
+  await till.route('**/v1/commands/shop/redeem', async (route) => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length === 1) {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort('failed');
+    } else await route.continue();
+  });
+  await till.locator('.cp-redeem').tap();
+  await till.getByText('تحقّق من نتيجة الصرف').waitFor();
+  assert.equal(await countRedeemed(), 2);
+  await till.locator('.cp-redeem').tap();
+  await till.getByText('تم تأكيد الصرف السابق').waitFor();
+  assert.equal(keys.length, 2);
+  assert.ok(keys[0] && keys[0] === keys[1]);
+  assert.equal(await countRedeemed(), 2);
+  await check(till, '320 lost response recovery with the original key, no duplicate redemption');
+  await retryWallet.context().close();
+  await Promise.all([till, tillB, wallet9].map((p) => p.context().close()));
+
+  current = merchant;
   await product.locator('[name=units]').fill('7');
   await tap(merchant, 'حفظ الكمية');
   await product.getByText('القطع · 7').waitFor();

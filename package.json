@@ -22,6 +22,7 @@
     "test:p0": "npm run typecheck && vitest run tests/p0.test.ts && node tests/p0-source.mjs"
   },
   "dependencies": {
+    "jsqr": "1.4.0",
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
