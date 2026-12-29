@@ -99,15 +99,8 @@ export function replaceRouteValue(key:string,value:unknown){
   flushSaved();
   routeListeners.forEach(f=>f());
 }
-// Session-only visit state shared by the agent, home and route views.
-const listeners = new Set<() => void>();
-export const subscribeVisit = (notify:()=>void) => {listeners.add(notify);return ()=>{listeners.delete(notify)}};
+// Read legacy tab-only visits until they are saved in the shared mock repository.
 export const visitState = (key:string) => st.kept['visit::'+key];
-export function writeVisit(key:string,value:unknown) {
-  st.kept['visit::'+key]=value;
-  flushSaved();
-  listeners.forEach(notify=>notify());
-}
 // Explicit partial saves must survive an immediate reload. Autosaves stay debounced.
 export function persistDraft(k:string,v:Record<string,unknown>) {
   st.drafts[k]=v;

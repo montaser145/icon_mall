@@ -21,14 +21,14 @@ export function constraints(text:string) {
     invalid:!!(m||range) && (!budget || budget>99999 || (minPrice??0)>budget) || people===0};
 }
 
-export function describeCard(db:DB,mallId:string,card:Card,now:number) {
-  if(cardState(db,card,now)!=='ok') return;
+export function describeCard(db:DB,mallId:string,card:Card,now:number,visitorId?:string) {
+  if(cardState(db,card,now,visitorId)!=='ok') return;
   const offer = card.kind==='offer' ? db.offers.find(o=>o.id===card.id && o.mallId===mallId) : undefined;
   const product = card.kind==='product' ? db.products.find(p=>p.id===card.id && p.mallId===mallId) : undefined;
   const storeId = card.kind==='store' ? card.id : offer?.storeId ?? product?.storeId;
   const store = db.stores.find(s=>s.id===storeId && s.mallId===mallId);
   const cfg = db.ai.find(a=>a.mallId===mallId);
-  if(!store || !cfg || (card.kind!=='store' && blockerOf(db,store,cfg,now))) return;
+  if(!store || !cfg || (card.kind!=='store' && blockerOf(db,store,cfg,now,visitorId))) return;
   const floor=db.floors.find(f=>f.id===store.floorId && f.mallId===mallId);
   return {store,floor,offer,product,title:offer?.title??product?.name??store.name,price:offer?.after??product?.price};
 }

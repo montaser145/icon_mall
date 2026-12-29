@@ -80,6 +80,13 @@ export const isOpen = (s: Store, now: number) => {
 /* ---------- الكوبون ---------- */
 /** كم كوبونًا بقي لهذا الزائر من هذا العرض، ضمن حد الزائر وعدد الكوبونات */
 export const quotaOf = (db: DB, o: Offer, visitorId: ID) => { const taken = db.coupons.filter((c) => c.offerId === o.id && c.visitorId === visitorId && c.status !== 'cancelled').length; return { taken, limit: o.perVisitor, left: Math.max(0, Math.min(o.perVisitor - taken, remaining(db, o))) }; };
+// An issued coupon still belongs to this visitor after global stock runs out.
+export const usableOffer = (db:DB, o:Offer, now:number, visitorId?:ID) => {
+  if(!visitorId || !entitled(db,o.storeId,'coupons',now))return remaining(db,o)>0;
+  return quotaOf(db,o,visitorId).left>0 || db.coupons.some(c=>
+    c.mallId===o.mallId && c.offerId===o.id && c.visitorId===visitorId &&
+    c.status==='issued' && c.expiresAt>now);
+};
 export type ClaimError = 'hidden' | 'exhausted' | 'limit' | 'noCoupons';
 export const canClaim = (db: DB, o: Offer | undefined, visitorId: ID, now: number): ClaimError | null => {
   if (!o || !offerVisible(db, o, now)) return 'hidden';

@@ -11,7 +11,7 @@
     "test": "vitest run",
     "e2e": "node tests/e2e.mjs",
     "test:e2e": "npm run build && node tests/e2e.mjs && node tests/workflows.mjs && node tests/correctness.mjs && node tests/visitor-ui.mjs && node tests/staff-ui.mjs && node tests/ui-051.mjs && node tests/motion.mjs && node tests/ui-052.mjs && node tests/ui-053.mjs && node tests/ui-054.mjs",
-    "test:agent": "npm run build && node tests/ui-071.mjs && node tests/ui-072.mjs && node tests/ui-073.mjs && node tests/ui-074.mjs && node tests/ui-075.mjs",
+    "test:agent": "npm run build && node tests/ui-071.mjs && node tests/ui-072.mjs && node tests/ui-073.mjs && node tests/ui-074.mjs && node tests/ui-075.mjs && node tests/ui-081.mjs",
     "test:performance": "npm run build && node tests/performance.mjs",
     "test:ui": "npm run build && node tests/layout.mjs && node tests/tabs.mjs && node tests/a11y.mjs",
     "test:tour": "npm run build && node tests/ui-06.mjs && node tests/ui-062.mjs && node tests/tour-touch.mjs && node tests/ui-063.mjs && node tests/ui-064.mjs"

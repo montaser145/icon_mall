@@ -57,7 +57,13 @@ await Promise.all([
 await Promise.all([
  check('offer expiration invalidates directions before arrival',async x=>{
    const {p,el,click}=x;await el('#cq').waitFor();
-   const end=await p.evaluate(()=>JSON.parse(localStorage['icon-ai.db']).offers.find(o=>o.id==='o3').end);
+   // Expire the promotion independently of the shop's closing time.
+   const end=await p.evaluate(()=>{
+     const db=JSON.parse(localStorage['icon-ai.db']),offer=db.offers.find(o=>o.id==='o3');
+     offer.end=new Date(offer.end).setHours(17,0,0,0);
+     localStorage['icon-ai.db']=JSON.stringify(db);
+     return offer.end;
+   });
    await p.clock.install({time:new Date(end-30000)});await p.reload();
    await start(x,'رتبلي زيارة قهوة وهدية');await el('.trip-stop select').first().selectOption('o3');await click('.visit-route');
    await el('.visit-legs').waitFor();await p.clock.fastForward(31000);
@@ -139,7 +145,7 @@ for(const w of [320,390]){
   await el('#cq').fill('رتبلي زيارة قهوة وهدية');await el('#cq').press('Enter');
   await tap('.bot .agent-run');await tap('.trip .agent-run');await tap('.visit-route');
   await el('.visit-pass').waitFor();await p.waitForFunction(()=>!document.documentElement.dataset.nav);
-  const box=await el('.live-steps button').boundingBox();
+  const box=await el('.visit-arrive').boundingBox();
   assert.ok(box.y+box.height<=p.viewportSize().height,'arrival must be visible at '+w);
   await tap('.visit-skip');await el('.visit-diff').waitFor();
   assert.equal(await p.locator('.agent-choices [aria-pressed=true]').count(),1);

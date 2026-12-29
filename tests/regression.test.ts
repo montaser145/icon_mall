@@ -1,3 +1,4 @@
+import './openHours';
 /* كل عطل أُبلغ عنه في UI-03 له اختبار هنا */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DAY, budgetOf, isPro, offerVisible, quotaOf, startOfMonth, subOf } from '../src/domain/rules';

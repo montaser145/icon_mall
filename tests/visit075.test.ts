@@ -1,3 +1,4 @@
+import './openHours';
 import {beforeEach, expect, it} from 'vitest';
 import {visitorOf} from '../src/data/visitorServices';
 import {getDB, now, resetDB, setSession} from '../src/data/store';

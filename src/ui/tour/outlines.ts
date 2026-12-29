@@ -40,18 +40,21 @@ strip(
   [
     [602, 229, 651, 352],
     [642, 215, 688, 340],
+    // Demo subdivision of the unlabelled bay. Named storefront boundaries stay fixed.
+    [697, 198, 728.5, 327.5],
     [752, 181, 769, 315],
     [816, 165, 847, 296],
     [862, 154, 887, 286],
     [947, 141, 966, 274],
     [1036, 131, 1049, 264],
   ],
-  ['Newyork Accessories', '', 'Baladna Ice Cream', 'Titi Optics', 'Ximi Vogue', 'Ooredoo'],
+  ['Newyork Accessories', '', '', 'Baladna Ice Cream', 'Titi Optics', 'Ximi Vogue', 'Ooredoo'],
 );
 unit('Segafredo', [665, 387, 790, 347, 798, 424, 670, 438]);
 unit('Jawwal', [794, 347, 827, 341, 830, 376, 798, 380]);
 unit('Vanilla', [1038, 315, 1115, 310, 1127, 429, 1051, 437], 1);
-unit('', [671, 439, 833, 421, 837, 459, 675, 477], 3);
+// Three small demo kiosks across the existing anonymous island.
+strip([[671,439,675,477],[725,433,729,471],[779,427,783,465],[833,421,837,459]], []);
 strip(
   [
     [578, 538, 585, 644],
@@ -100,7 +103,10 @@ unit(
   [1464, 315],
 );
 unit('', [700, 186, 866, 122, 903, 246, 726, 311, 687, 229, 716, 218]);
-unit('', [866, 122, 1043, 82, 1174, 70, 1285, 70, 1287, 185, 1082, 205, 906, 246], 1);
+// Split only this blank first-floor span along its existing outline.
+unit('', [866,122,1043,82,1082,205,906,246], 1);
+unit('', [1043,82,1174,70,1184.5,195,1082,205]);
+unit('', [1174,70,1285,70,1287,185,1184.5,195], 1);
 unit(
   '',
   [

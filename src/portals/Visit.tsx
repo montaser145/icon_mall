@@ -1,3 +1,4 @@
+import {exclusionLabel} from '../domain/intent';
 import {useEffect,useState,useRef} from 'react';
 import {allocate,groupFloors,available,emptyVisit,labels,parseVisit,project,stopKeys,type Stop,type Visit,type Summary} from '../domain/visit';
 import {constraints,priceText,validPrice} from '../domain/request';
@@ -5,13 +6,18 @@ import {t,n,getLang} from '../i18n';
 import {route,replaceRouteValue,useRouteValue} from '../ui/nav';
 import {go,ui} from '../ui/kit';
 import {useV} from './visitorCards';
-import {startAsk,legacy,readVisit,saveVisit,useJourney} from './journey';
+import {startAsk,legacy,readVisit,useJourney} from './journey';
 import {slotFor} from '../ui/tour/tenants';
 import {isOpen} from '../domain/rules';
 import {Art} from '../ui/art';
 import {openAgent} from './Agent';
 import {getDB,now as currentTime} from '../data/store';
 import {visitorOf,visitor} from '../data/visitorServices';
+
+function saveVisit(v:ReturnType<typeof visitorOf>,plan:Visit){
+  const {rows}=project(getDB(),v,currentTime(),plan);
+  visitor.saveJourney(v.id,plan,rows.flatMap(r=>r.selected&&!r.done?[r.selected.store]:[]));
+}
 
 type Row=Summary['rows'][number];
 type Token={revision:string;stop:Stop;item:string;store:string;price:number;wasOpen:boolean};
@@ -108,6 +114,9 @@ export default function Plan({run,prompt,origin,limit,change}:{run:(q:string)=>v
   const carry=fresh&&!seed.budget?source?.requestBudget:undefined;
   const [draft,edit]=useState<Stop[]>(()=>fresh?seed.stops:change?.startsWith('skip:')?
     plan.stops.filter(id=>id!==change.slice(5)):change?change.split(':')[1].split(',').filter((id):id is Stop=>stopKeys.includes(id as Stop)):plan.stops);
+  const [floor,setFloor]=useState(fresh?seed.floor:plan.floor);
+  const [excluded,setExcluded]=useState(fresh?seed.excluded:plan.excluded??[]);
+  const floorName=db.floors.find(f=>f.mallId===v.mallId&&f.level===floor)?.name;
   const [budget,setBudget]=useState(limit??(fresh?seed.budget||String(carry||''):plan.budget));
   const [people,group]=useState(fresh?sameParty??seed.people:plan.people);
   const [ready,review]=useState(!limit&&!fresh&&!change&&plan.stops.length>0);
@@ -127,9 +136,9 @@ export default function Plan({run,prompt,origin,limit,change}:{run:(q:string)=>v
     const choices:Visit['choices']={},done:Visit['done']={};
     if(!fresh)for(const id of draft){
       if(plan.done[id])done[id]=plan.done[id];
-      if(plan.people===people||!['coffee','food','pizza'].includes(id)||done[id])choices[id]=plan.choices[id];
+      if(done[id]||(plan.floor===floor&&(plan.people===people||!['coffee','food','pizza','burger'].includes(id))))choices[id]=plan.choices[id];
     }
-    return allocate(db,v,now,{stops:draft,budget,people,choices,done,paid:fresh?{}:plan.paid,origin:fresh?origin:plan.origin,revision:''});
+    return allocate(db,v,now,{stops:draft,floor,excluded,budget,people,choices,done,paid:fresh?{}:plan.paid,origin:fresh?origin:plan.origin,revision:''});
   }
   const proposal=!ready&&draft.length&&valid?proposed():undefined;
   const preview=proposal?project(db,v,now,proposal):undefined;
@@ -140,7 +149,7 @@ export default function Plan({run,prompt,origin,limit,change}:{run:(q:string)=>v
     setFresh(false);review(true);clear(false);
   }
   function stage(order:Stop[]){
-    edit(order);setBudget(plan.budget);group(plan.people);review(false);clear(false);
+    edit(order);setFloor(plan.floor);setExcluded(plan.excluded??[]);setBudget(plan.budget);group(plan.people);review(false);clear(false);
   }
   function move(i:number,step:number){
     const copy=[...draft],j=i+step;
@@ -161,8 +170,11 @@ export default function Plan({run,prompt,origin,limit,change}:{run:(q:string)=>v
           {i>=0&&(i+1)+' · '}{labels()[id]}{!fresh&&plan.done[id]?' ✓':''}
         </button>
       })}</div>
+      {floorName&&<button className="pick" onClick={()=>setFloor(undefined)}>{n(floorName)} · {t('ابحث في كل الطوابق','Search all floors')}</button>}
+      {excluded.map(word=><button key={word} className="pick" onClick={()=>setExcluded(excluded.filter(w=>w!==word))}>{exclusionLabel(word)} ×</button>)}
       {sameParty&&<small>{t('عدد الأشخاص من طلبك السابق','Group from previous request')} · {sameParty}</small>}
       {!!carry&&<small className="visit-carry">{t('من طلبك السابق','From your last request')} · ₪{carry} <button onClick={()=>setBudget('')}>{t('مسح المبلغ','Clear amount')}</button></small>}
+      {fresh&&preview?.incomplete&&<small role="status">{t('تعذّر اختيار محطة ضمن طلبك','No match within your request')} · {preview.rows.filter(r=>!r.selected).map(r=>labels()[r.id]).join('، ')}</small>}
       {draft.length>1&&<div className="visit-order">
         {draft.map((id,i)=><div key={id}><span>{i+1} · {labels()[id]}</span>
           {[-1,1].map(step=><button key={step} disabled={!draft[i+step]||(!fresh&&(!!plan.done[id]||!!plan.done[draft[i+step]]))}
@@ -202,6 +214,8 @@ export default function Plan({run,prompt,origin,limit,change}:{run:(q:string)=>v
         <small>{t('المصروف المؤكد','Confirmed spending')} · <bdi>₪{paid}</bdi></small>
         <progress max={rows.length} value={completed} aria-label={t('تقدّم الزيارة','Visit progress')}/>
       </div>
+      {!!plan.excluded?.length&&<small>{plan.excluded.map(exclusionLabel).join(' · ')}</small>}
+      {plan.floor!==undefined&&<small>{n(db.floors.find(f=>f.mallId===v.mallId&&f.level===plan.floor)?.name)} · {t('هذا الطابق فقط','This floor only')}</small>}
       {sorted&&<button className="visit-sort pick" onClick={()=>stage(sorted)}>{t('قلّل التنقل بين الطوابق','Reduce floor changes')}</button>}
       {trim&&<button className="pick visit-trim" onClick={()=>stage(plan.stops.filter(id=>id!==trim.id))}>{t('راجع الخطة بدون ','Review without ')}{labels()[trim.id]} · ₪{(total-trim.selected!.price).toFixed(2)}</button>}
       <p role="status">{next?t('المحطة التالية','Next stop')+' · '+labels()[next.id]:t('أنهيت زيارتك!','Visit completed!')}</p>
@@ -219,7 +233,8 @@ export default function Plan({run,prompt,origin,limit,change}:{run:(q:string)=>v
               {!item&&<option disabled value="">{t('غير متاح، اختر بديلاً','Unavailable, choose another')}</option>}
               {options.map(o=><option key={o.id} value={o.id}>{o.qty>1?o.qty+' × ':''}{n(o.title)} · ₪{o.price}</option>)}
             </select>}
-          {!item&&!options.length&&<small>{t('ما في خيار مختلف ومؤكد. عدّل المحطات أو العدد.','No distinct eligible match. Edit stops or group size.')}</small>}
+          {!item&&!options.length&&<small>{t('ما في خيار متاح الآن ضمن طلبك. عدّل شروط الزيارة أو تصفّح الدليل.','No available match. Edit your visit or browse the directory.')}</small>}
+          {!item&&<button className="pick" onClick={()=>{ui.close();go('v-stores')}}>{t('تصفّح الدليل','Browse directory')}</button>}
           {item&&<>
             <small>{n(item.name)} · {n(item.floor)}{done?t(' · تقدير عند الزيارة',' · Estimate at visit'):''}</small>
             {cheaper&&<button className="pick" onClick={()=>pick(cheaper.id)}>{t('وفّر','Save')} ₪{(item.price-cheaper.price).toFixed(2)} · {n(cheaper.title)}</button>}

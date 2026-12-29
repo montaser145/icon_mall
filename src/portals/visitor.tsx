@@ -26,7 +26,9 @@ const VisitBar=lazy(()=>import('./Visit').then(m=>({default:m.VisitBar})));
 const VisitorPages = lazy(() => import('./visitorPages'));
 
 function CardView({ c, db }: { c: Card; db: DB }) {
-  const { now, stores } = useV(), st = cardState(db, c, now), o = c.kind === 'offer' ? db.offers.find((x) => x.id === c.id) : undefined, p = c.kind === 'product' ? db.products.find((x) => x.id === c.id) : undefined, s = stores.find((x) => x.id === (o?.storeId ?? p?.storeId ?? c.id));
+  const { now, stores, session } = useV(), st = cardState(db, c, now,session.visitorId), o = c.kind === 'offer' ? db.offers.find((x) => x.id === c.id) : undefined, p = c.kind === 'product' ? db.products.find((x) => x.id === c.id) : undefined, s = stores.find((x) => x.id === (o?.storeId ?? p?.storeId ?? c.id));
+  if(o&&st==='out'&&cardState(db,c,now)==='ok')
+    return <div><OfferTile o={o} db={db}/><small>{t('استنفدت حصتك، السعر للتذكير فقط.','Limit reached. Previous price for reference only.')}</small></div>;
   if (st === 'ok') return o ? <OfferTile o={o} db={db} spon={c.sponsored} /> : p ? <ProductTile p={p} db={db} /> : s ? <StoreTile s={s} db={db} /> : null;
   return <div className="gone"><Badge>{st === 'out' ? t('خلص', 'Sold out') : t('لم يعد متاحًا', 'No longer available')}</Badge><p style={{ fontSize: 14, lineHeight: 1.5 }}>{st === 'out' ? t('نفد هذا الخيار الآن.', 'This option has run out.') : t('توقف هذا الخيار بعد المحادثة.', 'This option stopped after the chat.')}</p>{s && <Btn sm onClick={() => go(`v-store-${s.id}`)}>{n(s.name)}</Btn>}</div>;
 }
@@ -225,7 +227,7 @@ function Chat() {
   const last = msgs.at(-1),
     spot = visitorSpot(db, v);
   const single = last?.cards.length === 1 ? last.cards[0] : null;
-  const target = single && describeCard(db,mall.id,single,now);
+  const target = single && describeCard(db,mall.id,single,now,session.visitorId);
   const destination = target && (single?.quoted===undefined || single.quoted===target.price) ? target.store : undefined;
   const requestId=msgs.at(-2)?.id;
   // Only an explicit, just-submitted instruction can navigate. Restoring a
@@ -254,11 +256,11 @@ function Chat() {
   // Re-evaluate against the current clock and inventory. This is a pure
   // local projection, never a new question or a charge.
   const minimum = memory && last?.minimum && answer(db,{
-    mallId:mall.id,lang:session.lang,loc:v.loc,ctx:memory,q:'refresh results'
+    visitorId:session.visitorId,mallId:mall.id,lang:session.lang,loc:v.loc,ctx:memory,q:'refresh results'
   },now).minimum;
   const stale = memory && ((last?.minimum && !minimum) || last?.source==='expired' ||
     last?.cards.some(c=>{
-      const item=describeCard(db,mall.id,c,now);
+      const item=describeCard(db,mall.id,c,now,session.visitorId);
       return !item || (c.quoted!==undefined && item.price!==c.quoted);
     }));
   const canRefine = memory && last?.source==='recommendation';
@@ -400,7 +402,7 @@ function Chat() {
               )}
               {m.source==='choice-compare' && <div className="compare-choices">
                 {m.cards.map((c,i)=>{
-                  const item=describeCard(db,mall.id,c,now);
+                  const item=describeCard(db,mall.id,c,now,session.visitorId);
                   if(!item) return <span className="gone" key={c.id}>{t('لم يعد متاحًا','No longer available')}</span>;
                   return <button key={c.id} onClick={()=>go('v-'+c.kind+'-'+c.id)}>
                     <strong>{m.positions?.[i]?m.positions[i]+' · ':''}{n(item.title)}</strong>
@@ -428,7 +430,7 @@ function Chat() {
                   ))}
                 </div>
               )}
-              {m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now) === 'ok' && (
+              {m.cards.length === 1 && m.cards[0].kind === 'offer' && cardState(db, m.cards[0], now,session.visitorId) === 'ok' && (
                 <div className="agent-claim">
                   <ClaimBtn id={m.cards[0].id} />
                 </div>

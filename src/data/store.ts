@@ -65,6 +65,18 @@ export function watchAvailability(snapshot: DB) {
     for (const rows of [snapshot.offers, snapshot.subs, snapshot.campaigns, snapshot.events]) {
       for (const row of rows) { consider(row.start); consider(row.end); }
     }
+    const midnight=new Date(at);
+    midnight.setHours(24,0,0,0);
+    consider(midnight.getTime());
+    const friday=new Date(at).getDay()===5;
+    for(const store of snapshot.stores){
+      if(store.closedUntil)consider(store.closedUntil);
+      const h=store.hours;
+      for(const time of friday?[h.friOpen,h.friClose]:[h.open,h.close]){
+        const [hh,mm]=time.split(':').map(Number);
+        consider(new Date(at).setHours(hh,mm,0,0));
+      }
+    }
     for (const mall of snapshot.malls) consider(mall.saasEnd);
     for (const coupon of snapshot.coupons) consider(coupon.expiresAt);
     timer = window.setTimeout(refresh, delay);

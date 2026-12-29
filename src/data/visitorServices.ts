@@ -1,4 +1,5 @@
 import { baseTokens, dollars, price, ratesFor, units } from '../domain/pricing';
+import {sameGroup,sameLimit} from '../domain/intent';
 import { answer, searchStores } from '../domain/assistant';
 import { visibleOffers as visible } from '../domain/selectors';
 import { budgetOf, canClaim, DAY, dayKey, mallLive, remaining, subOf, subState } from '../domain/rules';
@@ -64,6 +65,22 @@ function conversationFor(t:Tx, messageId?:ID) {
 }
 
 export const visitor = {
+  saveJourney(owner:ID, plan:import('../domain/visit').Visit, selected:ID[]) {
+    tx(t=>{
+      const v=vis(t);
+      if(v.id!==owner)return;
+      const previous=v.journey;
+      const counted=new Set(plan.counted??[]);
+      if(plan.stops.length&&previous?.origin===plan.origin)
+        previous?.counted?.forEach(id=>counted.add(id));
+      for(const id of new Set(selected)){
+        if(counted.has(id)||!t.db.stores.some(s=>s.id===id&&s.mallId===v.mallId))continue;
+        counted.add(id);
+        for(const metric of ['ai','selected','eligible','planned'] as const)t.stat(v.mallId,metric,id);
+      }
+      t.set('visitors',v.id,{journey:{...plan,counted:[...counted],revision:crypto.randomUUID?.()??String(t.id('visit'))}});
+    });
+  },
   scan(zoneOrId: string) { enterZone(getSession().mallId, zoneOrId); },
   enter: enterZone,
   locate(loc: Loc | null) { tx((t) => { t.set('visitors', vis(t).id, { loc }); }); },
@@ -109,7 +126,7 @@ export const visitor = {
       const resting = () => plain('المساعد بيرتاح شوي. البحث العادي والدليل شغالين.', 'The assistant is resting. Normal search and the directory still work.');
       if (!cfg.enabled) return resting();
       if (!rates) { log('failed', p.primary); return plain('المساعد غير متاح الآن. هذا ما في الدليل:', 'The assistant is unavailable right now. Here is what the directory has:'); }
-      const a = answer(t.db, { mallId: v.mallId, q: text, visit, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: location, ctx: c.ctx, seen: c.msgs.slice(c.memorySince ?? 0).flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
+      const a = answer(t.db, { visitorId:s.visitorId, mallId: v.mallId, q: text, visit, lang: cfg.langs.includes(s.lang) ? s.lang : cfg.langs[0], loc: location, ctx: c.ctx, seen: c.msgs.slice(c.memorySince ?? 0).flatMap((m) => m.cards.map((x) => x.id)) }, t.at);
       // The simulator knows the entire token count before delivery. Reserve the exact
       // quote in this synchronous transaction, before logging or showing any cards.
       const inTok = baseTokens.input + text.length * 2 + a.cards.length * 40;
@@ -130,8 +147,8 @@ export const visitor = {
       }
       const positions = a.source==='choice-compare' && c.ctx?.results
         ? a.cards.map(card=>c.ctx!.results!.findIndex(x=>x.id===card.id&&x.kind===card.kind)+1) : undefined;
-      const requestBudget=a.source==='visit'&&/نفس الميزانيه|نفس المبلغ|same budget/.test(norm(text))?c.ctx?.budget:undefined;
-      const requestPeople=a.source==='visit'&&/نفس العدد|نفس الاشخاص|same (?:group|party|number)/.test(norm(text))?c.ctx?.people:undefined;
+      const requestBudget=a.source==='visit'&&sameLimit(norm(text))?c.ctx?.budget:undefined;
+      const requestPeople=a.source==='visit'&&sameGroup(norm(text))?c.ctx?.people:undefined;
       say({ positions, requestPeople, requestBudget, visitRevision:visit?visitRevision:undefined, text: a.text, minimum: a.minimum, cards: a.cards, steps: a.steps, chips: a.chips, cost, source: a.source, browse: a.browse, directoryCategory: a.browse && cfg.suggestDirectory ? a.catId ?? undefined : undefined, needLoc: a.needLoc });
       t.set('convs', c.id, { ctx: a.ctx, ...(a.source==='forget'?{memorySince:c.msgs.length}:{}), loc: a.loc ?? location, ...(a.catId ? { catId: a.catId } : {}) });
       if (a.catId) t.stat(v.mallId, 'ask', a.catId);

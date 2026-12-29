@@ -1,5 +1,5 @@
 /** ما يراه الزائر فعلًا. كل البوابات تعدّ من هنا، فلا يختلف رقم بين شاشتين. */
-import { discountOf, entitled, isPro, offerVisible, productVisible, remaining, storeListed, subOf } from './rules';
+import { discountOf, usableOffer, isOpen, entitled, isPro, offerVisible, productVisible, remaining, storeListed, subOf } from './rules';
 import type { AiConfig, Campaign, CampaignState, Card, DB, ID, Loc, Offer, Product, Store, Txt, VisitorState } from './types';
 
 export const visibleOffers = (db: DB, mallId: ID, now: number): Offer[] => db.offers.filter((o) => o.mallId === mallId && offerVisible(db, o, now));
@@ -10,11 +10,11 @@ export const todayOffers = (db: DB, mallId: ID, now: number) => visibleOffers(db
 
 /* ---------- بطاقة قديمة في محادثة ---------- */
 export type CardState = 'ok' | 'out' | 'gone';
-export const cardState = (db: DB, c: Card, now: number): CardState => {
+export const cardState = (db: DB, c: Card, now: number, visitorId?: ID): CardState => {
   if (c.kind === 'store') { const s = db.stores.find((x) => x.id === c.id); return s && storeListed(s) ? 'ok' : 'gone'; }
   if (c.kind === 'product') { const p = db.products.find((x) => x.id === c.id); return !p || !productVisible(db, p, now) ? 'gone' : p.stock === 'out' ? 'out' : 'ok'; }
   const o = db.offers.find((x) => x.id === c.id);
-  return !o || !offerVisible(db, o, now) ? 'gone' : remaining(db, o) <= 0 ? 'out' : 'ok';
+  return !o || !offerVisible(db, o, now) ? 'gone' : !usableOffer(db,o,now,visitorId) ? 'out' : 'ok';
 };
 
 /* ---------- الحملات الممولة ---------- */
@@ -29,13 +29,13 @@ export const nextCampaign = (db: DB, list: Campaign[], day: string) => [...list]
 
 /* ---------- لماذا لا يقترحه المساعد ---------- */
 export type Blocker = '' | 'hidden-store' | 'sub' | 'plan' | 'excluded' | 'closed' | 'empty';
-export const blockerOf = (db: DB, s: Store, cfg: AiConfig, now: number): Blocker => {
+export const blockerOf = (db: DB, s: Store, cfg: AiConfig, now: number, visitorId?: ID): Blocker => {
   if (!storeListed(s)) return 'hidden-store';
   if (!isPro(db, s.id, now)) return 'sub';
   if (!entitled(db, s.id, 'ai', now)) return 'plan';
   if (cfg.hidden.includes(s.id)) return 'excluded';
-  if (s.closedUntil && s.closedUntil > now) return 'closed';
-  const any = db.offers.some((o) => o.storeId === s.id && offerVisible(db, o, now) && remaining(db, o) > 0) || db.products.some((p) => p.storeId === s.id && productVisible(db, p, now) && p.stock === 'in');
+  if (!isOpen(s,now)) return 'closed';
+  const any = db.offers.some((o) => o.storeId === s.id && offerVisible(db, o, now) && usableOffer(db,o,now,visitorId)) || db.products.some((p) => p.storeId === s.id && productVisible(db, p, now) && p.stock === 'in');
   return any ? '' : 'empty';
 };
 

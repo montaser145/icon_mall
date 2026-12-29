@@ -1,3 +1,4 @@
+import {exclusionLabel} from '../domain/intent';
 import Plan from './Visit';
 import {useJourney} from './journey';
 import { priceText,validPrice } from '../domain/request';
@@ -235,6 +236,7 @@ function Memory({ run }: { run: Finish }) {
   const [value, setValue] = useState(String(ctx?.budget || ''));
   const [subject,setSubject] = useState(ctx?subjectOf(ctx):'');
   const [floor,setFloor] = useState(ctx?.floor);
+  const [excluded,setExcluded]=useState(ctx?.excluded??[]);
   const [offersOnly,only] = useState(!!ctx?.offersOnly);
   const [people,group] = useState(ctx?.people);
   const [strict,exclude] = useState(!!ctx?.strict);
@@ -243,7 +245,7 @@ function Memory({ run }: { run: Finish }) {
   const number=priceText;
   const money=validPrice;
   const valid = (subject.trim()||offersOnly||value) && money(value) && (minimum==='0'||money(minimum)) && Number(minimum)<=Number(value);
-  const updated={q:subject,catId:null,budget:Number(value),floor,offersOnly,people,strict:!!value&&!Number(minimum)&&strict,minPrice:Number(minimum)||undefined};
+  const updated={q:subject,excluded,catId:null,budget:Number(value),floor,offersOnly,people,strict:!!value&&!Number(minimum)&&strict,minPrice:Number(minimum)||undefined};
   const query=queryFor(updated);
   return <form className="agent-panel col memory-editor" onSubmit={e=>{
     e.preventDefault();
@@ -251,6 +253,7 @@ function Memory({ run }: { run: Finish }) {
   }}>
     <strong dir="auto">{query||t('اختار موضوع البحث','Choose a topic')}</strong>
     <small>{t('لهذه المحادثة فقط. الحفظ على الجهاز لا يغيّر نتائجك الحالية.','For this chat. Saving preferences does not change current results.')}</small>
+    {excluded.map(word=><button type="button" key={word} className="pick" onClick={()=>setExcluded(excluded.filter(w=>w!==word))}>{exclusionLabel(word)} ×</button>)}
     <details className="memory-scopes">
       <summary>{t('شو بتتذكّر عنّي؟','What do you remember?')}</summary>
       <p>{t('الطلب الحالي','Current request')} · {queryFor(ctx)}</p>

@@ -62,7 +62,7 @@ export interface Payment { id: ID; mallId: ID; storeId: ID; invoiceId: ID; amoun
 export interface Receipt { readonly id: ID; readonly no: string; readonly mallId: ID; readonly storeId: ID; readonly paymentId: ID; readonly invoiceNo: string; readonly amount: number; readonly method: 'cash' | 'bank'; readonly ref: string; readonly at: number; readonly by: string; readonly kind: 'receipt' | 'reversal' }
 export interface Card { quoted?:number; kind: 'offer' | 'product' | 'store'; id: ID; sponsored: boolean }
 export interface Msg { visitRevision?:string; requestBudget?:number; requestPeople?:number; positions?: number[]; minimum?: number; id: ID; me: boolean; text: string; at: number; cards: Card[]; steps: string[]; chips: string[]; cost: number; failed?: boolean; cancelled?: boolean; source?: string; reported?: boolean; /** لا توصية مؤهلة: نعرض زر الدليل */ browse?: boolean; directoryCategory?: ID; /** نحتاج موقع الزائر لترتيب أدق */ needLoc?: boolean }
-export interface ChatCtx { results?: Card[]; focus?: number; people?: number; strict?: boolean; minPrice?: number; floor?: number; offersOnly?: boolean; q: string; catId: ID | null; budget: number }
+export interface ChatCtx { excluded?: string[]; results?: Card[]; focus?: number; people?: number; strict?: boolean; minPrice?: number; floor?: number; offersOnly?: boolean; q: string; catId: ID | null; budget: number }
 export interface Conversation { pinned?: boolean; memorySince?: number; id: ID; mallId: ID; visitorId: ID; at: number; catId: ID | null; qrId: ID | null; lang: 'ar' | 'en'; msgs: Msg[]; ctx?: ChatCtx | null; loc?: Loc | null }
 export interface Report { id: ID; mallId: ID; convId: ID; question: string; answer: string; note: string; status: 'open' | 'resolved'; at: number; correction: string }
 export interface Unanswered { id: ID; mallId: ID; q: string; count: number; status: 'open' | 'answered' | 'absent'; at: number }
@@ -74,14 +74,14 @@ export interface AiLog { id: ID; mallId: ID; at: number; model: string; inTok: n
 export interface Campaign { id: ID; mallId: ID; storeId: ID; offerId: ID; start: number; end: number; mod: 'pending' | 'approved' | 'rejected'; paused: boolean; reason: string; note: string; by: string; createdAt: number }
 export type CampaignState = 'pending' | 'rejected' | 'scheduled' | 'active' | 'paused' | 'expired';
 export interface Notice { id: ID; mallId: ID | null; to: 'admin' | 'platform' | ID; type: string; text: Txt; at: number; read: boolean; link: string }
-export type StatType = 'view' | 'ai' | 'visit' | 'claim' | 'redeem' | 'search' | 'scan' | 'ask' | 'miss' | 'term' | 'spon' | 'eligible' | 'selected';
+export type StatType = 'view' | 'ai' | 'visit' | 'claim' | 'redeem' | 'search' | 'scan' | 'ask' | 'miss' | 'term' | 'spon' | 'eligible' | 'selected' | 'planned';
 /** ملخص يومي، n عدد المرات */
 export interface Stat { d: string; mallId: ID; type: StatType; ref: ID; n: number }
 export interface Audit { id: ID; mallId: ID | null; by: string; role: Role; action: string; entity: string; entityId: ID; before: string; after: string; reason: string; at: number }
 export interface Ticket { id: ID; mallId: ID | null; storeId: ID | null; from: string; to: 'admin' | 'platform'; kind: 'support' | 'complaint' | 'upgrade' | 'renewal'; subject: string; body: string; status: 'open' | 'done'; at: number; replies: { by: string; text: string; at: number }[] }
 /** مكان الزائر: من مسح QR أو من اختياره، بلا GPS */
 export interface Loc { kind: 'qr' | 'entrance' | 'zone' | 'floor' | 'store'; id: ID }
-export interface VisitorState { savedRequest?: ChatCtx; id: ID; mallId: ID; favStores: ID[]; favProducts: ID[]; favOffers: ID[]; searchesClearedAt?: number; recent: { kind: 'store' | 'offer'; id: ID }[]; convId: ID | null; qrId: ID | null; loc: Loc | null; spent: number }
+export interface VisitorState { journey?: import("./visit").Visit; savedRequest?: ChatCtx; id: ID; mallId: ID; favStores: ID[]; favProducts: ID[]; favOffers: ID[]; searchesClearedAt?: number; recent: { kind: 'store' | 'offer'; id: ID }[]; convId: ID | null; qrId: ID | null; loc: Loc | null; spent: number }
 export interface SaasInvoice { id: ID; no: string; mallId: ID; amount: number; issued: number; due: number; paidAt: number | null; method: string; ref: string }
 export type Conn = 'untested' | 'ok' | 'failed' | 'unavailable';
 export interface Provider { id: ID; name: string; label: string; keyMask: string; conn: Conn; testedAt: number | null; enabled: boolean; simulate: 'ok' | 'failed' | 'unavailable' }

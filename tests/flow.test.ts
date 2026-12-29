@@ -1,3 +1,4 @@
+import './openHours';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DAY, balanceOf, budgetOf, can, couponState, invState, isPro, lifecycle, offerVisible, remaining, subOf, subState } from '../src/domain/rules';
 import { admin, auth, inboxOf, platform, queueOf, shop, system, visitor, visitorOf, DEMO_CODE } from '../src/data/services';

@@ -1,32 +1,34 @@
 import {defaultSpot,visitorSpot} from './selectors';
+import {floorIn,floors,preferences} from './intent';
 import {answer} from './assistant';
 import {constraints,describeCard,priceText,validPrice} from './request';
 import type {DB,Txt,VisitorState} from './types';
 import {norm,t,n} from '../i18n';
 
 export const labels = () => ({
-  food:t('أكل','Food'), pizza:t('بيتزا','Pizza'), cinema:t('سينما','Cinema'), coffee:t('قهوة','Coffee'), shoes:t('حذاء رياضي','Running shoes'),
+  food:t('أكل','Food'), burger:t('برجر','Burger'), pizza:t('بيتزا','Pizza'), cinema:t('سينما','Cinema'), coffee:t('قهوة','Coffee'), shoes:t('حذاء رياضي','Running shoes'),
   kids:t('أطفال','Kids'), perfume:t('عطر','Perfume'), deal:t('عروض اليوم','Today’s offers'),
   gift:t('هدية','Gift'), dessert:t('كنافة','Kunafa')
 });
 export type Stop = keyof ReturnType<typeof labels>;
 const patterns:Record<Stop,RegExp>={
   food:/غد|اكل|مطعم|غدا|غداء|عشا|food|lunch|dinner|meal/i,
-  pizza:/بيتزا|pizza/i, cinema:/سينما|cinema|movie/i, coffee:/قهو|coffee|كافيه/i, gift:/هدي|gift/i, shoes:/حذاء|احذي|shoe|sneaker/i,
+  burger:/برجر|برغر|بركر|burger/i, pizza:/بيتزا|بيتسا|بتزا|pizza/i, cinema:/سينما|cinema|movie/i, coffee:/قهو|coffee|كافيه/i, gift:/هدي|gift/i, shoes:/حذاء|احذي|shoe|sneaker/i,
   kids:/طفل|اطفال|اولاد|kids|children/i, perfume:/عطر|عطور|perfume|fragrance/i,
   deal:/عروض|تخفيض|offers|deals/i, dessert:/كنافه|حلوي|dessert|knafeh|kunafa/i,
 };
 export const stopKeys=Object.keys(patterns) as Stop[];
 export function parseVisit(text:string){
-  const q=norm(text),limits=constraints(q);
+  const {q,excluded}=preferences(text),limits=constraints(q);
   const matches=stopKeys.map(id=>({id,pos:q.search(patterns[id])})).filter(({pos})=>pos>=0 &&
     !/(?:بدون|بلا(?:ش)?|مش|ما بدي|غير|احذف|without|exclude|no|not|skip)\s+(?:ال|the )?$/.test(q.slice(0,pos))).sort((a,b)=>a.pos-b.pos);
-  const specific=matches.some(x=>x.id==='pizza')?matches.filter(x=>x.id!=='food'):matches;
-  return {stops:specific.slice(0,3).map(x=>x.id),more:specific.length>3,budget:String(limits.budget||''),people:limits.people??1};
+  const specific=matches.some(x=>x.id==='pizza'||x.id==='burger')?matches.filter(x=>x.id!=='food'):matches;
+  return {floor:floorIn(q),excluded,stops:specific.slice(0,3).map(x=>x.id),more:specific.length>3,budget:String(limits.budget||''),people:limits.people??1};
 }
 type Picked = {id:string;store:string;name:Txt;title:Txt;floor?:Txt;price:number;qty:number;product:string};
 type ByStop<T> = Partial<Record<Stop,T>>;
 export type Visit = {
+  floor?:number; excluded?:string[]; counted?:string[];
   stops:Stop[]; budget:string; people:number; choices:ByStop<string>; done:ByStop<Picked>;
   paid?:ByStop<number>; origin?:string; revision:string;
 };
@@ -40,11 +42,15 @@ export function project(db:DB,v:VisitorState,now:number,plan:Visit) {
       const queries:Stop[]=id==='gift'?['perfume','kids','dessert']:[id];
       for(const key of queries){
         // A fixed query language keeps a chosen stop stable across language switches.
-        const terms={food:'أكل',pizza:'بيتزا',cinema:'سينما',coffee:'قهوة',perfume:'عطر',kids:'أطفال',dessert:'كنافة',deal:'عروض اليوم',shoes:'حذاء رياضي',gift:'هدية'};
-        const group=['food','pizza','coffee'].includes(key)&&plan.people>1?' '+plan.people+' أشخاص':'';
-        const cards=answer(db,{mallId:v.mallId,lang:'ar',loc:v.loc,q:terms[key]+group+' الأرخص'},now).cards;
+        const terms={burger:'برجر',food:'أكل',pizza:'بيتزا',cinema:'سينما',coffee:'قهوة',perfume:'عطر',kids:'أطفال',dessert:'كنافة',deal:'عروض اليوم',shoes:'حذاء رياضي',gift:'هدية'};
+        const group=['food','pizza','burger','coffee'].includes(key)&&plan.people>1?' '+plan.people+' أشخاص':'';
+        const floor=floors.find(([level])=>level===plan.floor)?.[1][0]??'';
+        const exclusions=plan.excluded?.map(word=>'بدون '+word).join(' ')??'';
+        const visitorId=v.id.endsWith('.'+v.mallId)?v.id.slice(0,-(v.mallId.length+1)):v.id;
+        const q=[terms[key]+group,floor,exclusions,'الأرخص'].join(' ');
+        const cards=answer(db,{visitorId,mallId:v.mallId,lang:'ar',loc:v.loc,q},now).cards;
         for(const card of cards){
-          const x=describeCard(db,v.mallId,card,now);
+          const x=describeCard(db,v.mallId,card,now,visitorId);
           if(!x||x.price===undefined)continue;
           const qty=id==='coffee'?plan.people:1;
           // Don't multiply a single-use discount.
@@ -144,6 +150,11 @@ function stopIndex(q:string){
     r.test(label??'')||new RegExp('\\b'+['first','second','third'][i]+' stop\\b').test(q));
 }
 export function proposeEdit(q:string,plan:Visit){
+  if(/^(?:ضيف|اضف|زيد|add) /.test(q)&&/محط|stop|لخطتي|للزياره|to (?:the |my )?(?:plan|visit)/.test(q)){
+    const added=parseVisit(q).stops;
+    if(added.length!==1||plan.stops.includes(added[0])||plan.stops.length>=3)return [];
+    return [...plan.stops,added[0]];
+  }
   const instead=q.match(/^(?:خلص )?بلاش (.+?)(?:،|,| و?بدنا | و?بدي )(.+?) بدلها[.!؟ ]*$/);
   if(instead)q='بدل '+instead[1]+' ب'+instead[2];
   const remove=/^(?:احذف|شيل|الغي|تخطي|delete|remove|skip)\s/.test(q);

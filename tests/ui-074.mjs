@@ -73,7 +73,13 @@ await Promise.all([
    assert.match(await el('.trip-stop[data-current=true]').innerText(),/هدية/);
  }),
  check('completed quote survives expiry',async({p,el,plan,click})=>{
-   await el('#cq').waitFor();const end=await p.evaluate(()=>JSON.parse(localStorage['icon-ai.db']).offers.find(o=>o.id==='o3').end);
+   await el('#cq').waitFor();// Expire the promotion independently of the shop's closing time.
+   const end=await p.evaluate(()=>{
+     const db=JSON.parse(localStorage['icon-ai.db']),offer=db.offers.find(o=>o.id==='o3');
+     offer.end=new Date(offer.end).setHours(17,0,0,0);
+     localStorage['icon-ai.db']=JSON.stringify(db);
+     return offer.end;
+   });
    await p.clock.install({time:new Date(end-30000)});await p.reload();
    await plan('رتبلي زيارة قهوة وهدية بميزانية ١٠٠ شيكل');await click('.trip .agent-run');
    await el('.trip-stop select').first().selectOption('o3');await click('.trip-buttons button:last-child');
@@ -120,7 +126,10 @@ try{
  await tap('.route-step');await tap('.visit-arrive');
  await phone.waitForURL(/v-chat$/);
  assert.match(await target('.visit-resume').innerText(),/قهوة/);
- await send('خذني للمحطة الثانية');await phone.waitForURL(/v-way-/);
+ await send('خذني للمحطة الثانية');await phone.waitForURL(/v-tour-s05-route/);
+ await target('canvas[data-route],.tour-map').waitFor({timeout:25000});
+ await phone.getByRole('button',{name:'2D',exact:true}).tap();
+ await target('.tour-map').waitFor();
  await target('.visit-legs').waitFor();
  assert.match(await target('.visit-legs [aria-current=step]').innerText(),/قهوة/);
  await phone.goBack();await target('.visit-resume').waitFor();await phone.reload();
