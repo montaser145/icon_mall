@@ -1,3 +1,4 @@
+import { storageKey } from './source';
 import type { DB } from '../domain/types';
 import { DB_VERSION, upperFloors } from './seed';
 
@@ -8,7 +9,7 @@ export interface Repository {
   clear(): void;
   subscribe(cb: (db: DB) => void): () => void;
 }
-const KEY = 'icon-ai.db', REV = 'icon-ai.rev';
+const KEY = storageKey('db'), REV = storageKey('rev');
 
 export class LocalRepository implements Repository {
   private rev = '';
@@ -65,9 +66,9 @@ export class LocalRepository implements Repository {
     if (original !== this.recovery || localStorage.getItem(KEY) !== original) return false;
     localStorage.removeItem(KEY);
     localStorage.removeItem(REV);
-    localStorage.removeItem('icon-ai.device');
-    sessionStorage.removeItem('icon-ai.session');
-    sessionStorage.removeItem('icon-ai.nav');
+    localStorage.removeItem(storageKey('device'));
+    sessionStorage.removeItem(storageKey('session'));
+    sessionStorage.removeItem(storageKey('nav'));
     return true;
   }
 

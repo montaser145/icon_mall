@@ -1,8 +1,9 @@
+import { storageKey } from '../data/source';
 /** التنقل: يحفظ مكان التمرير والتصفية لكل صفحة، ويرجعها عند الرجوع، ولا يضيّع نموذجًا مفتوحًا */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 
-const on = typeof window !== 'undefined', KEY = 'icon-ai.nav';
+const on = typeof window !== 'undefined', KEY = storageKey('nav');
 interface Saved { trail: string[]; y: Record<string, number>; kept: Record<string, unknown>; drafts: Record<string, Record<string, unknown>> }
 const fresh = (): Saved => ({ trail: [], y: {}, kept: {}, drafts: {} });
 let st: Saved = fresh();

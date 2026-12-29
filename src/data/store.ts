@@ -1,3 +1,4 @@
+import { storageKey } from './source';
 import { useSyncExternalStore } from 'react';
 import { setLangValue, type Lang } from '../i18n';
 import type { DB, ID, User } from '../domain/types';
@@ -13,7 +14,7 @@ let db: DB = saved ?? seed();
 if (!saved && repository?.recovery == null) repository?.save(db);
 const read = (k: string, s: Storage) => { try { return JSON.parse(s.getItem(k) ?? '{}') as Partial<Session>; } catch { return {}; } };
 const initialSession = inBrowser
-  ? { ...read('icon-ai.device', localStorage), ...read('icon-ai.session', sessionStorage) }
+  ? { ...read(storageKey('device'), localStorage), ...read(storageKey('session'), sessionStorage) }
   : {};
 let session: Session = {
   userId: null, visitorId: `v${Math.random().toString(36).slice(2, 8)}`, mallId: 'm1', lang: 'ar', offline: false, slow: false, expired: false, next: '', demo: false, ro: null,
@@ -34,8 +35,8 @@ export const setSession = (p: Partial<Session>) => {
   session = { ...session, ...p };
   setLangValue(session.lang);
   try {
-    sessionStorage.setItem('icon-ai.session', JSON.stringify(session));
-    localStorage.setItem('icon-ai.device', JSON.stringify({ visitorId: session.visitorId, lang: session.lang, mallId: session.mallId, demo: session.demo }));
+    sessionStorage.setItem(storageKey('session'), JSON.stringify(session));
+    localStorage.setItem(storageKey('device'), JSON.stringify({ visitorId: session.visitorId, lang: session.lang, mallId: session.mallId, demo: session.demo }));
   } catch { /* لا يلزم */ }
   emit();
 };
