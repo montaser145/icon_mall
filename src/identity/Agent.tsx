@@ -1,3 +1,4 @@
+import { AddStop, type Journey } from './Journey';
 import { useState, useEffect, useRef } from 'react';
 import { getLang, t } from '../i18n';
 import { MemoryPanel, type Memory, type Review } from './AgentMemory';
@@ -5,6 +6,7 @@ import { api, ApiFault, errorText } from './api';
 import './agent.css';
 type Card = {
   name: string;
+  itemId?: string;
   storeId?: string;
   floor?: string;
   unit?: number;
@@ -20,6 +22,7 @@ type Card = {
 };
 type Answer = {
   memory: Memory;
+  suggestion?: { total: number; missing: string[]; overflow: boolean };
   message: string;
   cards: Card[];
   currency: string;
@@ -67,7 +70,7 @@ async function stream(base: string, request: Request, signal: AbortSignal, progr
     await reader.cancel();
   }
 }
-export default function Agent({ base, expired }: { base: string; expired: () => void }) {
+export default function Agent({ base, expired, j }: { j: Journey; base: string; expired: () => void }) {
   const [input, edit] = useState(''),
     [consent, allow] = useState(false),
     [memory, update] = useState<Memory>(),
@@ -91,6 +94,7 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
   }
   const field = useRef<HTMLInputElement>(null);
   const prompts = [
+    t('رتبلي زيارة قهوة وهدية بميزانية ١٥٠ شيكل', 'Plan a visit for coffee and a gift under 150'),
     t('شو في عروض اليوم؟', 'Today’s offers'),
     t('وين أقرب قهوة؟', 'Nearest coffee'),
     t('وين المصعد؟', 'Find a lift'),
@@ -196,6 +200,20 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
       document.removeEventListener('visibilitychange', resume);
     };
   }, [base, expired, work, lang]);
+  const items = (cards: Card[]) =>
+    cards.flatMap((c) =>
+      c.storeId && c.itemId && active
+        ? [
+            {
+              source: 'assistant' as const,
+              storeId: c.storeId,
+              itemId: c.itemId,
+              conversation: active.id,
+              revision: active.revision,
+            },
+          ]
+        : [],
+    );
   const from = data?.from ? 'from=' + data.from : '';
   return (
     <section className="agent-live">
@@ -269,6 +287,36 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
             </small>
           )}
           <h2 role="status">{data.message}</h2>
+          {data.suggestion && (
+            <div className="ag-memory">
+              {data.suggestion.overflow && (
+                <small>
+                  {t(
+                    'الخطة تسع ثلاث محطات. راجعت أول ثلاثة طلبات.',
+                    'Plans hold three stops. Only the first three were checked.',
+                  )}
+                </small>
+              )}
+              {!!data.suggestion.missing.length && (
+                <small>
+                  {t('لم تتوفر ضمن الشروط', 'Could not include')} · {data.suggestion.missing.join('، ')}
+                </small>
+              )}
+              {!!data.cards.length && (
+                <>
+                  <b>
+                    {t('التكلفة المتوقعة', 'Estimated cost')}{' '}
+                    <bdi dir="ltr">
+                      {(data.suggestion.total / 100).toFixed(2)} {data.currency}
+                    </bdi>
+                  </b>
+                  {data.cards.length > 1 && (
+                    <AddStop j={j} add={items(data.cards)} budget={active?.current?.maxMinor} />
+                  )}
+                </>
+              )}
+            </div>
+          )}
           {data.cards.map((c, i) => (
             <article key={i}>
               <div className="ag-heading">
@@ -292,6 +340,7 @@ export default function Agent({ base, expired }: { base: string; expired: () => 
               )}
               {c.way && <small dir="auto">{c.way}</small>}
               <div className="ag-chips">
+                {c.itemId && <AddStop j={j} add={items([c])} budget={active?.current?.maxMinor} />}
                 {(c.mapped || c.place) && (
                   <a
                     className="geo-chip"

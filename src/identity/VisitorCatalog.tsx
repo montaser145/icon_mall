@@ -1,3 +1,4 @@
+import { AddStop, type Journey } from './Journey';
 import { useState, useEffect } from 'react';
 import { api, ApiFault, errorText } from './api';
 import { n, t } from '../i18n';
@@ -14,9 +15,11 @@ type Page = {
 export default function VisitorCatalog({
   base,
   storeId,
+  j,
   expired,
 }: {
   base: string;
+  j: Journey;
   storeId: string;
   expired: () => void;
 }) {
@@ -138,6 +141,9 @@ export default function VisitorCatalog({
                   <b dir="auto">{n(i.storeName)}</b>
                 </div>
                 <Details data={i.data} zone={page.timezone} />
+                {i.kind !== 'profile' && (
+                  <AddStop j={j} add={[{ source: 'catalog', storeId: i.storeId, itemId: i.id }]} />
+                )}
                 <a href={'#v-map/' + i.storeId} className="btn main">
                   {t('موقع المحل', 'Store location')}
                 </a>

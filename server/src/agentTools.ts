@@ -1,14 +1,14 @@
 import { allowed, type Selection } from './agentContext.ts';
 import { sql } from 'drizzle-orm';
 import type { Tx } from './db.ts';
-import { anchor, distances, edition, entries, meta } from './directory.ts';
+import { position, distances, edition, entries, meta } from './directory.ts';
 import { catalogClock } from './catalog.ts';
 import { policy, type Options } from './agentSettings.ts';
 import type { Intent, Mode } from './agentProvider.ts';
 
 type Label = { ar: string; en: string };
 type Store = Awaited<ReturnType<typeof entries>>[number];
-type Item = {
+export type Item = {
   id: string;
   store_id: string;
   kind: 'offer' | 'product';
@@ -98,7 +98,7 @@ function parse(message: string, stores: Store[], settings: Options) {
   const near = /اقرب|قريب|closest|nearest|\bnear\b/.test(q);
   const amount =
     raw.match(
-      /(?:اقل من|أقل من|تحت|لحد|بحدود|ميزانيتي|بسعر|under|less than|budget|up to)\s*(\d+(?:\.\d{1,2})?)/i,
+      /(?:اقل من|أقل من|تحت|لحد|بحدود|ميزانيتي|ميزانية|ميزانيه|بسعر|under|less than|budget|up to)\s*(\d+(?:\.\d{1,2})?)/i,
     )?.[1] ?? raw.match(/(\d+(?:\.\d{1,2})?)\s*(?:شيكل|₪|ils|nis)/i)?.[1];
   const group = /(?:^| )(?:ل?شخصين|لاثنين|two (?:people|persons))($| )/.test(q)
     ? '2'
@@ -168,6 +168,42 @@ function parse(message: string, stores: Store[], settings: Options) {
       .filter(Boolean),
     limit: Math.max(1, Math.min(limit, 3)),
   };
+  const visit = raw.match(
+    /(?:رتب(?:لي| لي)?|خطط(?:لي| لي)?|خطة|خطه|بدي)?\s*(?:زيارة|زياره|جولة|جوله|مسار زيارة|(?:plan|organize)(?: my| a)? (?:visit|trip|tour))\s*/i,
+  );
+  if (visit && tool !== 'knowledge' && !explicit) {
+    const list = raw
+      .slice(visit.index! + visit[0].length)
+      .split(/بدون|ما بدي|بلا |without |except |excluding /i)[0];
+    const topics = list
+      .split(/[,،+&]|\band\b|\s+و(?!رد(?:\s|$))| ثم | بعدين /i)
+      .map((x) =>
+        words(x)
+          .filter(
+            (w) =>
+              ![
+                'بنفس',
+                'نفس',
+                'بميزانيه',
+                'same',
+                'with',
+                'لشخصين',
+                'لثلاثه',
+                'two',
+                'three',
+                'تشمل',
+                'بسقف',
+                'و',
+              ].includes(w) && w !== named,
+          )
+          .join(' ')
+          .slice(0, 60),
+      )
+      .filter(Boolean);
+    call.plan = { topics: topics.slice(0, 3), overflow: topics.length > 3 };
+    call.query = call.plan.topics.join(' · ');
+    call.tool = 'recommend';
+  }
   return call;
 }
 export async function classify(tx: Tx, text: string) {
@@ -176,7 +212,7 @@ export async function classify(tx: Tx, text: string) {
   return { call, enabled };
 }
 
-function open(h: Options['hours'], day: number, minute: number) {
+export function open(h: Options['hours'], day: number, minute: number) {
   const { days, opens, closes } = h;
   if (opens < closes) return days.includes(day) && minute >= opens && minute < closes;
   return (minute >= opens && days.includes(day)) || (minute < closes && days.includes((day + 6) % 7));
@@ -269,7 +305,7 @@ export async function answer(
     resolved: {
       ...call,
       query:
-        call.tool === 'recommend'
+        call.tool === 'recommend' && !call.plan
           ? terms.join(' ')
           : call.tool === 'knowledge'
             ? (faq?.question ?? '')
@@ -299,6 +335,8 @@ export async function answer(
       [],
       'clarify',
     );
+  if (call.people !== null && (call.people < 1 || call.people > 100))
+    return result(t('حدّد عدد الأشخاص بين ١ و١٠٠.', 'Choose a group size between 1 and 100.'), [], 'clarify');
   if (selection?.ambiguous)
     return result(
       t(
@@ -338,7 +376,7 @@ export async function answer(
     ? origins.length === 1
       ? origins[0].nodeId
       : places.find((f) => names(f.name).includes(norm(call.anchor)))?.id
-    : (await anchor(tx, session))?.nodeId;
+    : (await position(tx, session, map, stores))?.nodeId;
   if (call.near && !source)
     return result(
       t(
@@ -396,7 +434,8 @@ export async function answer(
   if (call.offersOnly && literal.length && !terms.length) return browse();
   const rows = (await tx.execute<Item>(sql`select * from agent_inventory()`)).rows;
   const seen = new Set<string>();
-  const candidates: { card: Card; distance: number; cost: number; rank: number }[] = [];
+  const topics = call.plan?.topics ?? [];
+  const candidates: { matches: string[]; card: Card; distance: number; cost: number; rank: number }[] = [];
   for (const row of rows) {
     const s = stores.find((s) => s.id === row.store_id),
       d = row.data;
@@ -406,7 +445,9 @@ export async function answer(
     const schedule = p.settings.exceptions.find((e) => e.storeId === s.id)?.hours ?? p.settings.hours;
     if (!open(schedule, clock.day, clock.minute)) continue;
     const tags = [...names(d.name), ...(d.keywords ?? []), ...names(cat(d.catId) ?? { ar: '', en: '' })];
-    if (!match(terms, ...tags, ...names(s.name), ...names(cat(s.categoryId) ?? { ar: '', en: '' }))) continue;
+    const attributes = [...tags, ...names(s.name), ...names(cat(s.categoryId) ?? { ar: '', en: '' })];
+    const matches = topics.filter((topic) => match(words(topic), ...attributes));
+    if (topics.length ? !matches.length : !match(terms, ...attributes)) continue;
     if (call.exclude.some((e) => words(e).length && match(words(e), ...tags, ...names(s.name)))) continue;
     if (call.people && !d.serves) continue;
     const quantity = call.people ? Math.ceil(call.people / d.serves!) : 1;
@@ -419,6 +460,7 @@ export async function answer(
     const cost = d.priceMinor * quantity;
     if (call.maxMinor !== null && cost > call.maxMinor) continue;
     candidates.push({
+      matches,
       card: {
         ...links(s),
         kind: row.kind,
@@ -433,6 +475,42 @@ export async function answer(
       cost,
       rank: row.kind === 'offer' ? 0 : 1,
     });
+  }
+  if (call.plan && topics.length) {
+    // With three distinct stores at most, a fourth choice can never improve a cheapest feasible plan.
+    const options = topics.map((topic) => {
+      const unique = new Set<string>();
+      return candidates
+        .filter((c) => c.matches.includes(topic))
+        .sort((a, b) => a.cost - b.cost || a.distance - b.distance || a.rank - b.rank)
+        .filter((c) => !unique.has(c.card.storeId!) && unique.add(c.card.storeId!))
+        .slice(0, 3);
+    });
+    let best: { cards: Card[]; missing: string[]; total: number } = { cards: [], missing: topics, total: 0 };
+    function allocate(index: number, cards: Card[], missing: string[], total: number) {
+      if (index === topics.length) {
+        if (cards.length > best.cards.length || (cards.length === best.cards.length && total < best.total))
+          best = { cards, missing, total };
+        return;
+      }
+      for (const option of options[index]) {
+        if (
+          cards.some((c) => c.storeId === option.card.storeId) ||
+          total + option.cost > (call.maxMinor ?? Infinity)
+        )
+          continue;
+        allocate(index + 1, [...cards, option.card], missing, total + option.cost);
+      }
+      allocate(index + 1, cards, [...missing, topics[index]], total);
+    }
+    allocate(0, [], [], 0);
+    const msg = best.cards.length
+      ? t('خطة زيارة مقترحة', 'Suggested visit')
+      : t('ما لقيت محطات متاحة ضمن طلبك.', 'No stops match your request.');
+    return {
+      ...result(msg, best.cards, best.cards.length ? undefined : 'browse-directory'),
+      suggestion: { total: best.total, missing: best.missing, overflow: call.plan.overflow },
+    };
   }
   const cards = candidates
     .sort(

@@ -1,3 +1,4 @@
+import { journey, directions } from './journey.ts';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
@@ -54,6 +55,35 @@ export function agentRoutes(
       return work(tx, visit);
     });
   }
+  app.route({
+    method: ['GET', 'POST'],
+    url: '/v1/visitor/:mallId/journey',
+    config: { rateLimit: { max: 120, timeWindow: 60000 } },
+    handler: async (r) => {
+      const post = r.method === 'POST';
+      requireAccess(!post || !!r.body, 422);
+      z.strictObject({}).parse(r.query);
+      return {
+        ok: true,
+        requestId: r.id,
+        data: await authorized(r, (tx, v) =>
+          journey(tx, v, post ? r.body : undefined, post ? nonceOf(r) : undefined),
+        ),
+      };
+    },
+  });
+  app.get(
+    '/v1/visitor/:mallId/journey/route',
+    { config: { rateLimit: { max: 90, timeWindow: 60000 } } },
+    async (r) => {
+      const q = directions.parse(r.query);
+      return {
+        ok: true,
+        requestId: r.id,
+        data: await authorized(r, (tx, v) => journey(tx, v, undefined, undefined, q)),
+      };
+    },
+  );
   app.route({
     method: ['GET', 'POST'],
     url: '/v1/visitor/:mallId/memory',

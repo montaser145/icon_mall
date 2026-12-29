@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 8);
+  assert.equal(await migrate(owner, name), 9);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -1539,6 +1539,272 @@ test('P7 session-only preferences disappear on logout and concurrent edits canno
   await c.request(guest(a) + '/session', {});
   assert.equal((await memory()).memory.saved, null);
   assert.deepEqual((await memory()).memory.threads, []);
+});
+
+async function p8() {
+  const me = await guest7(),
+    url = guest(a) + '/journey';
+  const call = (cmd?: object, status = 200, headers = {}) => me.c.request(url, cmd, status, headers);
+  const scanned = await me.c.request(guest(a) + '/session', { zone: 'floor-0-gate-a' });
+  const items = (await me.c.request(guest(a) + '/directory?limit=100')).directory as {
+    id: string;
+    nodeId: string;
+    floorId: string;
+  }[];
+  const places = items
+    .filter((s) => s.id !== store && s.nodeId)
+    .sort(
+      (x, y) =>
+        Number(x.floorId === scanned.location.floorId) - Number(y.floorId === scanned.location.floorId),
+    )
+    .slice(0, 3)
+    .map((s) => ({ source: 'directory', storeId: s.id }));
+  const draft = { op: 'prepare', add: places, revision: null, budget: 4000 };
+  return { ...me, url, call, places, draft };
+}
+test('P8 assisted multi-stop plans use verified products, show partial coverage, respect prior budget and cannot act by text', async () => {
+  const { send, call, memory } = await p8();
+  const n = generations.length;
+  const r = await send('رتبلي زيارة قهوة وبيتزا وعطر وهدية بميزانية ٤٠ شيكل', undefined, 200, true);
+  assert.equal(generations.length, n);
+  assert.equal(r.cards.length, 1);
+  assert.equal(r.suggestion.overflow, true);
+  assert.equal(r.suggestion.missing.length, 2);
+  assert.equal(r.suggestion.total, r.cards[0].priceMinor);
+  assert.equal(r.memory.active.current.maxMinor, 4000);
+  assert.equal((await call()).plan, null);
+  const add = {
+    storeId: r.cards[0].storeId,
+    itemId: r.cards[0].itemId,
+    source: 'assistant',
+    conversation: r.conversationId,
+    revision: r.memory.active.revision,
+  };
+  const review = await call({ op: 'prepare', revision: null, add: [add], budget: 4000 });
+  assert.equal((await memory()).result.suggestion.total, r.suggestion.total);
+  const low = await send('لا قصدي ١٠', r.memory.active);
+  assert.equal(low.cards.length, 0);
+  await call({ op: 'confirm', proof: review.proof }, 409);
+  await call({ op: 'prepare', revision: null, add: [add], budget: 4000 }, 409);
+  const same = await send('رتبلي زيارة قهوة بنفس الميزانية', low.memory.active);
+  assert.equal(same.memory.active.current.maxMinor, 1000);
+  assert.equal(same.cards.length, 0);
+});
+test('P8 review, proof scope and expiration, RLS, strict payload and idempotent retry', async () => {
+  const { call, draft, places, c } = await p8(),
+    other = await p8();
+  assert.equal(places.length, 3);
+  await call({ ...draft, add: [...places, places[0]] }, 422);
+  await call({ ...draft, add: [places[0], places[0]] }, 422);
+  await call({ ...draft, add: [{ ...places[0], priceMinor: 0 }] }, 422);
+  await call({ ...draft, add: [{ source: 'directory', storeId: randomUUID() }] }, 409);
+  const stale = await call(draft);
+  await owner.query("update journey_proposal set expires_at=now()-interval '1 second' where id=$1", [
+    stale.proof,
+  ]);
+  await call({ op: 'confirm', proof: stale.proof }, 409);
+  const { proof, review } = await call(draft);
+  assert.equal(review.incomplete, true);
+  assert.equal((await call()).plan, null);
+  const confirm = { op: 'confirm', proof };
+  await other.call(confirm, 409);
+  await c.request(guest(b) + '/session', {});
+  await c.request(guest(b) + '/journey', confirm, 409);
+  const key = { 'idempotency-key': randomUUID() };
+  const { plan } = await call(confirm, 200, key);
+  assert.deepEqual((await call(confirm, 200, key)).plan, plan);
+  await call(confirm, 409);
+  await call({ op: 'finish', revision: plan.revision }, 409, key);
+  assert.equal((await other.call()).plan, null);
+  assert.equal((await c.request(guest(b) + '/journey')).plan, null);
+  assert.equal((await pool.query('select * from journey_stop')).rowCount, 0);
+});
+test('P8 QR route across floors, map revision, next-only explicit arrival, concurrent edits, spend, reorder and finish', async () => {
+  const { call, draft, url, c, places } = await p8();
+  const { proof } = await call(draft);
+  const start = await call({ op: 'confirm', proof });
+  const [first, second, third] = start.plan.stops;
+  const revision = start.plan.revision;
+  const params = new URLSearchParams({
+    stopId: first.id,
+    revision,
+    from: start.origin,
+    mode: 'lift',
+    version: start.version,
+    mapRevision: start.mapRevision,
+  });
+  const legs = (await c.request(url + '/route?' + params)).legs;
+  assert.equal(legs[0].transfer, 'lift');
+  assert.equal(legs.at(-1).floorId, first.quote.floorId);
+  params.set('mapRevision', String(start.mapRevision - 1));
+  await c.request(url + '/route?' + params, undefined, 409);
+  await call({ op: 'arrive', revision, stopId: second.id }, 409);
+  await call({ op: 'spend', revision, stopId: first.id, paidMinor: 150 }, 409);
+  await call({ op: 'reorder', revision, stopIds: [second.id, second.id, third.id] }, 422);
+  const results = await Promise.allSettled(
+    [1, 2].map(() => call({ op: 'arrive', revision, stopId: first.id })),
+  );
+  assert.equal(results.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.match(String(results.find((x) => x.status === 'rejected')?.reason), /409/);
+  const arrived = await call();
+  assert.equal(arrived.origin, first.quote.nodeId);
+  const { location } = await c.request(guest(a) + '/directory');
+  assert.equal(location.arrival, true);
+  assert.equal(location.nodeId, first.quote.nodeId);
+  assert.ok(first.quote.floorName.ar);
+  const scan = await c.request(guest(a) + '/session', { zone: 'floor-0-gate-a' });
+  assert.equal((await call()).origin, scan.location.nodeId);
+  assert.equal(arrived.plan.stops[0].state, 'done');
+  let p = (await call({ op: 'spend', stopId: first.id, paidMinor: 1125, revision: arrived.plan.revision }))
+    .plan;
+  assert.equal(p.remaining, 2875);
+  p = (await call({ op: 'reorder', revision: p.revision, stopIds: [third.id, second.id] })).plan;
+  assert.equal(p.stops[1].storeId, places[2].storeId);
+  p = (await call({ op: 'skip', revision: p.revision, stopId: third.id })).plan;
+  assert.equal(p.stops[1].state, 'skipped');
+  p = (await call({ op: 'remove', revision: p.revision, stopId: second.id })).plan;
+  await call({ op: 'remove', revision: p.revision, stopId: first.id }, 409);
+  assert.equal((await call({ op: 'finish', revision: p.revision })).plan, null);
+  assert.equal((await call()).plan, null);
+});
+test('P8 live offer gates, exact confirmation, changed quote review and immutable completed price', async () => {
+  const { call, send } = await p8();
+  const r = await send('coffee');
+  const card = r.cards[0];
+  const add = [
+    {
+      storeId: card.storeId,
+      itemId: card.itemId,
+      source: 'assistant',
+      conversation: r.conversationId,
+      revision: r.memory.active.revision,
+    },
+  ];
+  const proposal = { op: 'prepare', add, revision: null, budget: 5000 };
+  await call({ ...proposal, budget: 1 }, 422);
+  const old = await call(proposal);
+  const grant = async (state: string) =>
+    owner.query('update catalog_grant set state=$1 where id=$2', [state, termId]);
+  const price = async (value: number) =>
+    owner.query(
+      "update catalog_item set candidate=jsonb_set(candidate,'{priceMinor}',to_jsonb($1::int)), approved=jsonb_set(approved,'{priceMinor}',to_jsonb($1::int)) where id=$2",
+      [value, card.itemId],
+    );
+  try {
+    await grant('suspended');
+    await call({ op: 'confirm', proof: old.proof }, 409);
+    await grant('active');
+    const ticket = await call(proposal);
+    const { plan } = await call({ op: 'confirm', proof: ticket.proof });
+    await grant('suspended');
+    assert.equal((await call()).plan.stops[0].quote, null);
+    await grant('active');
+    await price(3210);
+    const arrive = { op: 'arrive', revision: plan.revision, stopId: plan.stops[0].id };
+    const now = (await call()).plan;
+    assert.equal(now.total, 3210);
+    assert.equal(now.stops[0].situation, 'changed');
+    await call(arrive, 409);
+    const reviewed = await call({ ...proposal, add: [], revision: plan.revision });
+    const updated = await call({ op: 'confirm', proof: reviewed.proof });
+    await call({ ...arrive, revision: updated.plan.revision });
+    await price(1300);
+    await grant('suspended');
+    assert.equal((await call()).plan.stops[0].quote.priceMinor, 3210);
+  } finally {
+    await price(card.priceMinor);
+    await grant('active');
+  }
+});
+test('P8 active journey outlives chat and session but location does not, cleanup expires at mall midnight', async () => {
+  const { call, draft, c, send, visit, prepare, memory } = await p8();
+  const r = await send('coffee');
+  const { proof } = await call(draft);
+  const result = await call({ op: 'confirm', proof });
+  const forget = await prepare('forget', r.memory.active);
+  await memory({ op: 'confirm', proof: forget.proof });
+  assert.equal((await call()).plan.revision, result.plan.revision);
+  await c.request(guest(a) + '/session', undefined, 200, {}, 'DELETE');
+  await c.request(guest(a) + '/session', {});
+  const resumed = await call();
+  assert.equal(resumed.origin, null);
+  assert.equal(resumed.plan.revision, result.plan.revision);
+  const expiry = await owner.query(
+    "select (expires_at at time zone timezone)::time='00:00'::time ok from journey j join mall m on m.id=j.mall_id where visitor_id=$1",
+    [visit.visitorId],
+  );
+  assert.ok(expiry.rows[0].ok);
+  await owner.query("update journey set expires_at=now()-interval '1 second' where visitor_id=$1", [
+    visit.visitorId,
+  ]);
+  assert.equal((await call()).plan, null);
+  await pool.query('select purge_journeys()');
+  assert.equal(
+    (await owner.query('select * from journey_stop where visitor_id=$1', [visit.visitorId])).rowCount,
+    0,
+  );
+});
+
+test('P8 allocates distinct stops within one shared budget, rechecks stock and preserves completed spend', async () => {
+  const { call, send } = await p8();
+  const ids = (
+    await owner.query(
+      `select distinct l.store_id from listing l join occupancy o using(mall_id,store_id)
+  join store s on s.mall_id=l.mall_id and s.id=l.store_id
+  where l.mall_id=$1 and s.active and l.listed and o.ended_at is null and not exists
+    (select from catalog_grant g where g.mall_id=l.mall_id and g.store_id=l.store_id)
+  order by l.store_id limit 3`,
+      [a],
+    )
+  ).rows.map((r) => r.store_id);
+  assert.equal(ids.length, 3);
+  for (const id of ids)
+    await owner.query(
+      `insert into catalog_grant(mall_id,store_id,features,starts_at,ends_at,id)
+  values($1,$2,array['product','ai'],now()-interval '1 minute',now()+interval '1 hour',$2)`,
+      [a, id],
+    );
+  async function addItem(index: number, ar: string, en: string, priceMinor: number) {
+    await owner.query(
+      `insert into catalog_item(mall_id,store_id,kind,state,candidate,approved,units)
+     values($1,$2,'product','approved',$3,$3,1)`,
+      [a, ids[index], { name: { ar, en }, priceMinor }],
+    );
+  }
+  await addItem(0, 'قلم', 'Pen', 200);
+  await addItem(0, 'دفتر', 'Notebook', 1000);
+  await addItem(1, 'قلم', 'Pen', 500);
+  await addItem(2, 'وشاح', 'Scarf', 1700);
+  const r = await send('Plan a visit for pen and notebook and scarf with a budget of 32 ILS');
+  assert.equal(r.suggestion.total, 3200);
+  assert.deepEqual(r.suggestion.missing, []);
+  assert.deepEqual(
+    r.cards.map((x: { storeId: string }) => x.storeId),
+    [ids[1], ids[0], ids[2]],
+  );
+  const add = r.cards.map(({ storeId, itemId }: { storeId: string; itemId: string }) => ({
+    storeId,
+    itemId,
+    source: 'assistant',
+    conversation: r.conversationId,
+    revision: r.memory.active.revision,
+  }));
+  const request = { op: 'prepare', add, budget: 3200, revision: null };
+  await call({ ...request, budget: 3199 }, 422);
+  const { proof } = await call(request);
+  const { plan } = await call({ op: 'confirm', proof });
+  const stopId = plan.stops[0].id;
+  const arrived = await call({ op: 'arrive', stopId, revision: plan.revision });
+  const spent = await call({ op: 'spend', stopId, revision: arrived.plan.revision, paidMinor: 550 });
+  assert.equal(spent.plan.over, true);
+  assert.equal(spent.plan.remaining, 2650);
+  await owner.query("update catalog_item set stock='out', units=0 where id=$1", [add[1].itemId]);
+  const blocked = (await call()).plan;
+  assert.equal(blocked.stops[1].situation, 'unavailable');
+  assert.equal(blocked.stops[1].quote, null);
+  assert.equal(blocked.stops[0].paidMinor, 550);
+  assert.equal(blocked.incomplete, true);
+  await call({ op: 'arrive', revision: blocked.revision, stopId: blocked.stops[1].id }, 409);
 });
 
 test('migration runner refuses changed history or a privileged runtime login', async () => {

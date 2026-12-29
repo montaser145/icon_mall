@@ -53,6 +53,11 @@ const ordinals = [
   /(?:^| )(?:الثالث[ه]?|التالت[ه]?|ثالث واحد|third|3rd)(?: |$)/,
 ];
 export function continuation(text: string, local: Intent, prev: Working | null): Selection | undefined {
+  if (local.plan) {
+    if (/نفس الميزاني|same budget/i.test(text) && local.maxMinor === null)
+      local.maxMinor = prev?.call.maxMinor ?? null;
+    return { call: local, skip: [] };
+  }
   if (!prev || local.tool !== 'recommend' || local.anchor) return;
   const last = prev.call;
 

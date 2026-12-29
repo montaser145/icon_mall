@@ -22,7 +22,7 @@ try {
   const app = await buildApp(pool, config, undefined, provider);
   const purge = () =>
     pool
-      .query('SELECT purge_agent_memory()')
+      .query('SELECT purge_agent_memory(),purge_journeys()')
       .catch(() => console.error('Assistant retention cleanup failed'));
   await purge();
   const cleanup = setInterval(purge, 60000);

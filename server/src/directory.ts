@@ -35,7 +35,9 @@ export async function anchor(tx: Tx, session: string, zone?: string) {
   where q.enabled and n.active and n.kind<>'unit' and ${zone === undefined ? sql`q.id=(select qr_id from guest_session where id=${session})` : sql`q.slug=${zone}`}`);
   if (zone !== undefined) {
     requireAccess(point, 404);
-    await tx.execute(sql`update guest_session set qr_id=${point.id} where id=${session}`);
+    await tx.execute(
+      sql`update guest_session set arrived_node=null,arrived_map=null,arrived_revision=null,qr_id=${point.id} where id=${session}`,
+    );
   }
   return point ?? null;
 }
@@ -56,6 +58,7 @@ type Entry = {
   way: Label;
   categoryId: string | null;
   floorId: string;
+  floorName: Label;
   unit: number;
   unitId: string;
   shapeId: string | null;
@@ -65,7 +68,7 @@ type Entry = {
 };
 export async function entries(tx: Tx, map: string, admin = false) {
   return (
-    await tx.execute<Entry>(sql`select l.store_id as id,l.name,l.way,l.category_id as "categoryId",u.floor_id as "floorId",u.number as unit,
+    await tx.execute<Entry>(sql`select l.store_id as id,l.name,l.way,f.name as "floorName",l.category_id as "categoryId",u.floor_id as "floorId",u.number as unit,
  u.id as "unitId",s.shape_id as "shapeId",s.accuracy,n.id as "nodeId",l.listed
  from listing l join store t on (t.mall_id,t.id)=(l.mall_id,l.store_id) and t.active
  join occupancy o on (o.mall_id,o.store_id)=(l.mall_id,l.store_id)
@@ -76,6 +79,21 @@ export async function entries(tx: Tx, map: string, admin = false) {
  where o.ended_at is null and (l.listed or ${admin})
  order by f.level,u.number,l.store_id`)
   ).rows;
+}
+export async function position(
+  tx: Tx,
+  session: string,
+  map: { id: string; revision: number },
+  stores: Entry[],
+) {
+  const {
+    rows: [last],
+  } = await tx.execute<{ node: string }>(sql`select arrived_node as node from guest_session
+ where id=${session} and arrived_map=${map.id} and arrived_revision=${map.revision} and arrived_node is not null`);
+  const store = last && stores.find((s) => s.nodeId === last.node && s.shapeId);
+  return store
+    ? { nodeId: last.node, name: store.name, floorId: store.floorId, arrival: true }
+    : anchor(tx, session);
 }
 export async function meta(tx: Tx, map: string) {
   const floors = (await tx.execute(sql`select id,level,name from mall_floor order by level`)).rows;
@@ -136,7 +154,7 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
           accuracy,
         })),
     },
-    location: await anchor(tx, session),
+    location: await position(tx, session, map, all),
   };
 }
 

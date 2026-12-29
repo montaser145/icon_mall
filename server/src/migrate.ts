@@ -68,6 +68,10 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT DELETE ON agent_preference TO ${role};
       GRANT UPDATE(active_thread) ON guest_session TO ${role};
       GRANT EXECUTE ON FUNCTION purge_agent_memory() TO ${role};
+      GRANT SELECT,INSERT,DELETE ON journey,journey_stop,journey_proposal TO ${role};
+      GRANT SELECT,INSERT ON journey_receipt TO ${role};
+      GRANT UPDATE(arrived_node,arrived_map,arrived_revision) ON guest_session TO ${role};
+      GRANT EXECUTE ON FUNCTION purge_journeys() TO ${role};
       GRANT SELECT, INSERT, UPDATE(decision) ON agent_turn TO ${role};
       GRANT SELECT ON agent_attempt,agent_meter,agent_alert TO ${role};
       GRANT SELECT,INSERT ON catalog_event,catalog_item TO ${role};

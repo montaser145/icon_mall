@@ -1,3 +1,4 @@
+import { useJourney, JourneyPage, VisitLink, AddStop, type Journey } from './Journey';
 import { lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { n, t, getLang } from '../i18n';
 import { Logo } from '../ui/art';
@@ -99,6 +100,8 @@ function Plan({
 }
 
 function MapScreen({
+  j,
+  stopId,
   data,
   base,
   id,
@@ -108,6 +111,8 @@ function MapScreen({
   manual,
   setManual,
 }: {
+  j: Journey;
+  stopId: string | null;
   manual: string;
   setManual: (id: string) => void;
   initialFloor: string | null;
@@ -121,10 +126,13 @@ function MapScreen({
   const selected = map.occupancy.find((s) => s.id === id);
   const [flat, flatMode] = useState(false),
     [failed, fail] = useState(false);
+  const next = stopId ? j.next : undefined;
   const origin =
     places.some((p) => p.id === manual) || map.occupancy.some((o) => o.nodeId === manual)
       ? manual
-      : (anchor?.nodeId ?? '');
+      : stopId
+        ? (j.data?.origin ?? '')
+        : (anchor?.nodeId ?? '');
   const [target, to] = useState(selected?.nodeId ?? places.find((p) => p.id === initialPlace)?.id ?? '');
   const [step, setStep] = useState(0);
   const [lift, accessible] = useState(true);
@@ -183,7 +191,13 @@ function MapScreen({
         version: map.id,
         revision: String(map.revision),
       });
-      const result = await api<{ legs: Leg[] }>(base + '/route?' + query);
+      if (stopId) {
+        query.delete('to');
+        query.set('stopId', stopId);
+        query.set('mapRevision', String(map.revision));
+        query.set('revision', j.active!.revision!);
+      }
+      const result = await api<{ legs: Leg[] }>(base + (stopId ? '/journey/route?' : '/route?') + query);
       // Stay in the lift on intermediate floors. Keep a separate leg for every actual walk.
       set(
         result.legs.filter(
@@ -193,7 +207,10 @@ function MapScreen({
       );
       setStep(0);
     } catch (e) {
-      if (e instanceof ApiFault && e.status === 409) refresh();
+      if (e instanceof ApiFault && e.status === 409) {
+        refresh();
+        void j.refresh();
+      }
       warn(
         e instanceof ApiFault && e.status === 404
           ? t('لا يوجد مسار متاح لهذه الوجهة.', 'No route available for this destination.')
@@ -203,12 +220,44 @@ function MapScreen({
       wait(false);
     }
   };
+  const auto = useRef(false);
+  const startRef = useRef(start);
+  startRef.current = start;
+  useEffect(() => {
+    if (!stopId || !origin || !target || origin === target || auto.current) return;
+    const run = window.setTimeout(() => {
+      auto.current = true;
+      void startRef.current();
+    }, 0);
+    return () => clearTimeout(run);
+  }, [stopId, origin, target]);
   if (id && !selected)
     return (
       <p role="alert">{t('هذا المحل غير متاح على الخريطة.', 'This store is unavailable on the map.')}</p>
     );
   return (
     <section className="geo-map">
+      {next && (
+        <div className="visit-arrival">
+          <b>
+            {t('محطتك التالية', 'Next stop')} · {n(selected?.name)}
+          </b>
+          {!origin && (
+            <small>{t('حدّد مكانك الحالي لبدء المسار.', 'Choose your location to start the route.')}</small>
+          )}
+          {origin === target && (
+            <small>{t('أنت في نفس موقع المحطة.', 'You are at the same map point.')}</small>
+          )}
+          <div className="row">
+            <button className="btn visit-arrive" disabled={j.pending || busy} onClick={j.arrive}>
+              {t('وصلت', 'I’ve arrived')}
+            </button>
+            <a href="#v-visit" className="geo-chip">
+              {t('رجوع للخطة', 'Back to plan')}
+            </a>
+          </div>
+        </div>
+      )}
       <div className="geo-heading">
         <h2>
           {leg ? (
@@ -336,6 +385,7 @@ function MapScreen({
             <select
               className="inp"
               name="destination"
+              disabled={!!stopId}
               value={target}
               onChange={(e) => {
                 const key = e.target.value;
@@ -387,6 +437,7 @@ export default function Directory({
   route: string;
 }) {
   const base = '/visitor/' + visit.mallId;
+  const j = useJourney(base, expired);
   const [manual, setManual] = useState('');
   const [q, search] = useState(''),
     [floorId, floor] = useState(''),
@@ -400,6 +451,7 @@ export default function Directory({
   }, [route]);
   const [cursor, more] = useState('');
   const [path, params] = route.split('?');
+  const planning = path === 'v-visit';
   const assisting = path === 'v-agent' || path === 'v-chat';
   const shopping = path === 'v-catalog' || path.startsWith('v-catalog/');
   const touring = path === 'v-map' || path.startsWith('v-map/');
@@ -416,7 +468,7 @@ export default function Directory({
   }).toString();
   useEffect(() => {
     const c = new AbortController();
-    if (shopping || assisting) {
+    if (shopping || assisting || planning) {
       set(undefined);
       more('');
       return;
@@ -480,7 +532,7 @@ export default function Directory({
       clearTimeout(boundary);
       c.abort();
     };
-  }, [base, filters, count, cursor, expired, shopping, assisting]);
+  }, [base, filters, count, cursor, expired, shopping, assisting, planning]);
   useEffect(() => {
     const reload = () => {
       if (!document.hidden && (!cursor || route.startsWith('v-map'))) {
@@ -512,6 +564,25 @@ export default function Directory({
   }
   const name = (key: string) => n(result?.floors.find((f) => f.id === key)?.name);
   const requested = new URLSearchParams(params);
+  const stopId = touring ? requested.get('stop') : null;
+  const outdated = !!(
+    stopId &&
+    result &&
+    j.data?.version &&
+    (j.data.version !== result.map.id || j.data.mapRevision !== result.map.revision)
+  );
+  useEffect(() => {
+    if (outdated) refresh((i) => i + 1);
+  }, [outdated]);
+  const invalid =
+    stopId &&
+    (!j.next ||
+      j.next.id !== stopId ||
+      j.next.storeId !== id ||
+      j.next.situation !== 'ready' ||
+      j.next.quote?.nodeId !== result?.map.occupancy.find((x) => x.id === id)?.nodeId);
+  const [origin, locate] = useState<{ stop: string; node: string }>();
+
   return (
     <main className="geo" dir={getLang() === 'ar' ? 'rtl' : 'ltr'}>
       <header>
@@ -527,7 +598,10 @@ export default function Directory({
         <a href="#v-agent" aria-current={assisting ? 'page' : undefined}>
           {t('المساعد', 'Assistant')}
         </a>
-        <a href="#v-stores" aria-current={!assisting && !shopping && !touring ? 'page' : undefined}>
+        <a
+          href="#v-stores"
+          aria-current={!assisting && !shopping && !touring && !planning ? 'page' : undefined}
+        >
           <MapIcon name="store" />
           {t('الدليل', 'Directory')}
         </a>
@@ -539,7 +613,8 @@ export default function Directory({
           {t('الخريطة', 'Map')}
         </a>
       </nav>
-      {(error || (!shopping && issue)) && (
+      {planning ? <JourneyPage j={j} /> : <VisitLink j={j} />}
+      {(error || (!planning && !shopping && issue)) && (
         <div role="alert">
           {error || issue}{' '}
           <button className="geo-chip" onClick={reset}>
@@ -549,37 +624,65 @@ export default function Directory({
       )}
       {assisting && (
         <Suspense fallback={loading()}>
-          <Agent key={base + getLang()} base={base} expired={expired} />
+          <Agent key={base + getLang()} base={base} expired={expired} j={j} />
         </Suspense>
       )}
       {shopping && (
         <Suspense fallback={loading()}>
-          <VisitorCatalog key={base + id} base={base} storeId={id} expired={expired} />
+          <VisitorCatalog key={base + id} base={base} storeId={id} expired={expired} j={j} />
         </Suspense>
       )}
-      {!assisting && !shopping && !result && !issue && loading()}
-      {!assisting &&
+      {!planning && !assisting && !shopping && !result && !issue && loading()}
+      {!planning &&
+        !assisting &&
         !shopping &&
         result &&
         !issue &&
         (touring ? (
-          <MapScreen
-            key={route + result.map.id + result.map.revision + result.location?.nodeId}
-            data={result}
-            manual={manual || requested.get('from') || ''}
-            setManual={setManual}
-            base={base}
-            id={id}
-            refresh={reset}
-            initialFloor={requested.get('floor')}
-            initialPlace={requested.get('place')}
-          />
+          stopId && (!j.data || outdated || invalid || j.issue) ? (
+            <section className="visit-arrival">
+              <p role="status">
+                {j.issue ||
+                  (!j.data || outdated
+                    ? t('تحديث المسار…', 'Updating route…')
+                    : t('تغيّرت المحطة. راجع خطتك للمتابعة.', 'Stop changed. Review your plan.'))}
+              </p>
+              <a className="geo-chip" href="#v-visit">
+                {t('مراجعة الخطة', 'Review plan')}
+              </a>
+            </section>
+          ) : (
+            <MapScreen
+              j={j}
+              stopId={stopId}
+              key={
+                route +
+                result.map.id +
+                result.map.revision +
+                result.location?.nodeId +
+                (stopId ? [j.active?.revision, j.data?.origin].join('/') : '')
+              }
+              data={result}
+              manual={
+                stopId ? (origin?.stop === stopId ? origin.node : '') : manual || requested.get('from') || ''
+              }
+              setManual={stopId ? (node) => locate({ stop: stopId, node }) : setManual}
+              base={base}
+              id={id}
+              refresh={reset}
+              initialFloor={requested.get('floor')}
+              initialPlace={requested.get('place')}
+            />
+          )
         ) : (
           <>
             <h1>{t('اكتشف المحلات', 'Explore stores')}</h1>
             {result.location && (
               <p className="geo-here">
-                {t('موقع الرمز', 'QR location')} · {name(result.location.floorId)} · {n(result.location.name)}
+                {result.location.arrival
+                  ? t('آخر وصول مؤكد', 'Last confirmed arrival')
+                  : t('موقع الرمز', 'QR location')}{' '}
+                · {name(result.location.floorId)} · {n(result.location.name)}
               </p>
             )}
             <div className="geo-filters">
@@ -658,6 +761,7 @@ export default function Directory({
                       {name(s.floorId)} · {t('وحدة', 'Unit')} {s.unit}
                     </p>
                     {n(s.way) && <small>{n(s.way)}</small>}
+                    <AddStop j={j} add={[{ source: 'directory', storeId: s.id }]} />
                     {s.hasCatalog && (
                       <a className="geo-chip" href={'#v-catalog/' + s.id}>
                         {t('المنتجات والعروض', 'Products & offers')}
@@ -686,7 +790,7 @@ export default function Directory({
       <footer>
         <small>{t('جلستك كزائر فعّالة.', 'Your guest session is active.')}</small>
         <button className="geo-chip" disabled={busy} onClick={finish}>
-          {t('إنهاء الزيارة', 'End visit')}
+          {j.active ? t('خروج من الجلسة', 'Sign out of session') : t('إنهاء الزيارة', 'End visit')}
         </button>
         <a href="#login">{t('دخول الموظفين', 'Staff login')}</a>
       </footer>

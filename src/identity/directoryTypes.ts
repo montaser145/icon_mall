@@ -24,7 +24,7 @@ export type Results = Meta & {
   map: MapInfo & { occupancy: Occupant[] };
   total: number;
   nextCursor?: string;
-  location: { nodeId: string; floorId: string; name: Label } | null;
+  location: { arrival?: boolean; nodeId: string; floorId: string; name: Label } | null;
 };
 export type Structure = Meta & {
   map: MapInfo;
