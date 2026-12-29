@@ -208,3 +208,9 @@
   min-width: 40px;
   min-height: 40px;
 }
+@media (max-width: 540px) {
+  .geo nav {gap: 2px}
+  .geo nav a {white-space: nowrap; font-size: clamp(13px, 4vw, 15px); gap: 0; padding-inline: 2px}
+  .geo nav a svg {display: none}
+  .geo nav a:nth-child(-n+2) {flex: 1.18}
+}

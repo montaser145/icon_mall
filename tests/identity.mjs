@@ -1,3 +1,4 @@
+import { engine } from '../server/src/agentProvider.ts';
 import { importIcon } from '../server/src/importIcon.ts';
 // Exercise the production identity bundle against real HTTP and an isolated PostgreSQL database.
 import { randomBytes } from 'node:crypto';
@@ -119,7 +120,46 @@ try {
         role: 'moderator',
       });
   }
-  app = await buildApp(pool, { origin, secret: secret() }, async (m) => sms.set(m.phoneNumber, m.code));
+  let modelCalls = 0;
+  const provider = engine(
+    {
+      OPENAI_API_KEY: 'test-only',
+      ICON_AI_CEILING_NANO: '1000000000',
+      ICON_AI_MODELS: JSON.stringify([{ model: 'fixture-model', input: 100, output: 300 }]),
+    },
+    async (url) => {
+      if (String(url).endsWith('/input_tokens')) return Response.json({ input_tokens: 100 });
+      modelCalls++;
+      return Response.json({
+        status: 'completed',
+        usage: { input_tokens: 100, output_tokens: 50 },
+        output: [
+          {
+            type: 'function_call',
+            name: 'search_mall',
+            arguments: JSON.stringify({
+              tool: 'recommend',
+              query: 'ورد',
+              limit: 1,
+              floor: null,
+              anchor: '',
+              maxMinor: null,
+              people: null,
+              offersOnly: false,
+              near: false,
+              exclude: [],
+            }),
+          },
+        ],
+      });
+    },
+  );
+  app = await buildApp(
+    pool,
+    { origin, secret: secret() },
+    async (m) => sms.set(m.phoneNumber, m.code),
+    provider,
+  );
   const address = await app.listen({ host, port: 0 });
   server = await preview({
     mode: 'identity',
@@ -396,6 +436,7 @@ try {
   await a.fill('.billing [name=ar]', 'الباقة الشهرية');
   await a.fill('.billing [name=price]', '١٢٥٫٥٠');
   await check(a, '390 mobile plan, price and feature settings');
+  await a.check('[name=features][value=ai]');
   await tap(a, 'حفظ الباقة');
   await a.selectOption('[name=plan]', { index: 1 });
   await tap(a, 'تفعيل وإصدار فاتورة');
@@ -572,6 +613,76 @@ try {
   await freeListing.locator('a[href^="#v-catalog"]').tap();
   await visitor.getByText('12.50 ₪').waitFor();
   await check(visitor, 'resuming restores the previously approved catalog');
+  current = s;
+  await s.setViewportSize({ width: 375, height: 812 });
+  await s.locator('[data-key=ai]').click();
+  await s.locator('[name=agentMall] option[value="' + mallId + '"]').waitFor({ state: 'attached' });
+  await s.selectOption('[name=agentMall]', mallId);
+  await s.fill('[name=allocation]', '0.25');
+  await s.getByRole('button', { name: 'حفظ الإعدادات' }).click();
+  await s.getByText('تم حفظ إعدادات المساعد.').waitFor();
+  await s.getByText(/مخصص المول الشهري.*0.25/).waitFor();
+  await check(s, '375 platform allocates a monthly model budget');
+  current = a;
+  await a.locator('[data-key=ai]').tap();
+  await a.check('[name=enabled]');
+  await a.fill('[name=monthly]', '1');
+  await a.fill('[name=daily]', '0.10');
+  await a.fill('[name=perSession]', '0.01');
+  await a.locator('input[type=time]').first().fill('00:00');
+  await a.locator('input[type=time]').last().fill('00:00');
+  for (const day of await a.locator('[name=day]').all()) await day.check();
+  await tap(a, 'حفظ الإعدادات');
+  await a.getByText('تم حفظ إعدادات المساعد.').waitFor();
+  await a.locator('[name=daily]').waitFor();
+  await check(a, '390 admin configures opening hours, daily and session limits');
+  const ai = await page(320);
+  await ai.goto(origin + '/?mall=' + mallId + '&zone=' + slug + '#v-agent');
+  const field = ai.locator('.agent-live input.inp');
+  await field.waitFor();
+  await check(ai, '320 guest opens agent directly from QR');
+  const ask6 = async (text) => {
+    await field.fill(text);
+    await ai.locator('.agent-live form button').tap();
+  };
+  await ask6('شو في عروض على لابتوب؟');
+  await ai.locator('.ag-result a[href="#v-stores"]').waitFor();
+  assert.equal(await ai.locator('.ag-result article').count(), 0);
+  await check(ai, 'no irrelevant replacements and a neutral directory action');
+  await ask6('بدي ورد');
+  await ai.getByText('12.50 ILS').waitFor();
+  assert.equal(modelCalls, 0);
+  await check(ai, '320 eligible product read from PostgreSQL without consent to remote inference');
+  await ai.check('.agent-live input[type=checkbox]');
+  await ask6('بدي هدية راقية');
+  await ai.getByText('12.50 ILS').waitFor();
+  await ai.getByText('ورد أحمر', { exact: true }).waitFor();
+  assert.equal(modelCalls, 1);
+  await check(ai, 'consented model tool streamed to mobile with verified pricing');
+  await ai.locator('.ag-result a[href^="#v-map"]').tap();
+  await ai.locator('.geo-stage').waitFor();
+  assert.ok(ai.url().includes(storeId));
+  await check(ai, 'agent route uses a valid mapped store');
+  await ai.locator('a[href="#v-agent"]').tap();
+  await tap(ai, 'EN');
+  await ask6('Roses');
+  await ai.getByText('12.50 ILS').waitFor();
+  await check(ai, 'English assistant with touch controls at 320');
+  await a.locator('[data-key=ai]').tap();
+  await tap(a, 'تحديث الاستهلاك');
+  await a.getByText('fixture-model', { exact: true }).waitFor();
+  await check(a, 'staff sees settled usage and token counts');
+  await a.fill('[name=perSession]', '0');
+  await tap(a, 'حفظ الإعدادات');
+  await a.getByText('تم حفظ إعدادات المساعد.').waitFor();
+  await ai.check('.agent-live input[type=checkbox]');
+  await ask6('Roses under 20');
+  await ai.locator('.ag-result a[href="#v-stores"]').waitFor();
+  await ai.getByText(/The budget cannot/).waitFor();
+  assert.equal(modelCalls, 1);
+  await check(ai, 'zero cap skips both provider endpoints and keeps directory available');
+  await ai.context().close();
+  current = visitor;
   await owner.query("update catalog_grant set ends_at=now()+interval '4 seconds' where store_id=$1", [
     storeId,
   ]);

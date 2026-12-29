@@ -1,3 +1,4 @@
+import { engine } from './agentProvider.ts';
 import { z } from 'zod';
 import { buildApp } from './app.ts';
 import { connect } from './db.ts';
@@ -12,7 +13,13 @@ const port = z.coerce
   .parse(process.env.PORT ?? 3000);
 const pool = connect(process.env.DATABASE_URL ?? '');
 try {
-  const app = await buildApp(pool, config);
+  let provider: ReturnType<typeof engine>;
+  try {
+    provider = engine(process.env);
+  } catch {
+    console.error('Paid inference disabled. Check model rates and platform budget.');
+  }
+  const app = await buildApp(pool, config, undefined, provider);
   app.addHook('onClose', async () => pool.end());
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.close());
   await app.listen({ host: '127.0.0.1', port });

@@ -1,3 +1,5 @@
+import { agentRoutes } from './agent.ts';
+import type { Engine } from './agentProvider.ts';
 import { catalogVisitor } from './catalog.ts';
 import { anchor, slug, directory, route } from './directory.ts';
 import { randomBytes, createHmac } from 'node:crypto';
@@ -18,7 +20,7 @@ const read = (r: FastifyRequest, name: string) =>
     ?.slice(name.length + 1);
 const opaque = z.string().regex(/^[0-9a-f]{64}$/);
 
-export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
+export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, provider?: Engine) {
   const digest = (value: string) => createHmac('sha256', config.secret).update(value).digest('hex');
   const cookie = (reply: FastifyReply, name: string, value: string, age: number) =>
     reply.header(
@@ -30,10 +32,16 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
         age +
         (config.origin.startsWith('https:') ? '; Secure' : ''),
     );
+  agentRoutes(app, db, config.secret, provider, (r, mall) => {
+    const device = opaque.safeParse(read(r, 'icon_device')).data;
+    const token = opaque.safeParse(read(r, 'icon_guest_' + mall)).data;
+    requireAccess(device && token, 401);
+    return { subject: digest(mall + ':' + device), digest: digest(token) };
+  });
   const endpoint = '/v1/visitor/:mallId/session';
   for (const view of ['directory', 'route', 'catalog'] as const) {
-    // Keep periodic catalog refreshes separate from sign-in, map and mutation traffic.
-    const options = view === 'catalog' ? { config: { rateLimit: { max: 120, timeWindow: 60000 } } } : {};
+    // Isolate each public read path so refreshes do not consume the shared sign-in and write limit.
+    const options = { config: { rateLimit: { max: 120, timeWindow: 60000 } } };
     app.get('/v1/visitor/:mallId/' + view, options, async (r) => {
       const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
       const device = opaque.safeParse(read(r, 'icon_device')).data;
@@ -80,7 +88,9 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
           await bind(tx, 'subject', subject);
           const {
             rows: [mall],
-          } = await tx.execute(sql`select name from mall where id=${mallId} and active and (saas_end is null or saas_end>now())`);
+          } = await tx.execute(
+            sql`select name from mall where id=${mallId} and active and (saas_end is null or saas_end>now())`,
+          );
           requireAccess(mall, 404);
           if (bearer) {
             const {

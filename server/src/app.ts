@@ -1,3 +1,5 @@
+import { controls, updateControls } from './agentSettings.ts';
+import type { Engine } from './agentProvider.ts';
 import { billingOps, billingView, billingCommand } from './billing.ts';
 import { catalogOps, catalogCommand, catalogStaff } from './catalog.ts';
 import { structure, editStructure } from './directory.ts';
@@ -41,7 +43,7 @@ async function checked(res: Response) {
   requireAccess(res.ok, res.status >= 500 ? 503 : res.status === 429 ? 429 : 401);
   return res.json();
 }
-export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
+export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, provider?: Engine) {
   await checkRuntime(pool);
   const db = database(pool);
   const auth = identity(pool, config, send).api;
@@ -429,6 +431,14 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender) {
       throw e;
     }
   });
-  guestRoutes(app, db, config);
+  app.get('/v1/views/agent', { config: { rateLimit: { max: 60, timeWindow: 60000 } } }, (r) =>
+    scoped(r, async (tx, c) => controls(tx, await resolve(tx, c), r.query, provider)),
+  );
+  app.post('/v1/commands/agent/settings', { config: { rateLimit: { max: 20, timeWindow: 60000 } } }, (r) =>
+    scoped(r, async (tx, c) =>
+      updateControls(tx, await resolve(tx, c), key(r), r.headers['if-match'], r.body),
+    ),
+  );
+  guestRoutes(app, db, config, provider);
   return app;
 }

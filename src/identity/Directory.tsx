@@ -9,6 +9,7 @@ import type { Results, Leg, Occupant } from './directoryTypes';
 import '../ui/tour/tour.css';
 import './directory.css';
 
+const Agent = lazy(() => import('./Agent'));
 const VisitorCatalog = lazy(() => import('./VisitorCatalog'));
 function Unsupported({ failed }: { failed: () => void }) {
   useEffect(() => {
@@ -399,6 +400,7 @@ export default function Directory({
   }, [route]);
   const [cursor, more] = useState('');
   const [path, params] = route.split('?');
+  const assisting = path === 'v-agent' || path === 'v-chat';
   const shopping = path === 'v-catalog' || path.startsWith('v-catalog/');
   const touring = path === 'v-map' || path.startsWith('v-map/');
   const id = path.split('/')[1] ?? '';
@@ -414,7 +416,7 @@ export default function Directory({
   }).toString();
   useEffect(() => {
     const c = new AbortController();
-    if (shopping) {
+    if (shopping || assisting) {
       set(undefined);
       more('');
       return;
@@ -478,7 +480,7 @@ export default function Directory({
       clearTimeout(boundary);
       c.abort();
     };
-  }, [base, filters, count, cursor, expired, shopping]);
+  }, [base, filters, count, cursor, expired, shopping, assisting]);
   useEffect(() => {
     const reload = () => {
       if (!document.hidden && (!cursor || route.startsWith('v-map'))) {
@@ -522,9 +524,12 @@ export default function Directory({
         </button>
       </header>
       <nav>
-        <a href="#v-stores" aria-current={!shopping && !touring ? 'page' : undefined}>
+        <a href="#v-agent" aria-current={assisting ? 'page' : undefined}>
+          {t('المساعد', 'Assistant')}
+        </a>
+        <a href="#v-stores" aria-current={!assisting && !shopping && !touring ? 'page' : undefined}>
           <MapIcon name="store" />
-          {t('دليل المحلات', 'Directory')}
+          {t('الدليل', 'Directory')}
         </a>
         <a href="#v-catalog" aria-current={shopping ? 'page' : undefined}>
           {t('التسوّق', 'Shop')}
@@ -542,20 +547,26 @@ export default function Directory({
           </button>
         </div>
       )}
+      {assisting && (
+        <Suspense fallback={loading()}>
+          <Agent key={base + getLang()} base={base} expired={expired} />
+        </Suspense>
+      )}
       {shopping && (
         <Suspense fallback={loading()}>
           <VisitorCatalog key={base + id} base={base} storeId={id} expired={expired} />
         </Suspense>
       )}
-      {!shopping && !result && !issue && loading()}
-      {!shopping &&
+      {!assisting && !shopping && !result && !issue && loading()}
+      {!assisting &&
+        !shopping &&
         result &&
         !issue &&
         (touring ? (
           <MapScreen
             key={route + result.map.id + result.map.revision + result.location?.nodeId}
             data={result}
-            manual={manual}
+            manual={manual || requested.get('from') || ''}
             setManual={setManual}
             base={base}
             id={id}

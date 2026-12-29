@@ -191,7 +191,7 @@ export async function once(
   tx: Tx,
   a: Actor,
   key: string,
-  operation: 'profile' | 'access' | 'structure' | 'catalog' | 'billing',
+  operation: 'profile' | 'access' | 'structure' | 'catalog' | 'billing' | 'agent',
   input: unknown,
   write: () => Promise<Record<string, unknown>>,
 ) {

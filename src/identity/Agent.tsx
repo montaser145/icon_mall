@@ -1,0 +1,310 @@
+import { useState, useEffect, useRef } from 'react';
+import { getLang, t } from '../i18n';
+import { ApiFault, errorText } from './api';
+import './agent.css';
+type Card = {
+  name: string;
+  storeId?: string;
+  floor?: string;
+  unit?: number;
+  way?: string;
+  mapped?: boolean;
+  place?: string;
+  floorId?: string;
+  title?: string;
+  priceMinor?: number;
+  beforeMinor?: number;
+  quantity?: number;
+  validUntil?: number;
+};
+type Answer = {
+  message: string;
+  cards: Card[];
+  currency: string;
+  mode: string;
+  action?: string;
+  tool: string;
+  from?: string;
+  nextAt: number | null;
+  asOf: number;
+};
+type Request = { nonce: string; payload: string };
+async function stream(base: string, request: Request, signal: AbortSignal, progress: () => void) {
+  const res = await fetch('/v1' + base + '/agent', {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(32000)]),
+    headers: {
+      'content-type': 'application/json',
+      accept: 'text/event-stream',
+      'idempotency-key': request.nonce,
+    },
+    body: request.payload,
+  });
+  if (!res.ok || !res.body) throw new ApiFault(res.status);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) throw new ApiFault(503);
+      pending += chunk.value;
+      let i;
+      while ((i = pending.indexOf('\n\n')) >= 0) {
+        const [type, data] = pending.slice(0, i).split('\n');
+        pending = pending.slice(i + 2);
+        const json = JSON.parse(data.slice(6));
+        if (type === 'event: progress') progress();
+        if (type === 'event: error') throw new ApiFault(json.status);
+        if (type === 'event: answer' && json.ok) return json.data as Answer;
+      }
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+export default function Agent({ base, expired }: { base: string; expired: () => void }) {
+  const [input, edit] = useState(''),
+    [consent, allow] = useState(false),
+    [conversation, change] = useState(() => crypto.randomUUID());
+  const [request, send] = useState<Request>(),
+    [data, set] = useState<Answer>(),
+    [issue, fail] = useState(''),
+    [busy, wait] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  const prompts = [
+    t('شو في عروض اليوم؟', 'Today’s offers'),
+    t('وين أقرب قهوة؟', 'Nearest coffee'),
+    t('وين المصعد؟', 'Find a lift'),
+    t('دوام المول', 'Opening hours'),
+  ];
+  function ask(text: string) {
+    if (!text.trim() || busy) return;
+    set(undefined);
+    fail('');
+    edit('');
+    send({
+      nonce: crypto.randomUUID(),
+      payload: JSON.stringify({ message: text.trim(), consent, conversation, lang: getLang() }),
+    });
+  }
+  useEffect(() => {
+    if (!request) return;
+    let c: AbortController | undefined, timer: number;
+    const load = (initial = false) => {
+      c?.abort();
+      clearTimeout(timer);
+      c = new AbortController();
+      const signal = c.signal;
+      if (initial) wait(t('لحظة…', 'One moment…'));
+      const started = performance.now();
+      stream(base, request, signal, () => {
+        if (initial && !signal.aborted) wait(t('بتحقق من بيانات المول…', 'Checking mall data…'));
+      })
+        .then((value) => {
+          if (signal.aborted) return;
+          fail('');
+          set(value);
+          const due = Math.min(
+            15000,
+            ...[value.nextAt, ...value.cards.map((x) => x.validUntil)].flatMap((n) =>
+              n ? [n - value.asOf - (performance.now() - started)] : [],
+            ),
+          );
+          if (value.cards.length)
+            timer = window.setTimeout(
+              () => {
+                if (!document.hidden) {
+                  set(undefined);
+                  load();
+                }
+              },
+              Math.max(200, due + 10),
+            );
+        })
+        .catch((e) => {
+          if (signal.aborted) return;
+          set(undefined);
+          if (e instanceof ApiFault && e.status === 401) expired();
+          else fail(errorText(e));
+        })
+        .finally(() => {
+          if (!signal.aborted) wait('');
+        });
+    };
+    const resume = () => {
+      if (!document.hidden) {
+        set(undefined);
+        load();
+      }
+    };
+    load(true);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      c?.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [base, expired, request]);
+  const from = data?.from ? 'from=' + data.from : '';
+  return (
+    <section className="agent-live">
+      <div className="ag-heading">
+        <h1>{t('مساعد المول', 'Mall assistant')}</h1>
+        <button
+          className="geo-chip"
+          disabled={!request}
+          onClick={() => {
+            send(undefined);
+            set(undefined);
+            edit('');
+            wait('');
+            fail('');
+            allow(false);
+            change(crypto.randomUUID());
+            field.current?.focus();
+          }}
+        >
+          {t('سؤال جديد', 'Start over')}
+        </button>
+      </div>
+      {!request && (
+        <div className="ag-welcome">
+          <b dir="ltr">ICON AI</b>
+          <h2>{t('شو بتدور عليه اليوم؟', 'What are you looking for?')}</h2>
+          <p>
+            {t(
+              'احكيلي شو بدك وكم ميزانيتك، وبفرجيك الخيارات ومكانها.',
+              'Tell me what you need and your budget. I’ll show you matching options and where to go.',
+            )}
+          </p>
+          <div className="ag-chips">
+            {prompts.map((x) => (
+              <button key={x} className="geo-chip" onClick={() => ask(x)}>
+                {x}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {request && (
+        <p className="ag-question" dir="auto">
+          {JSON.parse(request.payload).message}
+        </p>
+      )}
+      {busy && <p role="status">{busy}</p>}
+      {issue && (
+        <div role="alert">
+          {issue}
+          <button
+            className="geo-chip"
+            onClick={() => {
+              if (request) send({ ...request });
+            }}
+          >
+            {t('إعادة المحاولة', 'Retry')}
+          </button>
+        </div>
+      )}
+      {data && (
+        <div className="ag-result">
+          {['budget', 'unavailable'].includes(data.mode) && (
+            <small>
+              {data.mode === 'budget'
+                ? t(
+                    'البحث المباشر متاح. حدّ الاستخدام لا يسمح بطلب مدفوع آخر.',
+                    'Using local search. The budget cannot cover another model call.',
+                  )
+                : t('النموذج غير متاح. استخدمت البحث المحلي.', 'Model unavailable. Using local search.')}
+            </small>
+          )}
+          <h2 role="status">{data.message}</h2>
+          {data.cards.map((c, i) => (
+            <article key={i}>
+              <div className="ag-heading">
+                <b dir="auto">{c.title || c.name}</b>
+                {c.priceMinor !== undefined && (
+                  <strong dir="ltr">
+                    {((c.priceMinor * (c.quantity ?? 1)) / 100).toFixed(2)} {data.currency}
+                  </strong>
+                )}
+              </div>
+              {c.title && <span dir="auto">{c.name}</span>}
+              {c.quantity && c.quantity > 1 && (
+                <span>
+                  {t('الكمية', 'Quantity')} · {c.quantity}
+                </span>
+              )}
+              {c.floor && (
+                <span>
+                  {c.floor} {c.unit ? ' · ' + t('وحدة', 'Unit') + ' ' + c.unit : ''}
+                </span>
+              )}
+              {c.way && <small dir="auto">{c.way}</small>}
+              <div className="ag-chips">
+                {(c.mapped || c.place) && (
+                  <a
+                    className="geo-chip"
+                    href={
+                      c.place
+                        ? '#v-map?floor=' + c.floorId + '&place=' + c.place + '&' + from
+                        : '#v-map/' + c.storeId + (from ? '?' + from : '')
+                    }
+                  >
+                    {t('ورّيني الطريق', 'Show route')}
+                  </a>
+                )}
+                {c.title && (
+                  <a className="geo-chip" href={'#v-catalog/' + c.storeId}>
+                    {t('تفاصيل المحل', 'Store details')}
+                  </a>
+                )}
+              </div>
+            </article>
+          ))}
+          {data.action === 'set-location' && (
+            <a className="geo-chip" href="#v-map">
+              {t('حدّد موقعي', 'Set location')}
+            </a>
+          )}
+          {(data.action === 'browse-directory' || data.mode === 'budget' || data.tool === 'directory') && (
+            <a className="geo-chip" href="#v-stores">
+              {t('تصفّح دليل المحلات', 'Browse directory')}
+            </a>
+          )}
+        </div>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          ask(input);
+        }}
+      >
+        <label className="ag-opt">
+          <input type="checkbox" checked={consent} onChange={(e) => allow(e.target.checked)} />
+          {t(
+            'أسمح بإرسال سؤالي إلى OpenAI لفهم الطلب عند الحاجة.',
+            'Allow OpenAI to interpret my question when needed.',
+          )}
+        </label>
+        <div>
+          <input
+            className="inp"
+            ref={field}
+            dir="auto"
+            maxLength={400}
+            aria-label={t('سؤالك', 'Your question')}
+            placeholder={t('مثلاً، قهوة بأقل من ٢٠ شيكل', 'Coffee under 20')}
+            value={input}
+            onChange={(e) => edit(e.target.value)}
+          />
+          <button className="btn" disabled={!input.trim() || !!busy}>
+            {t('اسأل', 'Ask')}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}

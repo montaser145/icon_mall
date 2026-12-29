@@ -40,7 +40,7 @@ export async function anchor(tx: Tx, session: string, zone?: string) {
   return point ?? null;
 }
 
-async function edition(tx: Tx) {
+export async function edition(tx: Tx) {
   const {
     rows: [map],
   } = await tx.execute<{ id: string; revision: number; asset: string }>(
@@ -63,7 +63,7 @@ type Entry = {
   nodeId: string | null;
   listed: boolean;
 };
-async function entries(tx: Tx, map: string, admin = false) {
+export async function entries(tx: Tx, map: string, admin = false) {
   return (
     await tx.execute<Entry>(sql`select l.store_id as id,l.name,l.way,l.category_id as "categoryId",u.floor_id as "floorId",u.number as unit,
  u.id as "unitId",s.shape_id as "shapeId",s.accuracy,n.id as "nodeId",l.listed
@@ -77,7 +77,7 @@ async function entries(tx: Tx, map: string, admin = false) {
  order by f.level,u.number,l.store_id`)
   ).rows;
 }
-async function meta(tx: Tx, map: string) {
+export async function meta(tx: Tx, map: string) {
   const floors = (await tx.execute(sql`select id,level,name from mall_floor order by level`)).rows;
   const categories = (
     await tx.execute<{ id: string; name: Label }>(sql`select id,name from directory_category order by id`)
@@ -143,18 +143,11 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
 type XY = [number, number];
 type Edge = { a: string; b: string; length: number; points: XY[] };
 type Node = { id: string; floor: string; kind: string; x: number; y: number };
-export async function route(tx: Tx, input: unknown) {
-  const opts = z
-    .strictObject({
-      from: id,
-      to: id,
-      version: id,
-      revision: z.coerce.number().int(),
-      mode: z.enum(['any', 'lift']).default('any'),
-    })
-    .parse(input);
-  const map = await edition(tx);
-  requireAccess(map.id === opts.version && opts.revision === map.revision, 409);
+export async function distances(
+  tx: Tx,
+  map: { id: string },
+  opts: { from: string; to?: string; mode: 'any' | 'lift' },
+) {
   const nodes = (
     await tx.execute<Node>(
       sql`select id,kind,floor_id as floor,x,y from map_node where map_id=${map.id} and active`,
@@ -162,7 +155,7 @@ export async function route(tx: Tx, input: unknown) {
   ).rows;
   const active = new Set((await entries(tx, map.id)).map((x) => x.nodeId));
   const visible = new Map(nodes.filter((x) => x.kind !== 'unit' || active.has(x.id)).map((x) => [x.id, x]));
-  requireAccess(visible.has(opts.from) && visible.has(opts.to), 404);
+  requireAccess(visible.has(opts.from) && (!opts.to || visible.has(opts.to)), 404);
   const edges = (
     await tx.execute<Edge>(
       sql`select a,b,length,points from map_edge where map_id=${map.id} and (accessible or ${opts.mode === 'any'})`,
@@ -190,6 +183,21 @@ export async function route(tx: Tx, input: unknown) {
       }
     }
   }
+  return { dist, prev, nextNode: visible };
+}
+export async function route(tx: Tx, input: unknown) {
+  const opts = z
+    .strictObject({
+      from: id,
+      to: id,
+      version: id,
+      revision: z.coerce.number().int(),
+      mode: z.enum(['any', 'lift']).default('any'),
+    })
+    .parse(input);
+  const map = await edition(tx);
+  requireAccess(map.id === opts.version && opts.revision === map.revision, 409);
+  const { dist, prev, nextNode: visible } = await distances(tx, map, opts);
   requireAccess(dist.has(opts.to), 404);
   const path: Edge[] = [];
   for (let cur = opts.to; cur !== opts.from;) {

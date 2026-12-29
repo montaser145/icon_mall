@@ -1,3 +1,4 @@
+import { engine } from '../src/agentProvider.ts';
 import { importIcon } from '../src/importIcon.ts';
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -97,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 6);
+  assert.equal(await migrate(owner, name), 7);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -112,9 +113,14 @@ before(async () => {
   await account('moderator', 'moderator', a);
   await account('admin', 'admin', a);
   await account('platform', 'super', a);
-  app = await buildApp(pool, config, async (m) => {
-    sms.set(m.phoneNumber, m.code);
-  });
+  app = await buildApp(
+    pool,
+    config,
+    async (m) => {
+      sms.set(m.phoneNumber, m.code);
+    },
+    provider,
+  );
 });
 after(async () => {
   await app?.close();
@@ -1105,6 +1111,224 @@ test('expired mall is read-only until platform renewal, SaaS USD documents are i
   assert.equal(updated.mall.saasEnd, page.mall.saasEnd);
   assert.equal(updated.invoices[0].paidMinor, 150000);
   assert.equal((await published()).length, 1);
+});
+const models = [
+  { model: 'primary-test', input: 100, output: 300 },
+  { model: 'backup-test', input: 200, output: 400 },
+];
+const generations: string[] = [];
+let behavior = 'ok';
+const provider = engine(
+  { OPENAI_API_KEY: 'fixture', ICON_AI_CEILING_NANO: '100000000', ICON_AI_MODELS: JSON.stringify(models) },
+  async (url, options) => {
+    const data = JSON.parse(String(options?.body));
+    assert.ok(!JSON.stringify(data).includes(productId ?? 'secret-not-set'));
+    if (String(url).endsWith('/input_tokens'))
+      return Response.json({ input_tokens: behavior === 'oversize' ? 2500 : 100 });
+    generations.push(data.model);
+    assert.equal(data.store, false);
+    if (behavior === 'uncertain') throw Error('connection lost');
+    if (behavior === 'slow') await new Promise((r) => setTimeout(r, 250));
+    const args = {
+      tool: 'recommend',
+      query: 'coffee',
+      anchor: '',
+      limit: 3,
+      offersOnly: false,
+      near: false,
+      people: null,
+      maxMinor: null,
+      floor: null,
+      exclude: [],
+    };
+    const invalid = behavior === 'invalid' || (behavior === 'fallback' && data.model === models[0].model);
+    return Response.json({
+      status: 'completed',
+      usage: { input_tokens: 100, output_tokens: 50 },
+      output: [
+        {
+          type: 'function_call',
+          name: 'search_mall',
+          arguments: JSON.stringify(invalid ? { ...args, priceMinor: 1, tool: 'pay' } : args),
+        },
+      ],
+    });
+  },
+)!;
+const controls6 = '/v1/views/agent',
+  save6 = '/v1/commands/agent/settings';
+const day = { opens: 0, closes: 1440, days: [0, 1, 2, 3, 4, 5, 6] };
+const conf = {
+  scope: 'mall',
+  enabled: true,
+  monthly: 10000000,
+  daily: 10000000,
+  perSession: 10000000,
+  settings: {
+    hours: day,
+    exceptions: [],
+    events: [],
+    faq: [{ question: 'هل يوجد موقف؟', answer: 'عند المدخل' }],
+  },
+};
+const ask6 = (message: string, consent = false) => ({
+  message,
+  lang: 'ar',
+  consent,
+  conversation: randomUUID(),
+});
+const ask = (message: string, consent = false) => buyer.request(guest(a) + '/agent', ask6(message, consent));
+const caps = async (partial: object) =>
+  manager.request(
+    save6,
+    { ...conf, ...partial },
+    200,
+    match(Number((await manager.request(controls6)).revision)),
+  );
+test('agent settings are tenant scoped and require the correct administrator', async () => {
+  await manager.request('/v1/session');
+  await finance5.request(controls6, undefined, 403);
+  await merchant5.request(save6, conf, 403, match(0));
+  await manager.request(controls6 + '?mallId=' + b, undefined, 403);
+  await manager.request(save6, { scope: 'platform', mallId: a, allocation: 10000000 }, 403, match(0));
+  await buyer.request(guest(b) + '/agent', ask6('coffee'), 401);
+  await buyer.request(guest(a) + '/agent', { ...ask6('coffee'), storeId: store }, 422);
+  assert.equal((await ask('coffee', true)).action, 'browse-directory');
+  await root.request(save6, { scope: 'platform', mallId: a, allocation: 10000000 }, 200, match(0));
+  await caps({});
+  await manager.request(save6, conf, 409, match(0));
+  assert.equal((await manager.request(controls6)).allocation, 10000000);
+  assert.equal((await ask('coffee')).cards.length, 0);
+  assert.equal(generations.length, 0);
+});
+test('free named store and explicit directory remain neutral, FAQ and facilities avoid generation', async () => {
+  const { name } = (await owner.query("select name->>'en' as name from listing where store_id=$1", [store]))
+    .rows[0];
+  const direct = await ask('وين ' + name + '؟', true);
+  assert.equal(direct.tool, 'direct');
+  assert.equal(direct.cards[0].storeId, store);
+  assert.ok(!('priceMinor' in direct.cards[0]));
+  assert.equal((await ask('دليل المحلات', true)).tool, 'directory');
+  assert.equal((await ask('هل يوجد موقف؟', true)).message, 'عند المدخل');
+  assert.ok((await ask('وين المصعد؟', true)).cards[0].place);
+  assert.equal(generations.length, 0);
+});
+test('current AI grant, price, inventory, opening time, relevance and location guard results', async () => {
+  await owner.query("update catalog_grant set features=array['ai','product','offer'] where id=$1", [termId]);
+  const product = (await published())[0];
+  const price = product.data.priceMinor;
+  const cards = (await ask('بدي قهوة')).cards;
+  assert.equal((await ask('بدي قهوة بأقل من ' + price / 100 + ' شيكل')).cards.length, 0);
+  assert.equal((await ask('بدي قهوة بأقل من ' + (price / 100 + 1) + ' شيكل')).cards.length, 1);
+  assert.equal(cards[0].priceMinor, price);
+  assert.equal(cards[0].itemId, product.id);
+  for (const message of [
+    'شو في عروض على لابتوب؟',
+    'عروض بيتزا',
+    'وين بلاقي نظارات؟',
+    'قهوة بأقل من ١ شيكل',
+    'قهوة لثلاثة أشخاص',
+  ]) {
+    assert.equal((await ask(message)).cards.length, 0, message);
+  }
+  assert.equal((await ask('وين أقرب قهوة؟')).action, 'set-location');
+  await buyer.request(guest(a) + '/session', { zone: 'floor-0-gate-a' });
+  assert.equal((await ask('وين أقرب قهوة؟')).cards[0].storeId, store);
+  await caps({
+    settings: { ...conf.settings, exceptions: [{ storeId: store, hours: { ...day, days: [] } }] },
+  });
+  assert.equal((await ask('coffee')).cards.length, 0);
+  await caps({});
+  await owner.query('update catalog_item set held=true where id=$1', [product.id]);
+  assert.equal((await ask('coffee')).cards.length, 0);
+  await owner.query('update catalog_item set held=false where id=$1', [product.id]);
+});
+test('model output is only an intent, duplicate replay cannot issue another paid request or reuse stale prices', async () => {
+  const req = ask6('something warm', true),
+    headers = { 'idempotency-key': randomUUID() };
+  const url = guest(a) + '/agent';
+  const result = await buyer.request(url, req, 200, headers);
+  assert.equal(result.mode, 'model');
+  assert.equal(result.cards.length, 1);
+  await owner.query("update catalog_grant set state='suspended' where id=$1", [termId]);
+  assert.equal((await buyer.request(url, req, 200, headers)).cards.length, 0);
+  await owner.query("update catalog_grant set state='active' where id=$1", [termId]);
+  await buyer.request(url, ask6('other', true), 409, headers);
+  assert.equal(generations.length, 1);
+  const { usage, totals, counts } = await manager.request(controls6);
+  assert.equal(counts.visitors, 1);
+  assert.ok(counts.conversations > 1);
+  assert.equal(counts.questions, counts.conversations);
+  assert.equal(usage[0].cost, 25000);
+  assert.ok(
+    totals.length === 2 &&
+      totals.every((m: { held: number; spent: number }) => m.held === 0 && m.spent === 25000),
+  );
+});
+test('strict tool and rate checks, fallback pays separately, oversized input never generates', async () => {
+  behavior = 'fallback';
+  assert.equal((await ask('warm drink', true)).mode, 'model');
+  const { usage } = await manager.request(controls6);
+  assert.equal(usage.find((x: { model: string }) => x.model === 'backup-test').cost, 40000);
+  const unrelated = await ask('شو في عروض على لابتوب؟', true);
+  assert.equal(unrelated.cards.length, 0);
+  assert.equal((await ask('وين بلاقي نظارات؟', true)).cards.length, 0);
+  behavior = 'invalid';
+  const bad = await ask('شو في عروض على لابتوب؟', true);
+  assert.equal(bad.mode, 'unavailable');
+  assert.equal(bad.cards.length, 0);
+  behavior = 'oversize';
+  const before = generations.length;
+  await ask('coffee', true);
+  assert.equal(generations.length, before);
+  behavior = 'ok';
+  assert.throws(() =>
+    engine({
+      OPENAI_API_KEY: 'fixture',
+      ICON_AI_CEILING_NANO: '1',
+      ICON_AI_MODELS: '[{"model":"x","input":0,"output":1}]',
+    }),
+  );
+});
+test('platform, allocation, mall, day and session limits fail closed even across new chats', async () => {
+  const n = generations.length;
+  const blocked = async () => {
+    assert.equal((await ask('coffee', true)).mode, 'budget');
+    assert.equal(generations.length, n);
+  };
+  provider.ceiling = 1;
+  await blocked();
+  provider.ceiling = 100000000;
+  await root.request(save6, { scope: 'platform', mallId: a, allocation: 10 }, 200, match(1));
+  await blocked();
+  await root.request(save6, { scope: 'platform', mallId: a, allocation: 10000000 }, 200, match(2));
+  for (const name of ['monthly', 'daily', 'perSession']) {
+    await caps({ [name]: 1 });
+    await blocked();
+  }
+  assert.equal((await ask('دليل المحلات', true)).tool, 'directory');
+  await caps({});
+});
+test('concurrent holds serialize, alerts are unique and ambiguous calls cannot consume the remainder', async () => {
+  const spent = (await manager.request(controls6)).totals[0].spent;
+  const upper = 2048 * 100 + 512 * 300;
+  await caps({ daily: spent + upper });
+  behavior = 'slow';
+  const before = generations.length;
+  const pair = await Promise.all([ask('coffee', true), ask('coffee', true)]);
+  assert.deepEqual(pair.map((v) => v.mode).sort(), ['budget', 'model']);
+  assert.equal(generations.length, before + 1);
+  const { totals } = await manager.request(controls6);
+  assert.deepEqual(totals.find((m: { period: string }) => m.period === 'day').alerts, [50, 80, 100]);
+  await caps({ daily: spent + 25000 + upper });
+  behavior = 'uncertain';
+  assert.equal((await ask('coffee', true)).mode, 'budget');
+  assert.equal((await manager.request(controls6)).totals[0].held, upper);
+  assert.equal((await ask('coffee', true)).mode, 'budget');
+  assert.equal(generations.length, before + 2);
+  assert.equal((await pool.query('select * from agent_attempt')).rowCount, 0);
+  assert.equal((await pool.query('select * from agent_turn')).rowCount, 0);
+  await assert.rejects(pool.query('delete from agent_meter'), { code: '42501' });
 });
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));

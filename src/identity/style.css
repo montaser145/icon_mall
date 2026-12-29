@@ -121,3 +121,7 @@ fieldset .f {
     color: black;
   }
 }
+@media (max-width: 480px) {
+  .shell .staff-dock:has([data-key="ai"]) {overflow-x: auto}
+  .shell .staff-dock:has([data-key="ai"]) button {min-width: 48px; padding-inline: 1px; font-size: 12px}
+}
