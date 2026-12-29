@@ -1,0 +1,419 @@
+import { before, after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { base32 } from '@better-auth/utils/base32';
+import { createOTP } from '@better-auth/utils/otp';
+import { connect, checkRuntime } from '../src/db.ts';
+import { migrate } from '../src/migrate.ts';
+import { provision } from '../src/provision.ts';
+import { buildApp } from '../src/app.ts';
+
+const adminUrl = new URL(process.env.TEST_ADMIN_URL ?? '');
+assert.ok(
+  ['localhost', '127.0.0.1', '[::1]'].includes(adminUrl.hostname),
+  'Use a disposable local PostgreSQL cluster',
+);
+const name = 'icon_test_' + randomBytes(8).toString('hex');
+const operator = connect(adminUrl.href);
+const dbUrl = new URL('/' + name, adminUrl);
+const owner = connect(dbUrl.href);
+const secret = () => randomBytes(32).toString('hex');
+dbUrl.username = name;
+dbUrl.password = secret();
+const pool = connect(dbUrl.href, 3);
+const config = { origin: 'http://localhost:3000', secret: secret() };
+const pw = secret();
+const sms = new Map<string, string>();
+let app: Awaited<ReturnType<typeof buildApp>>;
+const ids: Record<string, string> = {};
+const phones: Record<string, string> = {};
+const member: Record<string, string> = {};
+let a: string, b: string, one: string, two: string;
+const prefix = '/v1/commands/auth/';
+let clients = 0;
+function client() {
+  const remoteAddress = '127.0.0.' + ++clients;
+  const jar = new Map<string, string>();
+  async function request(
+    url: string,
+    body?: object,
+    status = 200,
+    headers: Record<string, string> = {},
+    method: 'GET' | 'POST' | 'DELETE' = body ? 'POST' : 'GET',
+  ) {
+    const response = await app.inject({
+      remoteAddress,
+      method,
+      url: url.startsWith('/') ? url : prefix + url,
+      headers: {
+        cookie: Array.from(jar, ([k, v]) => k + '=' + v).join('; '),
+        origin: config.origin,
+        'idempotency-key': randomUUID(),
+        ...headers,
+      },
+      payload: body,
+    });
+    const data = response.json();
+    assert.equal(
+      response.statusCode,
+      status,
+      url + ' ' + response.statusCode + ' ' + (data.code ?? data.data?.step ?? ''),
+    );
+    for (const cookie of response.cookies) {
+      if (cookie.value) jar.set(cookie.name, encodeURIComponent(cookie.value));
+      else jar.delete(cookie.name);
+    }
+    assert.ok(!response.body.includes(pw));
+    assert.ok(!data.data?.token);
+    return data.data;
+  }
+  const login = (who: string, status = 200) =>
+    request('password', { phone: phones[who], password: pw }, status);
+  return { jar, request, login };
+}
+async function account(who: string, role: string, mallId: string, storeId: string | null = null) {
+  phones[who] = '059' + String(Object.keys(phones).length + 1).padStart(7, '0');
+  ids[who] = await provision(owner, {
+    kind: 'account',
+    name: who,
+    phone: phones[who],
+    password: pw,
+    platformOwner: role === 'super',
+  });
+  if (role !== 'super')
+    member[who] = await provision(owner, { kind: 'membership', accountId: ids[who], role, mallId, storeId });
+}
+before(async () => {
+  await operator.query('CREATE DATABASE ' + name);
+  await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
+  assert.equal(await migrate(owner, name), 2);
+  assert.equal(await migrate(owner, name), 0);
+  a = await provision(owner, { kind: 'mall', name: 'أ' });
+  b = await provision(owner, { kind: 'mall', name: 'ب' });
+  one = await provision(owner, { kind: 'store', name: 'A1', mallId: a });
+  two = await provision(owner, { kind: 'store', name: 'A2', mallId: a });
+  await account('owner', 'owner', a, one);
+  await account('other', 'owner', a, two);
+  await account('cash', 'cashier', a, one);
+  await account('employee', 'employee', a, one);
+  await account('finance', 'finance', b);
+  await account('moderator', 'moderator', a);
+  await account('admin', 'admin', a);
+  await account('platform', 'super', a);
+  app = await buildApp(pool, config, async (m) => {
+    sms.set(m.phoneNumber, m.code);
+  });
+});
+after(async () => {
+  await app?.close();
+  await Promise.all([pool.end(), owner.end()]);
+  await operator.query('DROP DATABASE IF EXISTS ' + name);
+  await operator.query('DROP ROLE IF EXISTS ' + name);
+  await operator.end();
+});
+test('real restricted runtime, closed by default, no cross-mall foreign references', async () => {
+  await assert.rejects(checkRuntime(owner));
+  for (const table of ['membership', 'store', 'guest', 'guest_session'])
+    assert.equal((await pool.query('select * from ' + table)).rowCount, 0);
+  await assert.rejects(pool.query('update principal set platform_owner=true'), { code: '42501' });
+  await assert.rejects(
+    provision(owner, { kind: 'membership', accountId: ids.cash, mallId: b, storeId: one, role: 'owner' }),
+    { code: '23503' },
+  );
+  await assert.rejects(
+    provision(owner, { kind: 'membership', accountId: ids.cash, mallId: b, storeId: null, role: 'owner' }),
+    { code: '23514' },
+  );
+  await assert.rejects(pool.query('delete from access_log'), { code: '42501' });
+});
+test('credential login and logout invalidate the old session cookie', async () => {
+  const c = client();
+  await c.request('/v1/session', undefined, 401);
+  await c.request('password', { phone: phones.cash, password: secret() }, 401);
+  assert.equal((await c.login('cash')).role, 'cashier');
+  const copy = client();
+  for (const [k, v] of c.jar) copy.jar.set(k, v);
+  assert.deepEqual((await c.request('/v1/session')).permissions, ['m.redeem', 'm.settings']);
+  await c.request('/v1/staff', undefined, 403);
+  await c.request('logout', {});
+  await copy.request('/v1/session', undefined, 401);
+});
+test('same-store staff and narrowed permission, replay and revocation in existing session', async () => {
+  const c = client(),
+    emp = client();
+  await c.login('owner');
+  await emp.login('employee');
+  assert.deepEqual((await c.request('/v1/staff')).map((x: { name: string }) => x.name).sort(), [
+    'cash',
+    'employee',
+    'owner',
+  ]);
+  const opt = { 'if-match': '1', 'idempotency-key': randomUUID() };
+  const input = { id: member.employee, permissions: ['m.redeem'], active: true };
+  await c.request('access', { ...input, id: member.other }, 404, opt);
+  await c.request('access', { ...input, id: member.owner }, 403, opt);
+  await c.request('access', { ...input, id: member.cash, permissions: ['m.billing'] }, 403, opt);
+  const result = await c.request('access', input, 200, opt);
+  assert.equal(result.revision, '2');
+  assert.deepEqual(await c.request('access', input, 200, opt), result);
+  await c.request('access', { ...input, active: false }, 409, opt);
+  assert.equal((await owner.query("select * from access_log where action='access'")).rowCount, 1);
+  assert.deepEqual((await emp.request('/v1/session')).permissions, ['m.redeem']);
+  await c.request('access', { ...input, active: false }, 200, { 'if-match': '2' });
+  await emp.request('/v1/session', undefined, 403);
+});
+test('enroll and require a real second factor on subsequent admin and platform logins', async () => {
+  for (const who of ['admin', 'platform']) {
+    const c = client();
+    assert.equal((await c.login(who)).step, 'enroll-mfa');
+    await c.request('/v1/staff', undefined, 403);
+    const setup = await c.request('enrollMfa', { password: pw });
+    const totp = createOTP(base32.decode(new URL(setup.totpURI).searchParams.get('secret')!));
+    const first = await c.request('verifyMfa', { code: await totp.totp() });
+    assert.equal(first.role, who === 'platform' ? 'super' : 'admin');
+    await c.request('logout', {});
+    assert.equal((await c.login(who)).step, 'verify-mfa');
+    await c.request('/v1/session', undefined, 401);
+    const current = await totp.totp();
+    await c.request('verifyMfa', { code: current === '000000' ? '999999' : '000000' }, 401);
+    assert.equal((await c.request('verifyMfa', { code: current })).role, first.role);
+    if (who === 'platform') {
+      assert.equal((await c.request('preview', { mallId: a })).readOnly, true);
+      assert.equal((await c.request('/v1/scope')).mall.id, a);
+      await c.request('/v1/profile', undefined, 403);
+      await c.request('/v1/staff', undefined, 403);
+      assert.equal((await c.request('endPreview', {})).preview, false);
+      await c.request('logout', {});
+      await c.login(who);
+      const backup = { code: setup.backupCodes[0] };
+      assert.equal((await c.request('recoverMfa', backup)).role, 'super');
+      await c.request('logout', {});
+      await c.login(who);
+      await c.request('recoverMfa', backup, 401);
+    }
+  }
+});
+test('guest identity is scoped by mall and a revoked session cannot be replayed', async () => {
+  const c = client();
+  const url = '/v1/visitor/' + a + '/session';
+  const other = '/v1/visitor/' + b + '/session';
+  const first = await c.request(url, {});
+  assert.ok(first.sessionId && first.visitorId);
+  assert.deepEqual(await c.request(url, {}), first);
+  await c.request(other, undefined, 401);
+  await c.request('/v1/visitor/' + randomUUID() + '/session', {}, 404);
+  assert.deepEqual(await c.request(url), first);
+  await c.request('/v1/session', undefined, 401);
+  const original = new Map(c.jar);
+  await c.request(url, undefined, 200, {}, 'DELETE');
+  for (const [key, value] of original) c.jar.set(key, value);
+  await c.request(url, undefined, 401);
+  const second = await c.request(url, {});
+  assert.equal(first.visitorId, second.visitorId);
+  assert.notEqual(first.sessionId, second.sessionId);
+  assert.notEqual((await c.request(other, {})).visitorId, first.visitorId);
+});
+test('no scope leaks between concurrent requests sharing three pooled connections', async () => {
+  const c = client(),
+    d = client();
+  await c.login('owner');
+  await d.login('other');
+  await Promise.all(
+    Array.from({ length: 36 }, async (_, i) => {
+      const people = await (i % 2 ? c : d).request('/v1/staff');
+      assert.deepEqual(
+        people.map((x: { name: string }) => x.name).sort(),
+        i % 2 ? ['cash', 'employee', 'owner'] : ['other'],
+      );
+    }),
+  );
+  assert.equal((await pool.query('select * from membership')).rowCount, 0);
+});
+test('strict validation, wrong origin, no public signup or demo shortcut, IP limit', async () => {
+  const c = client();
+  await c.request('password', { phone: phones.cash, password: pw, role: 'super' }, 422);
+  await c.request('password', { phone: phones.cash, password: pw }, 403, { origin: 'https://other.invalid' });
+  await c.request('enter', { userId: ids.platform }, 404);
+  await c.request('/api/auth/sign-up/email', {}, 404);
+  await c.request('password', { phone: phones.cash, password: pw }, 422, { 'idempotency-key': '' });
+  const d = client();
+  for (let i = 0; i < 8; i++) await d.request('password', {}, 422);
+  await d.request('password', {}, 429);
+});
+test('memberships must be selected explicitly and cannot target another account', async () => {
+  const extra = await provision(owner, {
+    kind: 'membership',
+    mallId: a,
+    accountId: ids.finance,
+    role: 'cashier',
+    storeId: two,
+  });
+  const c = client();
+  assert.equal((await c.login('finance')).step, 'select');
+  await c.request('select', { membershipId: member.owner }, 403);
+  assert.equal((await c.request('select', { membershipId: member.finance })).mallId, b);
+  assert.equal((await c.request('select', { membershipId: extra })).storeId, two);
+  await c.request('/v1/staff', undefined, 403);
+  await owner.query('update principal set active=false where id=$1', [ids.finance]);
+  await c.request('/v1/session', undefined, 401);
+  await c.login('finance', 401);
+});
+test('real OTP generated by Better Auth, simulated sender, wrong code and replay denied', async () => {
+  const c = client();
+  const fake = await c.request('find', { phone: '0500000999' });
+  assert.ok(fake.challengeId && !sms.has('0500000999'));
+  const challenge = await c.request('find', { phone: phones.cash });
+  const code = sms.get(phones.cash)!;
+  assert.match(code, /^\d{6}$/);
+  await c.request('verify', { ...challenge, code: code === '000000' ? '999999' : '000000' }, 401);
+  const session = await c.request('verify', { ...challenge, code });
+  assert.equal(session.role, 'cashier');
+  await c.request('verify', { ...challenge, code }, 401);
+});
+test('stale concurrent staff updates have only one winner and one audit', async () => {
+  const c = client(),
+    d = client();
+  await c.login('owner');
+  await d.login('owner');
+  const responses = await Promise.all(
+    [c, d].map((x) =>
+      app.inject({
+        method: 'POST',
+        url: prefix + 'access',
+        headers: {
+          origin: config.origin,
+          'if-match': '1',
+          'idempotency-key': randomUUID(),
+          cookie: Array.from(x.jar, ([k, v]) => k + '=' + v).join('; '),
+        },
+        payload: { id: member.cash, permissions: ['m.redeem'], active: true },
+      }),
+    ),
+  );
+  assert.deepEqual(responses.map((r) => r.statusCode).sort(), [200, 409]);
+  assert.equal(
+    (await owner.query("select * from access_log where target=$1 and action='access'", [member.cash]))
+      .rowCount,
+    1,
+  );
+});
+test('password change invalidates both existing sessions and old password', async () => {
+  const c = client(),
+    d = client();
+  await c.login('moderator');
+  await d.login('moderator');
+  const next = secret();
+  await c.request('changePassword', { currentPassword: pw, password: next });
+  await c.request('/v1/session', undefined, 401);
+  await d.request('/v1/session', undefined, 401);
+  await c.login('moderator', 401);
+  assert.equal((await c.request('password', { phone: phones.moderator, password: next })).role, 'moderator');
+});
+test('contact update uses revisions and cannot set an auth role or switch sign-in identity', async () => {
+  const c = client();
+  await c.login('other');
+  const profile = { name: 'فرع ٢', email: 'staff@example.org', notify: { notices: true } };
+  const rev = { 'if-match': '1', 'idempotency-key': randomUUID() };
+  await c.request('profile', { ...profile, role: 'super' }, 422, rev);
+  assert.equal((await c.request('profile', profile, 200, rev)).revision, '2');
+  assert.equal((await c.request('profile', profile, 200, rev)).revision, '2');
+  await c.request('profile', { ...profile, name: 'stale' }, 409, rev);
+  await c.request('profile', profile, 409, { 'if-match': '1' });
+  assert.deepEqual(await c.request('/v1/profile'), { ...profile, revision: '2' });
+  assert.equal((await c.request('/v1/scope')).store.id, two);
+});
+test('password recovery ticket is private, single use, and revokes sessions', async () => {
+  const who = 'other';
+  const c = client();
+  await c.login(who);
+  const d = client();
+  const req = await d.request('requestReset', { phone: phones[who] });
+  assert.deepEqual(req, { requested: true });
+  const resetTicket = sms.get(phones[who]);
+  assert.ok(resetTicket && resetTicket.length >= 20);
+  const password = secret();
+  await d.request('setPassword', { resetTicket, password });
+  await d.request('setPassword', { resetTicket, password }, 401);
+  await c.request('/v1/session', undefined, 401);
+  assert.equal((await d.request('password', { phone: phones[who], password })).role, 'owner');
+});
+test('suspension blocks changes but does not prevent sign-out', async () => {
+  const c = client();
+  await c.login('owner');
+  await owner.query('update mall set active=false where id=$1', [a]);
+  assert.equal((await c.request('/v1/session')).readOnly, true);
+  await c.request('access', { id: member.cash, permissions: null, active: false }, 403, { 'if-match': '2' });
+  await c.request('/v1/visitor/' + a + '/session', {}, 404);
+  await c.request('logout', {});
+  await owner.query('update mall set active=true where id=$1', [a]);
+});
+test('real loopback HTTP sign-in sets a private cookie, with SMS disabled by default', async () => {
+  const live = await buildApp(pool, config);
+  try {
+    const url = await live.listen({ port: 0, host: '127.0.0.1' });
+    const post = (method: string, data: object) =>
+      fetch(url + prefix + method, {
+        method: 'POST',
+        headers: {
+          origin: config.origin,
+          'content-type': 'application/json',
+          'idempotency-key': randomUUID(),
+        },
+        body: JSON.stringify(data),
+      });
+    assert.equal((await fetch(url + '/health/ready')).status, 200);
+    assert.equal((await post('find', { phone: phones.cash })).status, 503);
+    const login = await post('password', { phone: phones.cash, password: pw });
+    assert.equal(login.status, 200);
+    assert.match(login.headers.get('set-cookie') ?? '', /HttpOnly/i);
+    const cookie = login.headers
+      .getSetCookie()
+      .map((v) => v.split(';')[0])
+      .join('; ');
+    const session = await fetch(url + '/v1/session', { headers: { cookie } });
+    assert.equal(session.status, 200);
+    assert.equal((await session.json()).data.role, 'cashier');
+    assert.equal(session.headers.get('cache-control'), 'no-store');
+  } finally {
+    await live.close();
+  }
+});
+test('database policies block foreign reads and writes even without a WHERE scope filter', async () => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `select set_config('icon.actor',$1,true),set_config('icon.mall',$2,true),
+      set_config('icon.store',$3,true),set_config('icon.staff','on',true)`,
+      [ids.owner, a, one],
+    );
+    assert.deepEqual((await client.query('select id from store')).rows, [{ id: one }]);
+    assert.equal((await client.query('select * from membership where store_id=$1', [two])).rowCount, 0);
+    assert.equal(
+      (await client.query('update membership set active=false where user_id=$1', [ids.finance])).rowCount,
+      0,
+    );
+    assert.equal(
+      (await client.query('update membership set active=false where user_id=$1', [ids.owner])).rowCount,
+      0,
+    );
+    await client.query('ROLLBACK');
+    assert.equal((await client.query('select * from membership')).rowCount, 0);
+  } finally {
+    client.release(true);
+  }
+});
+test('expired session and suspended store immediately lose access', async () => {
+  const c = client();
+  await c.login('owner');
+  await owner.query('update store set active=false where id=$1', [one]);
+  await c.request('/v1/staff', undefined, 403);
+  await owner.query('update store set active=true where id=$1', [one]);
+  await owner.query('update "session" set "expiresAt"=now() where "userId"=$1', [ids.owner]);
+  await c.request('/v1/session', undefined, 401);
+});
+test('migration runner refuses changed history or a privileged runtime login', async () => {
+  await assert.rejects(migrate(owner, adminUrl.username));
+  await owner.query("update icon_migrations set digest='changed' where name='002_scope.sql'");
+  await assert.rejects(migrate(owner, name), /Migration history mismatch/);
+});

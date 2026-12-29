@@ -1,0 +1,101 @@
+import { randomBytes, createHmac } from 'node:crypto';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { bind, type DB } from './db.ts';
+import { requireAccess } from './access.ts';
+import type { Settings } from './identity.ts';
+
+type Visit = { id: string; visitorId: string; expiresAt: string };
+const token = () => randomBytes(32).toString('hex');
+const read = (r: FastifyRequest, name: string) =>
+  r.headers.cookie
+    ?.split(';')
+    .map((v) => v.trim())
+    .find((v) => v.startsWith(name + '='))
+    ?.slice(name.length + 1);
+const opaque = z.string().regex(/^[0-9a-f]{64}$/);
+
+// Entry by explicit mall choice only. QR resolution belongs to P3.
+export function guestRoutes(app: FastifyInstance, db: DB, config: Settings) {
+  const digest = (value: string) => createHmac('sha256', config.secret).update(value).digest('hex');
+  const cookie = (reply: FastifyReply, name: string, value: string, age: number) =>
+    reply.header(
+      'set-cookie',
+      name +
+        '=' +
+        value +
+        '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' +
+        age +
+        (config.origin.startsWith('https:') ? '; Secure' : ''),
+    );
+  const endpoint = '/v1/visitor/:mallId/session';
+  for (const method of ['POST', 'GET', 'DELETE'] as const) {
+    app.route({
+      method,
+      url: endpoint,
+      handler: async (r, reply) => {
+        const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
+        if (method === 'DELETE') requireAccess(r.headers.origin === config.origin);
+        if (method === 'POST') z.strictObject({}).parse(r.body);
+        const device = opaque.safeParse(read(r, 'icon_device')).data;
+        const bearer = opaque.safeParse(read(r, 'icon_guest')).data;
+        const create = method === 'POST';
+        requireAccess(create || (device && bearer), 401);
+        const subjectToken = device ?? token();
+        const subject = digest(mallId + ':' + subjectToken);
+        const issued = token();
+        const data = await db.transaction(async (tx) => {
+          await bind(tx, 'mall', mallId);
+          await bind(tx, 'subject', subject);
+          requireAccess(
+            (await tx.execute(sql`select 1 from mall where id=${mallId} and active`)).rowCount,
+            404,
+          );
+          if (bearer) {
+            const {
+              rows: [active],
+            } =
+              await tx.execute<Visit>(sql`select id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"
+            from guest_session where token_digest=${digest(bearer)} and revoked_at is null and expires_at>now()`);
+            if (active) {
+              if (method === 'DELETE')
+                await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
+              return { ...active, created: false };
+            }
+          }
+          requireAccess(create, 401);
+          await tx.execute(
+            sql`insert into guest(mall_id,subject) values(${mallId},${subject}) on conflict do nothing`,
+          );
+          const {
+            rows: [session],
+          } =
+            await tx.execute<Visit>(sql`insert into guest_session(mall_id,visitor_id,token_digest,expires_at)
+          select mall_id,id,${digest(issued)},now()+interval '30 minutes' from guest where subject=${subject}
+          returning id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"`);
+          return { ...session, created: true };
+        });
+        if (data.created) {
+          if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
+          cookie(reply, 'icon_guest', issued, 1800);
+        }
+        if (method === 'DELETE') cookie(reply, 'icon_guest', '', 0);
+        return {
+          ok: true,
+          requestId: r.id,
+          data:
+            method === 'DELETE'
+              ? { signedOut: true }
+              : {
+                  role: 'visitor',
+                  mallId,
+                  visitorId: data.visitorId,
+                  sessionId: data.id,
+                  expiresAt: Number(data.expiresAt),
+                },
+        };
+      },
+    });
+  }
+}

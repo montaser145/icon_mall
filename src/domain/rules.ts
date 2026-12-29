@@ -1,6 +1,7 @@
+import { ROLE_PERMS } from './permissions';
 import { baseTokens, dollars, price, ratesFor, units } from './pricing';
 /** قواعد العمل: دوال خالصة بلا واجهة ولا تخزين. نفسها تُنقل إلى الخادم لاحقًا. */
-import type { AiConfig, Coupon, DB, Feature, ID, Invoice, Lifecycle, Mall, Moderated, Offer, Perm, Product, RedeemResult, Role, Store, Subscription, User } from './types';
+import type { AiConfig, Coupon, DB, Feature, ID, Invoice, Lifecycle, Mall, Moderated, Offer, Perm, Product, RedeemResult, Store, Subscription, User } from './types';
 
 export const DAY = 864e5;
 export const dayKey = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -9,18 +10,7 @@ export const startOfMonth = (t: number) => { const d = new Date(t); d.setHours(0
 export const addMonths = (t: number, m: number) => { const d = new Date(t); const day = d.getDate(); d.setMonth(d.getMonth() + m); if (d.getDate() !== day) d.setDate(0); return d.getTime(); };
 
 /* ---------- الصلاحيات ---------- */
-const MALL_ALL: Perm[] = ['dashboard', 'stores', 'categories', 'moderation', 'campaigns', 'content', 'subs', 'finance', 'ai', 'knowledge', 'convs', 'structure', 'reports', 'staff', 'audit', 'settings'];
-const SHOP_ALL: Perm[] = ['m.dashboard', 'm.store', 'm.products', 'm.offers', 'm.coupons', 'm.redeem', 'm.billing', 'm.analytics', 'm.staff', 'm.settings'];
-export const ROLE_PERMS: Record<Role, Perm[]> = {
-  super: ['platform'],
-  admin: MALL_ALL,
-  finance: ['dashboard', 'subs', 'finance', 'reports'],
-  moderator: ['dashboard', 'moderation', 'campaigns', 'content', 'knowledge', 'convs'],
-  owner: SHOP_ALL,
-  employee: ['m.dashboard', 'm.products', 'm.offers', 'm.coupons', 'm.redeem', 'm.settings'],
-  cashier: ['m.redeem', 'm.settings'],
-  visitor: [],
-};
+export { ROLE_PERMS };
 export const permsOf = (u: User | null): Perm[] => (!u || !u.active ? [] : u.perms ?? ROLE_PERMS[u.role]);
 export const can = (u: User | null, p: Perm) => permsOf(u).includes(p);
 

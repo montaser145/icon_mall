@@ -1,0 +1,71 @@
+import { createHash } from 'node:crypto';
+import { readFile, readdir } from 'node:fs/promises';
+import pg from 'pg';
+import { z } from 'zod';
+import { connect } from './db.ts';
+
+export async function migrate(pool: pg.Pool, runtime: string) {
+  const role = pg.escapeIdentifier(
+    z
+      .string()
+      .regex(/^[a-z][a-z0-9_]{0,62}$/)
+      .parse(runtime),
+  );
+  const dir = new URL('../sql/', import.meta.url);
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('icon:migrations'))");
+    const { rows } = await db.query(
+      `SELECT 1 FROM pg_roles WHERE rolname=$1 AND rolname<>current_user
+      AND rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)`,
+      [runtime],
+    );
+    if (!rows.length) throw new Error('Create a dedicated restricted login first');
+    await db.query('SET LOCAL search_path = public');
+    await db.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+    await db.query(
+      'CREATE TABLE IF NOT EXISTS icon_migrations (name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz DEFAULT now())',
+    );
+    const files = (await readdir(dir)).filter((f) => /^\d+_\w+\.sql$/.test(f)).sort();
+    const applied = (await db.query('SELECT * FROM icon_migrations ORDER BY name')).rows;
+    if (applied.length > files.length) throw new Error('Database ahead of application');
+    for (const [i, file] of files.entries()) {
+      const source = await readFile(new URL(file, dir), 'utf8');
+      const digest = createHash('sha256').update(source).digest('hex');
+      if (applied[i]) {
+        if (applied[i].digest !== digest || applied[i].name !== file)
+          throw new Error('Migration history mismatch: ' + file);
+        continue;
+      }
+      await db.query(source);
+      await db.query('INSERT INTO icon_migrations(name,digest) VALUES ($1,$2)', [file, digest]);
+    }
+    await db.query(`
+      GRANT USAGE ON SCHEMA public TO ${role};
+      GRANT SELECT,INSERT,UPDATE,DELETE ON "user","account","session",verification,"twoFactor",login_challenge,login_limit,auth_context TO ${role};
+      GRANT SELECT ON principal,mall,store,membership TO ${role};
+      GRANT UPDATE(contact_email,notify,revision) ON principal TO ${role};
+      GRANT UPDATE(active,permissions,revision) ON membership TO ${role};
+      GRANT INSERT ON access_log TO ${role};
+      GRANT SELECT,INSERT,UPDATE(result) ON command_result TO ${role};
+      GRANT SELECT,INSERT ON guest,guest_session TO ${role};
+      GRANT UPDATE(revoked_at) ON guest_session TO ${role};
+    `);
+    await db.query('COMMIT');
+    return files.length - applied.length;
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  } finally {
+    db.release();
+  }
+}
+if (import.meta.main) {
+  const pool = connect(process.env.MIGRATION_DATABASE_URL ?? '');
+  try {
+    console.log('Applied', await migrate(pool, process.env.APP_DB_ROLE ?? ''));
+  } finally {
+    await pool.end();
+  }
+}

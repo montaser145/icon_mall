@@ -1,0 +1,39 @@
+import pg from 'pg';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { sql } from 'drizzle-orm';
+import { z } from 'zod';
+
+export const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ });
+export function connect(connectionString: string, max = 10) {
+  const pool = new pg.Pool({
+    connectionString: databaseUrl.parse(connectionString),
+    max,
+    connectionTimeoutMillis: 5000,
+    idleTimeoutMillis: 10000,
+    statement_timeout: 8000,
+    idle_in_transaction_session_timeout: 10000,
+  });
+  pool.on('error', () => console.error('Database connection interrupted'));
+  return pool;
+}
+export const database = (pool: pg.Pool) => drizzle(pool);
+export type DB = ReturnType<typeof database>;
+export type Tx = Parameters<Parameters<DB['transaction']>[0]>[0];
+export async function bind(
+  tx: Tx,
+  key: 'actor' | 'store' | 'mall' | 'staff' | 'scope' | 'subject',
+  value: string | null,
+) {
+  await tx.execute(sql`select set_config(${'icon.' + key}, ${value ?? ''}, true)`);
+}
+export async function checkRuntime(pool: pg.Pool) {
+  const { rows } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb
+    OR has_schema_privilege('public','CREATE') OR pg_has_role(c.relowner,'MEMBER')
+    OR has_table_privilege('principal','INSERT') OR has_column_privilege('principal','platform_owner','UPDATE'))
+    AND NOT EXISTS (SELECT FROM pg_class t WHERE t.oid IN
+      ('public.store'::regclass,'public.guest'::regclass,'public.guest_session'::regclass,
+       'public.membership'::regclass,'public.access_log'::regclass,'public.command_result'::regclass)
+      AND (NOT t.relrowsecurity OR NOT t.relforcerowsecurity OR pg_has_role(t.relowner,'MEMBER'))) AS ok
+    FROM pg_roles JOIN pg_class c ON c.oid='public.membership'::regclass WHERE rolname=current_user`);
+  if (!rows[0]?.ok) throw new Error('A restricted migrated application role is required');
+}

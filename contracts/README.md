@@ -1,10 +1,10 @@
 # ICON Mall · P0 baseline
 
-Target decisions for P1 onward, based on UI-08.1. Only the frontend mock runs today. No live tenant, credentials, API client, SQL, database, jobs or AI calls. Examples under this directory run in tests only. Passing them does not establish server enforcement.
+Target decisions for P1 onward, based on UI-08.1. P1 adds a separate [identity API](../server/src/app.ts) and [PostgreSQL migrations](../server/sql). The UI still runs on mocks. The contracts below describe the target, including later phases.
 
 ## Boundaries and delivery order
 
-Keep React, Vite and Three.js. Build one modular Node.js application in TypeScript with Fastify, PostgreSQL, Drizzle and Better Auth. Use Zod for strict request validation subject to P1 review. Verify supported releases before locking dependencies. Separate modules own their writes. Use an internal call inside the transaction for consistency, then deliver notices and derived metrics after commit. Start with PostgreSQL and scheduled work. Add Redis/BullMQ for measured queue pressure, pgvector only after measuring Arabic retrieval misses. Use private R2 objects with scoped uploads. Keep the model provider replaceable behind the assistant. Start with Responses API tool calls. Route requests through Cloudflare and Caddy. Redact private data before sending errors to Sentry. None of these are dependencies of this branch.
+Keep React, Vite and Three.js. Build one modular Node.js application in TypeScript with Fastify, PostgreSQL, Drizzle and Better Auth. Use Zod for strict request validation. Separate modules own their writes. Use an internal call inside the transaction for consistency, then deliver notices and derived metrics after commit. Start with PostgreSQL and scheduled work. Add Redis/BullMQ for measured queue pressure, pgvector only after measuring Arabic retrieval misses. Use private R2 objects with scoped uploads. Keep the model provider replaceable behind the assistant. Start with Responses API tool calls. Route requests through Cloudflare and Caddy. Redact private data before sending errors to Sentry. The API has its own dependency lockfile.
 
 | Owner | Inputs and decisions | Published results |
 |---|---|---|
@@ -18,6 +18,17 @@ Keep React, Vite and Three.js. Build one modular Node.js application in TypeScri
 | P13–15 Release | Cross-tenant, concurrent, load and real-device tests | Pilot in one mall before commercial rollout |
 
 **First vertical slice** — open a QR link, resolve a tenant, list its directory and retrieve one mapped unit. Follow with a merchant submission, mall approval, visitor discovery, confirmed claim and cashier redemption. The hard budget gate precedes any paid call, even though cost dashboards come later.
+
+## Running P1
+
+Use Node 24 and PostgreSQL 15 or later. Run commands in `server/` after `npm ci`. Keep credentials in process environment, outside Vite.
+
+1. Use a dedicated empty database with a migration owner and a separate restricted login. Set `MIGRATION_DATABASE_URL` for the owner and `APP_DB_ROLE` to the login name. Run `npm run migrate`. The runner locks, checks migration history and grants runtime access.
+2. Run `npm run provision` as the migration operator. Pass one JSON object on stdin per invocation. Each returns its UUID. Create `mall` with name, `store` with mallId and name, `account` with name, local phone and password, then `membership` with accountId, mallId, storeId (null for mall staff) and role. Use the `kind` field for each object. A platform account uses platformOwner true and no membership.
+3. Start a separate process with only the restricted `DATABASE_URL`, same-origin `APP_ORIGIN`, a random `BETTER_AUTH_SECRET` of at least 32 bytes and optional `PORT`. Run `npm start`. It listens on loopback. Check `/health/ready`. SMS login and reset delivery require a sender injected into buildApp. The default server leaves them disabled.
+4. For integration tests set `TEST_ADMIN_URL` to a disposable local cluster administrator URL. Run `npm run typecheck` and `npm test`. Tests create and remove a randomly named database and login.
+
+POST JSON to `/v1/commands/auth/password` with phone, password, Origin and Idempotency-Key. Keep HttpOnly cookies. Follow any step with `enrollMfa`, `verifyMfa` or `select` in the same group. Read `/v1/session` for the active role. Profile and access changes use a numeric If-Match revision and replay a matching authorized key for 24 hours. Guest entry at `/v1/visitor/{mallId}/session` is for explicit mall selection. QR resolution remains in P3.
 
 ## Pilot proposals for team review
 
