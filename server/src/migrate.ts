@@ -23,6 +23,8 @@ export async function migrate(pool: pg.Pool, runtime: string) {
     );
     if (!rows.length) throw new Error('Create a dedicated restricted login first');
     await db.query('SET LOCAL search_path = public');
+    // Building an index on a grown table can outlast the request timeout. Waiting for a lock must not.
+    await db.query("SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '10s'");
     await db.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
     await db.query(
       'CREATE TABLE IF NOT EXISTS icon_migrations (name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz DEFAULT now())',
@@ -54,6 +56,8 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT UPDATE(ended_at) ON occupancy TO ${role};
       GRANT UPDATE(revision) ON map_version TO ${role};
       GRANT UPDATE(qr_id) ON guest_session TO ${role};
+      GRANT EXECUTE ON FUNCTION catalog_photo(uuid,uuid,text),catalog_fold(text) TO ${role};
+      GRANT INSERT ON catalog_image TO ${role};
       GRANT EXECUTE ON FUNCTION catalog_access(text,boolean),catalog_next_change(),visitor_catalog() TO ${role};
       GRANT EXECUTE ON FUNCTION billing_access(text,boolean),billing_platform() TO ${role};
       GRANT UPDATE(annual_minor,billing_revision,saas_end,trial_enabled) ON mall TO ${role};
@@ -63,13 +67,14 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT SELECT,INSERT ON billing_posting TO ${role};
       GRANT SELECT,INSERT ON catalog_event,catalog_item TO ${role};
       GRANT UPDATE(candidate,approved,submitted_by,revision,state,pub,held,stock,units,updated_at) ON catalog_item TO ${role};
+      GRANT SELECT,INSERT,DELETE ON totp_used TO ${role};
       GRANT SELECT ON principal,mall,store,membership TO ${role};
       GRANT UPDATE(contact_email,notify,revision) ON principal TO ${role};
       GRANT UPDATE(active,permissions,revision) ON membership TO ${role};
       GRANT INSERT ON access_log TO ${role};
       GRANT SELECT,INSERT,UPDATE(result) ON command_result TO ${role};
       GRANT SELECT,INSERT ON guest,guest_session TO ${role};
-      GRANT UPDATE(revoked_at) ON guest_session TO ${role};
+      GRANT UPDATE(revoked_at,expires_at) ON guest_session TO ${role};
     `);
     await db.query('COMMIT');
     return files.length - applied.length;
@@ -81,7 +86,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
   }
 }
 if (import.meta.main) {
-  const pool = connect(process.env.MIGRATION_DATABASE_URL ?? '');
+  const pool = connect(process.env.MIGRATION_DATABASE_URL ?? '', 1);
   try {
     console.log('Applied', await migrate(pool, process.env.APP_DB_ROLE ?? ''));
   } finally {

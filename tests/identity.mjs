@@ -56,12 +56,16 @@ async function check(p, title) {
   );
   assert.deepEqual(errors, []);
   if (process.env.IDENTITY_SNAPSHOTS)
-    await p.screenshot({ path: process.env.IDENTITY_SNAPSHOTS + '/' + (checks + 1) + '.png' });
+    await p.screenshot({
+      path: process.env.IDENTITY_SNAPSHOTS + '/' + (checks + 1) + '.png',
+    });
   if (!(await p.evaluate(() => !!window.axe)))
     await p.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
   const failures = await p.evaluate(async () =>
     (
-      await window.axe.run({ runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })
+      await window.axe.run({
+        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] },
+      })
     ).violations.map((x) => [x.id, x.nodes.map((n) => n.target)]),
   );
   assert.deepEqual(failures, [], title);
@@ -91,7 +95,11 @@ try {
   const mallId = await provision(owner, { kind: 'mall', name: 'أيقون مول' });
   await importIcon(owner, mallId, true);
   const other = await provision(owner, { kind: 'mall', name: 'Mall B' });
-  const storeId = await provision(owner, { kind: 'store', name: 'متجر الورد', mallId });
+  const storeId = await provision(owner, {
+    kind: 'store',
+    name: 'متجر الورد',
+    mallId,
+  });
   await owner.query("update mall set saas_end=now()+interval '1 month'");
   const roles = ['owner', 'cashier', 'employee', 'admin', 'super', 'finance', 'moderator'];
   for (const [i, role] of roles.entries()) {
@@ -142,6 +150,16 @@ try {
   await p.locator('input[name=name]').waitFor();
   assert.equal(await p.inputValue('input[name=name]'), 'ورد');
   await check(p, 'profile persisted across reload');
+  await p.fill('input[name=name]', 'تعديل لم يُحفظ');
+  await p.route('**/v1/session', (r) => r.abort());
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor();
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await p.unroute('**/v1/session');
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor({ state: 'detached' });
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await check(p, 'a dropped connection keeps unsaved edits');
   await p.click('[data-key=staff]');
   await p.locator('summary').filter({ hasText: 'Staff 2' }).click();
   const edit = p.locator('.person[open]');
@@ -170,6 +188,13 @@ try {
   await active.check();
   await edit.locator('button').click();
   await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  await edit.locator('[value="m.offers"]').check();
+  await edit.locator('button').click();
+  await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  const { rows: restored } = await owner.query(
+    `select m.permissions from membership m join "user" u on u.id=m.user_id where u.name='Staff 2'`,
+  );
+  assert.deepEqual(restored, [{ permissions: null }], 'full access follows the role default');
   await owner.query(
     `with people as (
     insert into "user"(name,email,"phoneNumber")
@@ -302,6 +327,27 @@ try {
   await live.locator('canvas[data-route]').waitFor();
   await live.locator('.geo-leg').filter({ hasText: 'المصعد' }).waitFor();
   await check(live, 'route from QR through the lift');
+  await live.route('**/directory?**', (r) => r.abort());
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await live.getByRole('alert').waitFor();
+  assert.ok(await live.locator('.geo-leg').isVisible());
+  await live.unroute('**/directory?**');
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await live.getByRole('alert').waitFor({ state: 'detached' });
+  await check(live, 'a dropped connection keeps the active route');
+  await a.click('[data-key=structure]');
+  await a.getByText('إضافة فئة', { exact: true }).click();
+  const category = a.locator('details[open] form');
+  await category.locator('[name=ar]').fill('كتب');
+  await category.locator('[name=en]').fill('Books');
+  await category.locator('button').click();
+  await a.locator('.structure [role=status]').waitFor();
+  const reread = live.waitForResponse((r) => r.url().includes('/directory?') && r.ok());
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await reread;
+  await live.waitForTimeout(400);
+  assert.ok(await live.locator('.geo-leg').isVisible());
+  await check(live, 'management edits elsewhere keep the active route');
   await live.getByText('التالي', { exact: true }).tap();
   await live.locator('.geo-leg').filter({ hasText: 'الوجهة' }).waitFor();
   await live.getByRole('button', { name: '2D' }).tap();
@@ -384,13 +430,52 @@ try {
   await denied.reload();
   await denied.getByText('هذا المحل غير متاح على الخريطة.').waitFor();
   await check(denied, 'hidden shop disappears from deep links');
+  await a.getByText('المحل غادر المول؟').click();
+  await a.getByText('إخلاء الوحدة').click();
+  await a.getByText('إضافة إلى الدليل', { exact: true }).waitFor();
+  await check(a, 'free the unit of a departed store');
+  await owner.query("update guest_session set expires_at=now()+interval '8 minutes'");
+  await denied.goto(origin + '/?mall=' + mallId + '#v-stores');
+  await denied.reload();
+  await denied.locator('article').first().waitFor();
+  const renewed = denied.waitForResponse(
+    (r) => r.url().endsWith('/session') && r.request().method() === 'POST',
+  );
+  await denied.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.ok((await (await renewed).json()).data.expiresAt - Date.now() > 29 * 60000);
+  await check(denied, 'a visit in use is extended');
+  await owner.query('update mall set active=false where id=$1', [mallId]);
+  const paused = await page(390);
+  await paused.goto(origin + '/#shop-account');
+  await login(paused, 2);
+  await paused.locator('[name=old]').waitFor();
+  assert.ok(await paused.getByRole('button', { name: 'احفظ التغييرات' }).isDisabled());
+  await paused.fill('[name=old]', pw);
+  await paused.fill('[name=next]', secret());
+  await paused.fill('[name=confirm]', await paused.inputValue('[name=next]'));
+  await paused.getByRole('button', { name: 'غيّر كلمة السر' }).click();
+  await paused.locator('#lp').waitFor();
+  await check(paused, 'password can be replaced while the mall is suspended');
+  await owner.query('update mall set active=true where id=$1', [mallId]);
   await Promise.all([p, e, cashier, m, live, denied, g].map((screen) => screen.context().close()));
   // P5. Restore the hidden listing. The subscribed features now come from the real billing UI.
   await owner.query('update listing set listed=true where mall_id=$1 and store_id=$2', [mallId, storeId]);
+  await owner.query(
+    `insert into occupancy(mall_id,store_id,unit_id) select mall_id,store_id,unit_id from occupancy
+    where store_id=$1 order by started_at desc limit 1`,
+    [storeId],
+  );
   const tap = async (screen, name) => screen.getByRole('button', { name, exact: true }).tap();
   const exact = (screen, name) => screen.getByText(name, { exact: true });
   current = a;
+  // The open page learned that the mall was stopped. It is running again before the next session check.
+  await owner.query('update mall set active=false where id=$1', [mallId]);
+  await a.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await a.getByText('المول موقوف. القراءة فقط.').waitFor();
+  await owner.query('update mall set active=true where id=$1', [mallId]);
   await a.locator('[data-key=billing]').tap();
+  await a.locator('[name=billingStore]').waitFor({ timeout: 5000 });
+  await check(a, 'a page recovers by itself when the mall comes back');
   await a.selectOption('[name=billingStore]', storeId);
   await exact(a, 'إنشاء باقة').tap();
   await a.fill('.billing [name=ar]', 'الباقة الشهرية');
@@ -449,14 +534,38 @@ try {
   await exact(a, '-50.00 ILS').waitFor();
   await check(a, 'separate negative reversal and unchanged original receipt');
   await exact(a, 'تسجيل دفعة').tap();
+  // The payment is saved but its answer is lost. Pressing again must not take the money twice.
+  const before = (await owner.query('select count(*)::int as n from billing_posting')).rows[0].n;
+  await a.route(
+    '**/commands/admin/pay',
+    async (r) => {
+      await r.fetch();
+      await r.abort();
+    },
+    { times: 1 },
+  );
+  const lost = a.waitForEvent('requestfailed');
+  await tap(a, 'تأكيد القبض وإصدار سند');
+  await lost;
+  await a.waitForTimeout(800);
   await tap(a, 'تأكيد القبض وإصدار سند');
   await exact(a, 'مدفوعة').waitFor();
-  await check(a, 'full cash settlement');
+  assert.equal(
+    (await owner.query('select count(*)::int as n from billing_posting')).rows[0].n,
+    before + 1,
+  );
+  await check(a, 'full cash settlement, once, although the first answer was lost');
   await merchant.locator('[data-key=catalog]').tap();
   await tap(merchant, 'إضافة منتج');
   await merchant.fill('[name=ar]', 'باقة ورد');
   await merchant.fill('[name=en]', 'Roses');
   await merchant.fill('[name=price]', '١٢٫٥٠');
+  await merchant.setInputFiles('input[type=file]', {
+    name: 'roses.png',
+    mimeType: 'image/png',
+    buffer: await merchant.screenshot(),
+  });
+  await merchant.locator('img[src^="data:image/jpeg"]').waitFor();
   await check(merchant, '320 touch product editor and Arabic price');
   await tap(merchant, 'أرسل للموافقة');
   const product = merchant.locator('article[data-kind=product]');
@@ -485,7 +594,19 @@ try {
   await a.getByText('لا توجد عناصر بهذه الحالة.').waitFor();
   await visitor.reload();
   await visitor.getByText('12.50 ₪').waitFor();
+  const picture = visitor.locator('article img');
+  assert.match(await picture.getAttribute('src'), /^\/v1\/media\//);
+  await picture.scrollIntoViewIfNeeded();
+  await visitor.waitForFunction(() => document.querySelector('article img')?.naturalWidth > 0);
   await check(visitor, 'approved price persisted after reload');
+  await visitor.route('**/catalog?**', (r) => r.abort());
+  await visitor.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await visitor.getByRole('alert').waitFor();
+  assert.ok(await visitor.getByText('12.50 ₪').isVisible());
+  await visitor.unroute('**/catalog?**');
+  await visitor.getByRole('button', { name: 'إعادة المحاولة' }).tap();
+  await visitor.getByRole('alert').waitFor({ state: 'detached' });
+  await check(visitor, 'a dropped connection keeps the products on screen');
   await tap(merchant, 'تحديث القائمة');
   await product.getByText('معتمد').waitFor();
   await tap(merchant, 'إنشاء عرض');
@@ -572,9 +693,11 @@ try {
   await freeListing.locator('a[href^="#v-catalog"]').tap();
   await visitor.getByText('12.50 ₪').waitFor();
   await check(visitor, 'resuming restores the previously approved catalog');
-  await owner.query("update catalog_grant set ends_at=now()+interval '4 seconds' where store_id=$1", [
+  // The test edits the database behind the server, so let its 5 second memory of the next change lapse.
+  await owner.query("update catalog_grant set ends_at=now()+interval '12 seconds' where store_id=$1", [
     storeId,
   ]);
+  await visitor.waitForTimeout(5200);
   await visitor.locator('a[href="#v-stores"]').tap();
   await visitor.locator('.geo-filters input').fill('Flowers');
   const promo = freeListing.locator('a[href^="#v-catalog"]');
