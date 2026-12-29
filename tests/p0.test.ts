@@ -1,4 +1,6 @@
-import { canRead, confirmationMatches } from '../contracts/policy';
+import { applyEvent, startReply, type ReplyEvent } from '../contracts/stream';
+import { answer } from '../src/domain/assistant';
+import { canRead, confirmationMatches, retryDecision, featureEnabled } from '../contracts/policy';
 import { expect, it, expectTypeOf } from 'vitest';
 import { seed } from '../src/data/seed';
 import { selectSource } from '../src/data/source';
@@ -88,7 +90,7 @@ it('keeps shape IDs on units after a swap and never guesses unmapped destination
 });
 const scope = { visitorId: 'v1', mallId: 'm1', conversationId: 'chat1', generation: 2 };
 const filters = { budgetMinor: 10000, people: 2, excluded: ['pizza'], text: 'private', location: 'private', resultIds: ['old'] };
-const thread: Thread = { ...scope, filters, expiresAt: at + 1, resultIds: ['o1'], focus: 0, location: { kind: 'floor', id: 'f1' } };
+const thread: Thread = { ...scope, filters, expiresAt: at + 1, resultIds: ['o1'], focus: 0 };
 const saved: Saved = { ...scope, filters, consentedAt: at, expiresAt: at + 1 };
 it('scopes memory to tenant, visitor, generation and time, even after delayed completions', () => {
   expect(recall(scope, at, thread, saved).context?.focus).toBe(0);
@@ -149,7 +151,7 @@ it('denies foreign account, tenant, store, visitor and preview reads', () => {
   expect(canRead('platform-users', preview, {})).toBe(false);
 });
 it('binds confirmation to one visitor, action, target and revision', () => {
-  const action = { ...scope, sessionId: 's', proposalId: 'id', action: 'claim' as const, target: 'o1', revision: 'r1' };
+  const action = { ...scope, sessionId: 's', proposalId: 'id', action: 'claim' as const, target: 'o1', payloadDigest: 'offer-v1', revision: 'r1' };
   const token = { ...action, expiresAt: at + 1, consumedAt: null };
   expect(confirmationMatches(token, action, at)).toBe(true);
   expect(confirmationMatches(token, action, at + 1)).toBe(false);
@@ -169,4 +171,98 @@ it('requires an active SaaS time window even with an active status', async () =>
   const db = seed(at);
   db.malls[0].saasStart = at + 1;
   expect(await directoryFixture(db, 'm1', at)({})).toEqual({ ok: false, code: 'missing' });
+});
+
+it('ignores a location embedded in a restored thread after the session ends', () => {
+  const legacy = { ...thread, location: { kind: 'floor' as const, id: 'f1' } };
+  expect(recall(scope, at, legacy, saved).context?.location).toBeNull();
+  const active = { ...scope, sessionId: 'session-a' };
+  const anchor = { ...active, expiresAt: at + 10, location: { kind: 'qr' as const, id: 'q1' } };
+  expect(recall(active, at, legacy, saved, anchor).context?.location).toEqual(anchor.location);
+  for (const change of [{ sessionId: 'old' }, { visitorId: 'other' }, { mallId: 'other' }, { expiresAt: at }])
+    expect(recall(active, at, legacy, saved, { ...anchor, ...change }).context?.location).toBeNull();
+});
+it('never broadens the cashier role through a custom permission array', () => {
+  const member = seed(at).users.find(x => x.id === 'u-cash')!;
+  member.perms = ['m.billing', 'm.redeem'];
+  expect(canRead('shop-billing', { member }, { mallId: 'm1', storeId: 's22' })).toBe(false);
+  expect(canRead('shop-redeem', { member }, { mallId: 'm1', storeId: 's22' })).toBe(true);
+});
+it('binds confirmations to the exact proposal even if its target and revision match', () => {
+  const action = { ...scope, sessionId: 's', proposalId: 'p', revision: 'r1', action: 'plan' as const, target: 'visit', payloadDigest: 'original' };
+  const proof = { ...action, expiresAt: at + 1, consumedAt: null };
+  expect(confirmationMatches(proof, { ...action, payloadDigest: 'changed' }, at)).toBe(false);
+});
+
+it('rechecks authority and scope before replaying a confirmed payment or claim', () => {
+  const request = { actor: 'a', mallId: 'm1', operation: 'admin/pay', key: 'order-1', inputDigest: 'original' };
+  const prior = { ...request, state: 'committed' as const, expiresAt: at + 1 };
+  expect(retryDecision(request, prior, false, at)).toBe('deny');
+  expect(retryDecision(request, prior, true, at)).toBe('replay');
+  expect(retryDecision(request, prior, true, at + 1)).toBe('reconcile');
+  expect(retryDecision(request, { ...prior, state: 'pending' }, true, at)).toBe('reconcile');
+  expect(retryDecision({ ...request, inputDigest: 'changed' }, prior, true, at)).toBe('conflict');
+  expect(retryDecision({ ...request, key: '' }, prior, true, at)).toBe('invalid');
+  for (const field of ['actor', 'mallId', 'operation', 'key']) {
+    expect(retryDecision({ ...request, [field]: 'different' }, prior, true, at)).toBe('new');
+  }
+});
+
+const run = { requestId: 'r', conversationId: 'c', generation: 3 };
+const delta: ReplyEvent = { ...run, type: 'delta', seq: 1, text: 'لقيت' };
+const final: ReplyEvent = {
+  ...run, seq: 2, type: 'final', answer: {
+    conversationId: 'c', messageId: 'm', text: 'لقيت خيار', chips: [], cards: [],
+  }
+};
+it('does not expose actions in a partial reply, ignores duplicate or stale events and finalizes once', () => {
+  const start = startReply(run);
+  for (const change of [{ generation: 2 }, { requestId: 'old' }, { conversationId: 'previous' }])
+    expect(applyEvent(start, { ...delta, ...change })).toBe(start);
+  const partial = applyEvent(start, delta);
+  expect(partial).not.toHaveProperty('answer');
+  expect(applyEvent(partial, delta)).toBe(partial);
+  const result = applyEvent(partial, final);
+  expect(result).toMatchObject({ status: 'complete', answer: final.answer });
+  expect(applyEvent(result, { ...delta, seq: 3 })).toBe(result);
+});
+it('rejects missing stream events and mismatched replies and drops unfinished text on budget failure', () => {
+  const start = startReply(run);
+  expect(applyEvent(start, final)).toMatchObject({ status: 'failed', code: 'stale' });
+  const partial = applyEvent(start, delta);
+  expect(applyEvent(partial, { ...final, answer: { ...final.answer, conversationId: 'other' } })).toMatchObject({ status: 'failed' });
+  const blocked = applyEvent(partial, { ...run, seq: 2, type: 'failure', code: 'budget' });
+  expect(blocked).not.toHaveProperty('text');
+  expect(applyEvent(blocked, final)).toBe(blocked);
+});
+
+// Synthetic Arabic acceptance examples, separate from the future mall-collected evaluation set.
+it.each([
+  ['شو في عروض على لابتوب؟', []],
+  ['عروض بيتزا', ['o1']],
+  ['وين نظارات رؤيا؟', ['s11']],
+  ['وين فرن الحارة؟', ['s22']],
+  ['بدي حذاء رياضي بأقل من ٢٠٠ شيكل', ['o4']],
+  ['بدي قهوة بأقل من ١٩ شيكل', ['p10']],
+] as const)('checks the exact grounded result set for %s', (q, expected) => {
+  const db = seed(at);
+  const reply = answer(db, { mallId: 'm1', lang: 'ar', loc: null, q }, at);
+  expect(reply.cards.map(x => x.id)).toEqual(expected);
+  if (!expected.length) expect(reply.browse).toBe(true);
+  for (const card of reply.cards) {
+    if (card.kind === 'store') continue;
+    const actual = card.kind === 'product' ? db.products.find(p => p.id === card.id)?.price
+      : db.offers.find(o => o.id === card.id)?.after;
+    expect(actual).toBeDefined();
+    expect(card.quoted).toEqual(actual);
+  }
+});
+
+it('allows only a named feature enabled for this mall after all other access checks pass', () => {
+  const mall = { id: 'm1', flags: { sponsored: true, trials: false, unknown: true } };
+  expect(featureEnabled(mall, 'm1', 'sponsored', true)).toBe(true);
+  expect(featureEnabled(mall, 'm1', 'sponsored', false)).toBe(false);
+  expect(featureEnabled(mall, 'm2', 'sponsored', true)).toBe(false);
+  for (const name of ['trials', 'events', 'unknown'])
+    expect(featureEnabled(mall, 'm1', name, true)).toBe(false);
 });

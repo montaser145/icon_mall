@@ -49,7 +49,10 @@ export const toolPolicy = {
 export interface Scope { mallId: ID; visitorId: ID }
 export interface Thread extends Scope {
   conversationId: ID; expiresAt: number; generation: number;
-  filters: Filters; resultIds: ID[]; focus?: number; location: Loc | null;
+  filters: Filters; resultIds: ID[]; focus?: number;
+}
+export interface SessionLocation extends Scope {
+  sessionId: ID; expiresAt: number; location: Loc;
 }
 export interface Saved extends Scope { filters: Filters; expiresAt: number; consentedAt: number }
 const belongs = (owner: Scope, row: Scope) => owner.mallId === row.mallId && owner.visitorId === row.visitorId;
@@ -60,14 +63,17 @@ export function preferences(x: Filters): Filters {
   const { categoryId, floor, excluded, people, budgetMinor, minMinor, strict, offersOnly } = x;
   return { categoryId, floor, excluded: excluded?.slice(), people, budgetMinor, minMinor, strict, offersOnly };
 }
-export function recall(owner: Scope & { conversationId: ID; generation: number }, at: number, thread?: Thread, saved?: Saved) {
+export function recall(owner: Scope & { conversationId: ID; generation: number; sessionId?: ID }, at: number,
+  thread?: Thread, saved?: Saved, anchor?: SessionLocation) {
+  const location = anchor && owner.sessionId && owner.sessionId === anchor.sessionId &&
+    belongs(owner, anchor) && at < anchor.expiresAt ? anchor.location : null;
   const current = thread && belongs(owner, thread) && thread.conversationId === owner.conversationId &&
     thread.generation === owner.generation && thread.expiresAt > at ? thread : null;
   // A saved request is only offered for explicit reuse. Never silently restore it after "forget".
   return {
     context: current && {
       filters: preferences(current.filters), resultIds: current.resultIds.slice(), focus: current.focus,
-      location: current.location && { kind: current.location.kind, id: current.location.id }
+      location: location && { kind: location.kind, id: location.id }
     },
     reusable: saved && belongs(owner, saved) && saved.consentedAt <= at && at < saved.expiresAt ? preferences(saved.filters) : null,
   };
