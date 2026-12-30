@@ -135,7 +135,7 @@ function Account({ profile, s, run, accept }: Props & { profile: Profile }) {
             {label}
           </label>
         ))}
-        <button type="submit" className="btn main">
+        <button type="submit" className="btn main" disabled={s.readOnly}>
           {t('احفظ التغييرات', 'Save changes')}
         </button>
         {notice && <p role="status">{notice}</p>}
@@ -226,7 +226,9 @@ function Team({ all, s, run }: Props & { all: Member[] }) {
               onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
-                const permissions = data.getAll('perm') as Perm[];
+                const picked = data.getAll('perm') as Perm[];
+                // Everything selected means the role default, so the person also gets permissions added to the role later.
+                const permissions = picked.length === ROLE_PERMS[m.role].length ? null : picked;
                 const active = data.has('active');
                 run(async () => {
                   const result = await api<{ revision: string }>('access', {
@@ -411,11 +413,9 @@ export function Workspace(props: Props) {
                 </div>
               )}
               {page === 'account' && (
-                <fieldset disabled={s.readOnly}>
-                  <Read<Profile> url="/profile" s={s} sync={sync}>
-                    {(data) => <Account profile={data} {...props} />}
-                  </Read>
-                </fieldset>
+                <Read<Profile> url="/profile" s={s} sync={sync}>
+                  {(data) => <Account profile={data} {...props} />}
+                </Read>
               )}
               {page === 'ai' && (
                 <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>

@@ -227,6 +227,16 @@ function Period({ term: i, data, send, edit }: { term: Term; data: BillingData; 
                   <input name="reason" required maxLength={300} />
                 </label>
               )}
+              {['cancel', 'suspend'].includes(action) && (
+                <small>
+                  {i.renewed && t('يشمل ذلك التجديد المجدول. ', 'This includes the queued renewal. ')}
+                  {action === 'cancel' &&
+                    t(
+                      'الفاتورة تبقى مفتوحة: حصّلها أو ألغها من الفواتير.',
+                      'Its invoice stays open: collect it or void it under Invoices.',
+                    )}
+                </small>
+              )}
               <button type="submit" className="btn main">
                 {t('تأكيد', 'Confirm')} {actions[action]}
               </button>
@@ -346,7 +356,11 @@ export function Annual({ data, send }: { data: BillingData; send: Send }) {
           const f = new FormData(e.currentTarget);
           send(
             'platform/contract',
-            { mallId: m.id, annualMinor: minor(String(f.get('annual'))), trialEnabled: f.has('trial') },
+            {
+              mallId: m.id,
+              annualMinor: minor(String(f.get('annual'))),
+              trialEnabled: f.has('trial'),
+            },
             m.revision,
           );
         }}
