@@ -7,6 +7,7 @@ import './billing.css';
 
 type Hours = { opens: number; closes: number; days: number[] };
 type Config = {
+  averages: Record<'visitors' | 'conversations' | 'questions', number | null>;
   counts: { visitors: number; conversations: number; questions: number };
   zone: string;
   configured: boolean;
@@ -25,7 +26,15 @@ type Config = {
     faq: { question: string; answer: string }[];
     events: { name: string; from: number; until: number; location: string }[];
   };
-  usage: { model: string; input: number; output: number; pending: number; cost: number }[];
+  usage: {
+    model: string;
+    inputRate: number;
+    outputRate: number;
+    input: number;
+    output: number;
+    pending: number;
+    cost: number;
+  }[];
   totals: { period: string; spent: number; held: number; alerts: number[] }[];
   models?: { model: string; input: number; output: number }[];
 };
@@ -181,18 +190,22 @@ export default function AgentSettings({ s, run }: { s: Active; run: (task: () =>
             ] as const
           ).map(([k, label]) => {
             const count = d.counts[k],
-              spent = d.totals.find((x) => x.period === 'month')?.spent ?? 0;
+              average = d.averages[k];
             return (
               <div key={k} className="bill-line">
                 <span>
                   {label} · {count}
                 </span>
-                <bdi>{count && !d.usage.some((x) => x.pending) ? dollars(spent / count) + ' USD' : '—'}</bdi>
+                <bdi>
+                  {average === null
+                    ? '—'
+                    : (average > 0 && average < 1 ? '< 0.000000001' : dollars(average)) + ' USD'}
+                </bdi>
               </div>
             );
           })}
           {d.usage.map((r) => (
-            <div key={r.model}>
+            <div key={[r.model, r.inputRate, r.outputRate].join(':')}>
               <b>{r.model}</b>
               <p>
                 {t('توكنز الإدخال والإخراج', 'Input and output tokens')} · {r.input ?? 0} / {r.output ?? 0}

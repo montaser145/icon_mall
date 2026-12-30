@@ -130,6 +130,20 @@ export function agentRoutes(
     },
   });
   app.post(
+    '/v1/visitor/:mallId/impressions',
+    { config: { rateLimit: { max: 90, timeWindow: 60000 } } },
+    async (r) => {
+      z.strictObject({}).parse(r.query);
+      const { items } = z.strictObject({ items: z.array(z.uuid()).min(1).max(30) }).parse(r.body);
+      return authorized(r, async (tx) => {
+        await tx.execute(
+          sql`select capture_views(array(select jsonb_array_elements_text(${JSON.stringify(items)}::jsonb)::uuid))`,
+        );
+        return { ok: true, requestId: r.id, data: { recorded: true } };
+      });
+    },
+  );
+  app.post(
     '/v1/visitor/:mallId/agent',
     { config: { rateLimit: { max: 60, timeWindow: 60000 } } },
     async (r, reply) => {
@@ -187,6 +201,7 @@ export function agentRoutes(
           requireAccess(request.session === v.id, 401);
           const row = await thread(tx, v, body.conversation);
           requireAccess(row.revision === request.rev && row.generation === request.generation, 409);
+          const metrics = { searched: false, categories: new Set<string>(), eligible: new Set<string>() };
           const { resolved, ...result } = await answer(
             tx,
             v.id,
@@ -196,8 +211,16 @@ export function agentRoutes(
             choice.call,
             request.selection,
             request.prior ? undefined : request.turn,
+            request.prior ? undefined : metrics,
           );
           if (!request.prior) {
+            if (metrics.searched && !request.selection?.ambiguous) {
+              const ids = (items: unknown[]) =>
+                sql`array(select jsonb_array_elements_text(${JSON.stringify(items)}::jsonb)::uuid)`;
+              await tx.execute(
+                sql`select capture_search(${request.turn},${ids([...metrics.categories])},${ids([...metrics.eligible])},${ids(result.cards.map((c) => c.storeId).filter(Boolean))})`,
+              );
+            }
             const selection = {
               ...request.selection,
               placementTurn: request.turn,

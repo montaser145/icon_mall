@@ -1069,6 +1069,84 @@ try {
   await tap(a, 'إعادة للتوصيات');
   await exact(a, 'استبعاد من التوصيات').waitFor();
   // End P10
+  // P12: same report server, independent permissions and mobile layouts.
+  current = merchant;
+  await owner.query(
+    "update catalog_grant set features=array_remove(features,'analytics') where store_id=$1",
+    [storeId],
+  );
+  await merchant.locator('[data-key=reports]').tap();
+  await exact(merchant, 'التقارير تحتاج اشتراكًا فعّالًا يشمل التحليلات.').waitFor();
+  await check(merchant, 'P12 320 subscription required');
+  await owner.query(
+    "update catalog_grant set features=array_append(features,'analytics') where store_id=$1",
+    [storeId],
+  );
+  await tap(merchant, 'تحديث');
+  await exact(merchant, 'الطلب والظهور').waitFor();
+  assert.equal(await merchant.locator('.rp-cost').count(), 0);
+  const metric12 = async (screen, label) =>
+    Number(
+      (
+        await screen
+          .locator('.rp-figures div')
+          .filter({ has: exact(screen, label) })
+          .first()
+          .locator('dd')
+          .innerText()
+      ).replaceAll(',', ''),
+    );
+  assert.ok((await metric12(merchant, 'مشاهدات الكتالوج')) > 0);
+  assert.ok((await metric12(merchant, 'ظهور في التوصيات')) > 0);
+  assert.ok((await metric12(merchant, 'كوبونات مصروفة')) > 0);
+  await check(merchant, 'P12 320 scoped demand');
+  await tap(merchant, 'EN');
+  await exact(merchant, 'Demand and visibility').waitFor();
+  await tap(merchant, 'Date range');
+  await merchant.fill('.rp [name=from]', '2020-01-08');
+  await merchant.fill('.rp [name=to]', '2020-01-01');
+  await tap(merchant, 'Apply dates');
+  await exact(merchant, 'Select a valid range of up to 366 days.').waitFor();
+  await merchant.fill('.rp [name=from]', '2020-01-01');
+  await tap(merchant, 'Apply dates');
+  await merchant.locator('[data-report-period]').filter({ hasText: '2020-01-01' }).waitFor();
+  await check(merchant, 'P12 320 English custom dates and empty period');
+  await tap(merchant, 'ع');
+  current = a;
+  await a.locator('[data-key=reports]').tap();
+  await exact(a, 'الطلب والظهور').waitFor();
+  await tap(a, '30 يومًا');
+  await exact(a, 'الطلب حسب الفئة').waitFor();
+  await check(a, 'P12 390 Arabic mall demand');
+  await tap(a, 'استهلاك المساعد');
+  await a.locator('.rp-cost').waitFor();
+  assert.equal(await a.locator('.rp-chart>div').count(), 30);
+  const visitors12 = await metric12(a, 'زوّار فريدون');
+  assert.ok(visitors12 > 0);
+  const counts12 = (
+    await owner.query('select count(*)::int as total from agent_turn where mall_id=$1', [mallId])
+  ).rows[0];
+  assert.equal(await metric12(a, 'أسئلة'), counts12.total);
+  assert.equal(await metric12(a, 'توكنز الإدخال'), 100);
+  assert.equal(await metric12(a, 'توكنز الإخراج'), 50);
+  assert.equal(await a.locator('.rp-cost strong').innerText(), '$0.000025');
+  await check(a, 'P12 390 tokens and daily totals');
+  current = s;
+  await s.locator('[data-key=usage]').tap();
+  await s.selectOption('[name=reportMall]', other);
+  await exact(s, 'لا توجد أسئلة في هذه الفترة.').waitFor();
+  assert.equal(await s.locator('.rp-cost strong').innerText(), '$0');
+  await s.selectOption('[name=reportMall]', mallId);
+  await s.locator('.rp-cost').waitFor();
+  await tap(s, 'EN');
+  await exact(s, 'Token breakdown').waitFor();
+  assert.equal(await metric12(s, 'Unique visitors'), visitors12);
+  assert.equal(await s.locator('.rp-cost strong').innerText(), '$0.000025');
+  await s.locator('.rp summary').filter({ hasText: 'fixture-model' }).first().tap();
+  await exact(s, 'Per 1M input').waitFor();
+  await check(s, 'P12 375 English platform, no cross-mall results');
+  await tap(s, 'ع');
+  // End P12
   // P11: four separate browser contexts. Only the summary typed by the mall is escalated.
   const submitCase = async (p, title, body) => {
     await p.fill('.ops [name=subject]', title);

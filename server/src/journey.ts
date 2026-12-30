@@ -269,12 +269,17 @@ async function accept(tx: Tx, v: Visit, plan: Plan, proof: string, env: Live) {
 async function save(tx: Tx, v: Visit, plan: Plan, env: Live) {
   // Serialize with the visitor lock taken by authorized(). Replacing at most three rows
   // avoids transient duplicate positions on reorder. Only server-owned snapshots are copied.
-  await tx.execute(sql`delete from journey where visitor_id=${v.visitor} and mall_id=scope_id('mall')`);
+  const {
+    rows: [previous],
+  } = await tx.execute<{
+    key: string | null;
+  }>(sql`delete from journey where visitor_id=${v.visitor} and mall_id=scope_id('mall')
+    returning case when expires_at>now() then analytics_id end as key`);
   plan.revision = null;
   if (!plan.stops.length) return;
   plan.revision = randomUUID();
   await tx.execute(
-    sql`insert into journey(mall_id,visitor_id,revision,budget,expires_at) values(scope_id('mall'),${v.visitor},${plan.revision},${plan.budget},to_timestamp(${env.meta.expiresAt}::float8/1000))`,
+    sql`insert into journey(analytics_id,mall_id,visitor_id,revision,budget,expires_at) values(coalesce(${previous?.key ?? null}::uuid,gen_random_uuid()),scope_id('mall'),${v.visitor},${plan.revision},${plan.budget},to_timestamp(${env.meta.expiresAt}::float8/1000))`,
   );
   for (const [index, s] of plan.stops.entries()) {
     await tx.execute(sql`insert into journey_stop(mall_id,visitor_id,id,position,store_id,item_id,kind,source,people,quantity,quote,state,paid)

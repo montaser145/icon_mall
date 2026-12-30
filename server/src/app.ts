@@ -1,3 +1,4 @@
+import { reports } from './reports.ts';
 import { operationView, operations, operationCommand } from './operations.ts';
 import { campaignOps, campaignView, campaignCommand } from './campaigns.ts';
 import { register, activity } from './coupons.ts';
@@ -190,6 +191,9 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
       );
     });
   }
+  app.get('/v1/views/reports', { config: { rateLimit: { max: 60, timeWindow: 60000 } } }, (r) =>
+    scoped(r, async (tx, c) => reports(tx, await resolve(tx, c), r.query)),
+  );
   app.get('/v1/views/campaigns', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
     scoped(r, async (tx, c) => campaignView(tx, await resolve(tx, c), r.query)),
   );

@@ -65,6 +65,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT SELECT,INSERT,UPDATE(state,reason,ends_at,revision) ON catalog_grant TO ${role};
       GRANT SELECT,INSERT,UPDATE(void_reason,void_at,void_by,revision) ON billing_invoice TO ${role};
       GRANT SELECT,INSERT ON billing_posting TO ${role};
+      GRANT EXECUTE ON FUNCTION agent_month_summary(),scoped_report(date,date,int,boolean),capture_views(uuid[]),capture_search(uuid,uuid[],uuid[],uuid[]) TO ${role};
       GRANT EXECUTE ON FUNCTION ops_member(text,boolean),ticket_reply(uuid,int,text,boolean,boolean) TO ${role};
       GRANT SELECT ON help_ticket,help_reply,notification,operation_event TO ${role};
       GRANT INSERT(mall_id,store_id,sender,source,kind,subject,body,parent,nonce) ON help_ticket TO ${role};

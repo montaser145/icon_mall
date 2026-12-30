@@ -81,11 +81,11 @@ export async function controls(tx: Tx, a: Actor, input: unknown, engine?: Engine
  from agent_meter b join mall m on m.id=${mall} where bucket in ('platform:'||to_char(now() at time zone 'UTC','YYYY-MM'),
  'month:'||m.id||':'||to_char(now() at time zone m.timezone,'YYYY-MM'),'day:'||m.id||':'||to_char(now() at time zone m.timezone,'YYYY-MM-DD'))`)
   ).rows;
-  const counts = (await tx.execute(sql`select * from agent_counts()`)).rows[0];
-  const usage = (
-    await tx.execute(sql`select model,count(*)::int as attempts,sum(input_tokens)::float8 as input,sum(output_tokens)::float8 as output,coalesce(sum(cost),0)::float8 as cost,count(*) filter(where completed_at is null)::int as pending
- from agent_attempt r join mall m on m.id=r.mall_id where r.mall_id=${mall} and r.started_at>=date_trunc('month',now(),m.timezone) group by model`)
-  ).rows;
+  const {
+    rows: [{ summary }],
+  } = await tx.execute<{ summary: { counts: unknown; averages: unknown; usage: unknown } }>(
+    sql`select agent_month_summary() as summary`,
+  );
   const stores = q.mallId
     ? []
     : (await tx.execute(sql`select id,name from store where mall_id=${mall} order by name,id`)).rows;
@@ -93,11 +93,10 @@ export async function controls(tx: Tx, a: Actor, input: unknown, engine?: Engine
     .rows[0].timezone;
   return {
     ...p,
-    counts,
+    ...summary,
     zone,
     stores,
     totals,
-    usage,
     allocation: fund?.allocation ?? 0,
     revision: q.mallId ? (fund?.revision ?? '0') : p.revision,
     configured: !!engine,

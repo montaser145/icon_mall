@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 12);
+  assert.equal(await migrate(owner, name), 13);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -2478,6 +2478,190 @@ test('P11 append-only redacted audit, pagination, separate platform, no browsing
     await assert.rejects(pool.query('delete from ' + table), { code: '42501' });
   }
   await assert.rejects(pool.query("update operation_event set action='tamper'"), { code: '42501' });
+});
+
+const reports12 = '/v1/views/reports';
+test('P12 scoped reports enforce the selected role, permission, preview and active analytics grant', async () => {
+  for (const c of [reviewer, shop, finance5, root]) await c.request(reports12, undefined, 403);
+  await manager.request(reports12 + '?mallId=' + b, undefined, 403);
+  for (const q of [
+    'from=2025-04-31&to=2025-05-01',
+    'from=2020-01-01&to=2021-01-01',
+    'from=2024-01-02&to=2024-01-01',
+    'days=0',
+    'storeId=' + store,
+  ])
+    await manager.request(reports12 + '?' + q, undefined, 422);
+  const url = reports12 + '?mallId=' + a;
+  await root.request('preview', { mallId: a });
+  await root.request(url, undefined, 403);
+  await root.request('endPreview', {});
+  const data = await root.request(url);
+  assert.equal(data.demand, undefined);
+  assert.ok(data.usage.recent.length > 0);
+  assert.equal(data.usage.daily.length, 7);
+  assert.ok(!/visitor_id|session_id|turn_id|digest|conversationId|message|nonce/.test(JSON.stringify(data)));
+  assert.equal((await foreign5.request(reports12)).demand.totals.shown, 0);
+  await owner.query("update catalog_grant set features=array_remove(features,'analytics') where id=$1", [
+    termId,
+  ]);
+  assert.deepEqual(await merchant5.request(reports12), { locked: true });
+  await owner.query("update catalog_grant set features=array_append(features,'analytics') where id=$1", [
+    termId,
+  ]);
+  const own = await merchant5.request(reports12);
+  assert.ok(own.demand.totals.shown > 0);
+  assert.equal(own.demand.stores.length, 0);
+  assert.equal(own.usage, undefined);
+  assert.equal(own.demand.searches, undefined);
+  assert.ok(own.demand.categories.length <= 1);
+  await owner.query("update catalog_grant set state='suspended' where id=$1", [termId]);
+  assert.deepEqual(await merchant5.request(reports12), { locked: true });
+  await owner.query("update catalog_grant set state='active' where id=$1", [termId]);
+  for (const query of [
+    'select * from report_event',
+    'delete from report_event',
+    'select usage_summary(null,now(),now(),null,true)',
+    'select demand_summary(null,null,now(),now())',
+  ])
+    await assert.rejects(pool.query(query), { code: '42501' });
+});
+test('P12 distinct visitor across local midnight, separate questions, rate snapshots and unresolved reservations', async () => {
+  const url = reports12 + '?from=2020-01-01&to=2020-01-02';
+  const blank = await manager.request(url);
+  assert.equal(blank.usage.perVisitor, null);
+  assert.equal(blank.usage.perAttempt, null);
+  const session = (await owner.query('select id from guest_session where mall_id=$1 limit 1', [a])).rows[0]
+    .id;
+  const convo = randomUUID();
+  for (const [idx, stamp] of ['2020-01-01 23:59', '2020-01-02 00:00', '2020-01-02 00:05'].entries()) {
+    const turn = (
+      await owner.query(
+        `insert into agent_turn(mall_id,session_id,nonce,digest,conversation,decision,created_at)
+ select id,$2,gen_random_uuid()::text,'test',$3,'{}',$4::timestamp at time zone timezone from mall where id=$1 returning id`,
+        [a, session, idx === 2 ? randomUUID() : convo, stamp],
+      )
+    ).rows[0].id;
+    if (idx === 0)
+      await owner.query(
+        `insert into agent_attempt(mall_id,session_id,turn_id,attempt,model,input_rate,output_rate,input_max,output_max,reserved,buckets,caps,started_at,completed_at,input_tokens,output_tokens,cost)
+ select mall_id,session_id,id,i,'same-model',100*i,200*i,500,500,500000,'{}','{}',created_at,created_at,10,5,2000*i from agent_turn cross join generate_series(1,2)i where id=$1`,
+        [turn],
+      );
+  }
+  const { usage: u } = await manager.request(url);
+  assert.deepEqual([u.visitors, u.conversations, u.questions, u.attempts, u.fallbacks], [1, 2, 3, 2, 1]);
+  assert.deepEqual([u.input, u.output, u.inputCost, u.outputCost, u.cost], [20, 10, 3000, 3000, 6000]);
+  assert.deepEqual([u.perVisitor, u.perConversation, u.perQuestion, u.perAttempt], [6000, 3000, 2000, 3000]);
+  assert.equal(u.models.length, 2);
+  assert.deepEqual(
+    u.daily.map((d: { questions: number }) => d.questions),
+    [1, 2],
+  );
+  assert.equal(u.recent.length, 0);
+  await owner.query(
+    "update agent_attempt set started_at=started_at+interval '1 day' where model='same-model' and attempt=2",
+  );
+  const crossed = (await manager.request(reports12 + '?from=2020-01-02&to=2020-01-02')).usage;
+  assert.deepEqual(
+    [crossed.cost, crossed.questions, crossed.perVisitor, crossed.perQuestion],
+    [4000, 2, null, null],
+  );
+  await owner.query(
+    `update agent_attempt set cost=null,input_tokens=null,output_tokens=null,completed_at=null where model='same-model' and attempt=2`,
+  );
+  const p = (await manager.request(url)).usage;
+  assert.deepEqual(
+    [p.pending, p.held, p.cost, p.perVisitor, p.perQuestion, p.perAttempt],
+    [1, 500000, 2000, null, null, null],
+  );
+});
+test('P12 recommendation analytics exclude directory and retries, count no matches, catalog impressions once per item/session', async () => {
+  const { c, send } = await guest7();
+  const query = async () => (await manager.request(reports12)).demand;
+  const prev = await query();
+  const body = ask6('عروض زعفران'),
+    key = { 'idempotency-key': randomUUID() };
+  const answer = await c.request(guest(a) + '/agent', body, 200, key);
+  assert.equal(answer.cards.length, 2);
+  await c.request(guest(a) + '/agent', body, 200, key);
+  await send('دليل المحلات');
+  await send('عروض لابتوب');
+  const post = guest(a) + '/impressions';
+  await c.request(post, { items: [firstOffer10], storeId: store }, 422);
+  for (let i = 0; i < 2; i++)
+    assert.equal(
+      (await c.request(post, { items: [firstOffer10, firstOffer10, randomUUID()] })).recorded,
+      true,
+    );
+  const now = await query();
+  assert.equal(now.searches - prev.searches, 2);
+  assert.equal(now.misses - prev.misses, 1);
+  for (const k of ['eligible', 'shown']) assert.equal(now.totals[k] - prev.totals[k], 2);
+  assert.equal(now.totals.views - prev.totals.views, 1);
+  const raw = (
+    await owner.query(
+      'select count(*)::int issued,count(redeemed_at)::int redeemed from coupon where mall_id=$1',
+      [a],
+    )
+  ).rows[0];
+  assert.equal(now.totals.issued, raw.issued);
+  assert.equal(now.totals.redeemed, raw.redeemed);
+  assert.ok(now.totals.sponsored > 0);
+});
+test('P12 an unmet category request is demand, never a fabricated impression or a competitor metric', async () => {
+  const { send } = await guest7();
+  const cat = { ar: 'بوصلة', en: 'Compass' };
+  const {
+    rows: [category],
+  } = await owner.query('insert into directory_category(mall_id,name) values($1,$2) returning id', [a, cat]);
+  const noResults = await send('عروض بوصلة');
+  assert.equal(noResults.cards.length, 0);
+  const all = await manager.request(reports12);
+  const find = (data: typeof all) =>
+    data.demand.categories.find((x: { name: typeof cat }) => x.name.ar === cat.ar);
+  assert.deepEqual(find(all), { name: cat, demand: 1, misses: 1 });
+  assert.equal(find(await merchant5.request(reports12)), undefined);
+  assert.equal(find(await foreign5.request(reports12)), undefined);
+  assert.equal(
+    (await owner.query("select * from report_event where ref=$1 and kind='category'", [category.id]))
+      .rowCount,
+    1,
+  );
+  const config = await manager.request(controls6);
+  const month = (await manager.request(reports12 + '?from=' + all.to.slice(0, 8) + '01&to=' + all.to)).usage;
+  assert.deepEqual(config.counts, {
+    questions: month.questions,
+    visitors: month.visitors,
+    conversations: month.conversations,
+  });
+  assert.deepEqual(config.averages, {
+    questions: month.perQuestion,
+    visitors: month.perVisitor,
+    conversations: month.perConversation,
+  });
+});
+test('P12 only confirmed visits count and reordering or finishing never duplicates a store', async () => {
+  const { call, draft } = await p8();
+  const totals = async () => (await manager.request(reports12)).demand.totals;
+  const before = await totals();
+  const { proof } = await call(draft);
+  assert.deepEqual(await totals(), before);
+  const { plan } = await call({ op: 'confirm', proof });
+  const edited = await call({
+    op: 'reorder',
+    revision: plan.revision,
+    stopIds: plan.stops.map((x: { id: string }) => x.id).reverse(),
+  });
+  const arrived = await call({
+    op: 'arrive',
+    revision: edited.plan.revision,
+    stopId: edited.plan.stops[0].id,
+  });
+  await call({ op: 'finish', revision: arrived.plan.revision });
+  const after = await totals();
+  assert.equal(after.planned - before.planned, 3);
+  assert.equal(after.done - before.done, 1);
 });
 
 test('migration runner refuses changed history or a privileged runtime login', async () => {

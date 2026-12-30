@@ -22,6 +22,7 @@ import type { Summary } from './CouponActivity';
 const Register = lazy(() => import('./Register'));
 const CouponActivity = lazy(() => import('./CouponActivity'));
 const Operations = lazy(() => import('./Operations'));
+const Reports = lazy(() => import('./Reports'));
 const Campaigns = lazy(() => import('./Campaigns'));
 const AgentSettings = lazy(() => import('./AgentSettings'));
 const Billing = lazy(() => import('./Billing'));
@@ -325,6 +326,10 @@ export function Workspace(props: Props) {
     items.push({ k: 'support', label: t('الدعم', 'Support') });
   if (s.permissions.includes('platform') || s.permissions.includes('audit'))
     items.push({ k: 'audit', label: t('السجل', 'Audit') });
+  if (!s.preview && s.permissions.includes('platform'))
+    items.push({ k: 'usage', label: t('الاستهلاك', 'Usage') });
+  if (!s.preview && s.permissions.includes(s.storeId ? 'm.analytics' : 'reports'))
+    items.push({ k: 'reports', label: t('التقارير', 'Reports') });
   if (!s.preview) items.push({ k: 'account', label: t('حسابي', 'Account') });
   const current = items.find((x) => x.k === page);
   useEffect(() => {
@@ -455,6 +460,11 @@ export function Workspace(props: Props) {
               {page === 'ai' && (
                 <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
                   <AgentSettings s={s} run={run} key={s.context} />
+                </Suspense>
+              )}
+              {(page === 'reports' || page === 'usage') && (
+                <Suspense fallback={<p role="status">…</p>}>
+                  <Reports key={s.context} s={s} sync={sync} />
                 </Suspense>
               )}
               {page === 'campaigns' && (

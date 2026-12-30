@@ -1,0 +1,135 @@
+.rp {
+  container-type: inline-size;
+}
+.rp :is(h1, h2, h3, p, dl, dd) {
+  margin: 0;
+}
+.rp h1 {
+  font-size: 1.4rem;
+}
+.rp h2 {
+  font-size: 1.18rem;
+}
+.rp h3 {
+  font-size: 1.04rem;
+}
+.rp small {
+  font-size: 0.88rem;
+  line-height: 1.65;
+}
+.rp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.rp-options .btn {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 0.93rem;
+}
+.rp-options .btn[aria-pressed='true'] {
+  background: var(--wine);
+  color: #fff;
+}
+.rp-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.rp-figures > div {
+  background: #f6ece6;
+  padding: 12px;
+  border-radius: 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+.rp dt {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+.rp dd {
+  font-size: 1.06rem;
+  font-weight: 800;
+}
+[dir='rtl'] .rp dd {
+  text-align: right;
+}
+.rp details {
+  border-top: 1px solid #e2ceca;
+}
+.rp summary {
+  padding: 12px 0;
+  cursor: pointer;
+  font-weight: 700;
+  min-height: 46px;
+}
+.rp details[open] summary {
+  margin-bottom: 6px;
+}
+.rp-cost {
+  background: var(--wine);
+  color: white;
+  border-radius: 15px;
+  padding: 16px;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
+}
+.rp-cost strong {
+  color: #ffdf70;
+  font-size: 1.55rem;
+  font-variant-numeric: tabular-nums;
+}
+.rp-track {
+  background: #f3e4dc;
+  height: 8px;
+  border-radius: 8px;
+  margin-top: 5px;
+}
+.rp-track > div,
+.rp-chart > div {
+  background: var(--wine);
+  border-radius: 6px;
+}
+.rp-chart {
+  display: flex;
+  align-items: end;
+  gap: 1px;
+  height: 94px;
+  border-bottom: 1px solid #ba9b9b;
+  background: linear-gradient(#f6ece6 1px, transparent 1px) 0 0/100% 33%;
+}
+.rp-chart > div {
+  flex: 1 1 0;
+  max-width: 38px;
+}
+.rp-days .rp-row {
+  padding: 8px 0;
+  border-top: 1px solid #e2ceca;
+}
+@container (min-width:580px) {
+  .rp-figures {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (max-width:359px) {
+  .rp .cat-panel {
+    padding: 12px;
+  }
+  .rp-figures > div {
+    padding: 8px;
+  }
+  .rp dd {
+    font-size: 0.91rem;
+  }
+  .rp dt {
+    font-size: 0.84rem;
+  }
+}

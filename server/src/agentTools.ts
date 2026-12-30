@@ -228,6 +228,7 @@ export async function answer(
   external?: Intent,
   selection?: Selection,
   freshTurn?: string,
+  metrics?: { searched: boolean; categories: Set<string>; eligible: Set<string> },
 ) {
   const map = await edition(tx),
     stores = await entries(tx, map.id),
@@ -442,6 +443,16 @@ export async function answer(
   const seen = new Set<string>();
   const topics = call.plan?.topics ?? [];
   const candidates: { matches: string[]; card: Card; distance: number; cost: number; rank: number }[] = [];
+  if (metrics) {
+    metrics.searched = true;
+    for (const c of info.categories) {
+      if (
+        (terms.length && match(terms, ...names(c.name))) ||
+        topics.some((topic) => words(topic).length && match(words(topic), ...names(c.name)))
+      )
+        metrics.categories.add(c.id);
+    }
+  }
   for (const row of rows) {
     const s = stores.find((s) => s.id === row.store_id),
       d = row.data;
@@ -455,6 +466,8 @@ export async function answer(
     const matches = topics.filter((topic) => match(words(topic), ...attributes));
     if (topics.length ? !matches.length : !match(terms, ...attributes)) continue;
     if (call.exclude.some((e) => words(e).length && match(words(e), ...tags, ...names(s.name)))) continue;
+    const category = d.catId ?? s.categoryId;
+    if (category && (terms.length || topics.length)) metrics?.categories.add(category);
     if (call.people && !d.serves) continue;
     const quantity = call.people ? Math.ceil(call.people / d.serves!) : 1;
     if (
@@ -465,6 +478,7 @@ export async function answer(
       continue;
     const cost = d.priceMinor * quantity;
     if (call.maxMinor !== null && cost > call.maxMinor) continue;
+    metrics?.eligible.add(s.id);
     candidates.push({
       matches,
       card: {

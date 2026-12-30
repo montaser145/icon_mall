@@ -1,5 +1,5 @@
 import { AddStop, type Journey } from './Journey';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { api, ApiFault, errorText } from './api';
 import { n, t } from '../i18n';
 import { Details, caption, type Kind, type Data } from './catalogView';
@@ -76,6 +76,29 @@ export default function VisitorCatalog({
     };
   }, [url, version, expired]);
   const page = view?.page;
+  const grid = useRef<HTMLDivElement>(null);
+  // Record visible cards only. Analytics delivery is best effort and never blocks shopping.
+  useEffect(() => {
+    if (!page || !grid.current || document.hidden || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (document.hidden) return;
+        const items: string[] = [];
+        for (const e of entries) {
+          const id = e.target.getAttribute('data-item');
+          if (id && e.isIntersecting && e.intersectionRatio >= 0.25) {
+            items.push(id);
+            observer.unobserve(e.target);
+          }
+        }
+        for (let i = 0; i < items.length; i += 30)
+          void api(base + '/impressions', { body: { items: items.slice(i, i + 30) } }).catch(() => {});
+      },
+      { threshold: 0.25 },
+    );
+    grid.current.querySelectorAll('[data-item]').forEach((e) => observer.observe(e));
+    return () => observer.disconnect();
+  }, [page, base]);
   return (
     <section className="catalog">
       <h1>{t('المنتجات والعروض', 'Products & offers')}</h1>
@@ -133,9 +156,9 @@ export default function VisitorCatalog({
           {!page.items.length && (
             <p role="status">{t('لا توجد نتائج متاحة حاليًا.', 'Nothing available right now.')}</p>
           )}
-          <div className="cat-grid">
+          <div className="cat-grid" ref={grid}>
             {page.items.map((i) => (
-              <article key={i.id} className="cat-panel">
+              <article data-item={i.id} key={i.id} className="cat-panel">
                 <div className="cat-actions">
                   <span className="cat-tag">{caption(i.kind)}</span>
                   <b dir="auto">{n(i.storeName)}</b>
