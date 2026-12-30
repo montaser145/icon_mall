@@ -204,16 +204,17 @@ test('any change shows on the next request, whoever made it, and only in its own
 test('visitors reading during a storm of changes always get one consistent map', async () => {
   const people = await Promise.all(Array.from({ length: 10 }, () => enter(mall)));
   const [one, two] = (await people[0].look()).directory;
-  let writing = true;
+  let writing = true,
+    reads = 0;
   const writer = (async () => {
-    for (let i = 0; i < 60; i++)
+    // A fast machine would finish writing before anyone has read enough.
+    for (let i = 0; i < 60 || (reads < 60 && i < 5000); i++)
       await owner.query(
         `update listing set name=jsonb_build_object('ar',$3::text,'en',$3::text) where mall_id=$1 and store_id=any($2::uuid[])`,
         [mall, [one.id, two.id], 'v' + i],
       );
     writing = false;
   })();
-  let reads = 0;
   await Promise.all(
     people.map(async (p) => {
       let last = -1;
