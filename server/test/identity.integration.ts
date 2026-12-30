@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 10);
+  assert.equal(await migrate(owner, name), 11);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -2100,6 +2100,215 @@ test('P9 AI recommendations and catalog honor coupon rights and individual remai
   } finally {
     await features(rights);
   }
+});
+
+const queue10 = '/v1/views/campaigns',
+  request10 = commands + 'shop/campaign';
+const fixed10 = { start: Date.now() - 1000, end: Date.now() + 240000, note: 'Weekend' };
+let first10: string, second10: string, firstOffer10: string, secondOffer10: string;
+test('P10 switches are independent, operations scoped, replay safe, overlapping schedules rejected', async () => {
+  await caps({});
+  await shop.request('/v1/session');
+  await finance5.request(queue10, undefined, 403);
+  await manager.request(queue10 + '?mallId=' + b, undefined, 403);
+  await manager.request(platform + 'placement', { mallId: a, enabled: true }, 403);
+  const before = await manager.request(queue10);
+  assert.equal(before.platform.enabled, false);
+  assert.equal(before.mall.enabled, false);
+  const mint = async (shopId: string, priceMinor: number) => {
+    const data = {
+      ...fixed10,
+      start: fixed10.start - 100,
+      end: fixed10.end + 60000,
+      name: { ar: 'زعفران', en: 'Saffron' },
+      priceMinor,
+      beforeMinor: 2500,
+      type: 'price',
+      value: priceMinor,
+      terms: 'fresh',
+      qty: 100,
+      perVisitor: 1,
+    };
+    return (
+      await owner.query(
+        `insert into catalog_item(mall_id,store_id,kind,state,candidate,approved)
+ values($1,$2,'offer','approved',$3,$3) returning id`,
+        [a, shopId, data],
+      )
+    ).rows[0].id;
+  };
+  firstOffer10 = await mint(store, 1800);
+  const shopId = (
+    await owner.query(
+      `select l.store_id from listing l join occupancy o using(mall_id,store_id)
+ join store s on s.mall_id=l.mall_id and s.id=l.store_id where l.mall_id=$1 and s.active and l.listed and o.ended_at is null and not exists(select from catalog_grant g where g.mall_id=l.mall_id and g.store_id=l.store_id) limit 1`,
+      [a],
+    )
+  ).rows[0].store_id;
+  await owner.query(
+    `insert into catalog_grant(mall_id,store_id,features,starts_at,ends_at,id)
+ values($1,$2,array['offer','ai','coupons'],now()-interval '1 minute',now()+interval '1 hour',$2)`,
+    [a, shopId],
+  );
+  secondOffer10 = await mint(shopId, 900);
+  const draft = { ...fixed10, offerId: firstOffer10 };
+  await shop.request(request10, draft, 409);
+  await root.request(platform + 'placement', { mallId: a, enabled: true });
+  assert.equal((await root.request(queue10 + '?mallId=' + b)).platform.enabled, false);
+  await otherShop.request(request10, draft, 404);
+  await shop.request(request10, { ...draft, end: fixed10.end + 120000 }, 422);
+  const key = { 'idempotency-key': randomUUID() };
+  first10 = (await shop.request(request10, draft, 200, key)).id;
+  assert.equal((await shop.request(request10, draft, 200, key)).id, first10);
+  await shop.request(request10, draft, 409);
+  assert.equal((await otherShop.request(queue10)).campaigns.length, 0);
+  const review = { id: first10, ok: true, slot: false, reason: '' };
+  await shop.request(admin + 'campaignReview', review, 403, match(1));
+  await reviewer.request(admin + 'campaignReview', { ...review, ok: false }, 422, match(1));
+  await reviewer.request(admin + 'campaignReview', review, 200, match(1));
+  await manager.request(admin + 'campaignReview', review, 409, match(1));
+  assert.equal((await shop.request(queue10)).campaigns[0].blocker, 'slot');
+  const r = await (await guest7()).send('عروض زعفران');
+  assert.equal(r.cards.length, 2);
+  assert.equal(r.cards[0].itemId, secondOffer10);
+  assert.ok(!r.cards[0].sponsored);
+  second10 = (await manager.request(admin + 'campaign', { ...fixed10, offerId: secondOffer10, slot: true }))
+    .id;
+  assert.equal((await manager.request(queue10)).campaigns[0].status, 'active');
+});
+test('P10 one sponsored result, fair across concurrent sessions, no counts for refresh/replay or explicit sort', async () => {
+  const guests = await Promise.all(Array.from({ length: 6 }, () => guest7()));
+  const keys = guests.map(() => ({ 'idempotency-key': randomUUID() }));
+  const bodies = guests.map(() => ask6('عروض زعفران'));
+  const request = (i: number) => guests[i].c.request(guest(a) + '/agent', bodies[i], 200, keys[i]);
+  const replies = await Promise.all(guests.map((_, i) => request(i)));
+  for (const r of replies) {
+    assert.equal(r.cards.length, 2);
+    assert.equal(r.cards[0].sponsored, true);
+    assert.ok(!r.cards[1].sponsored);
+  }
+  const g = guests[0];
+  assert.deepEqual((await g.memory()).result.cards, replies[0].cards);
+  assert.deepEqual((await request(0)).cards, replies[0].cards);
+  const cheapest = await g.send('ارخص عروض زعفران');
+  assert.equal(cheapest.cards[0].itemId, secondOffer10);
+  assert.ok(!cheapest.cards[0].sponsored);
+  for (const q of ['اقرب عروض زعفران', 'عروض لابتوب', 'دليل المحلات', 'خطة زيارة زعفران وقهوة']) {
+    const r = await g.send(q);
+    assert.ok(!r.cards.some((c: { sponsored?: boolean }) => c.sponsored), q);
+  }
+  const { campaigns } = await manager.request(queue10);
+  assert.equal(campaigns.length, 2);
+  for (const c of campaigns) {
+    assert.equal(c.today, 3);
+    assert.equal(c.total, 3);
+  }
+});
+test('P10 daily rotation takes precedence over lifetime, then lifetime breaks a tie', async () => {
+  // Move one original exposure across the reporting boundary and add older history.
+  await owner.query(
+    `update campaign_hit set local_day=local_day-1 where turn_id=(
+ select turn_id from campaign_hit where campaign_id=$1 order by at limit 1)`,
+    [first10],
+  );
+  await owner.query(
+    `insert into campaign_hit(mall_id,turn_id,campaign_id,local_day)
+ select id,gen_random_uuid(),$2,(now() at time zone timezone)::date-1 from mall where id=$1`,
+    [a, first10],
+  );
+  const g = await guest7();
+  const one = await g.send('عروض زعفران');
+  assert.equal(one.cards[0].itemId, firstOffer10);
+  assert.equal(one.cards[0].sponsored, true);
+  const two = await g.send('عروض زعفران');
+  assert.equal(two.cards[0].itemId, secondOffer10);
+  assert.equal(two.cards[0].sponsored, true);
+});
+test('P10 separate mall, cashier and platform cannot operate on a local campaign or read its audit feed', async () => {
+  const moderator = client(),
+    cashier = client();
+  await account('p10mod', 'moderator', b);
+  await moderator.login('p10mod');
+  await cashier.login('register');
+  const other = await moderator.request(queue10);
+  assert.deepEqual(other.activity, []);
+  assert.deepEqual(other.campaigns, []);
+  await moderator.request(admin + 'campaignPause', { id: first10, paused: true }, 404, match(2));
+  await cashier.request(queue10, undefined, 403);
+  await root.request(admin + 'campaignPause', { id: first10, paused: true }, 403, match(2));
+  await assert.rejects(pool.query('select * from campaign_hit'), { code: '42501' });
+  await assert.rejects(pool.query('select * from qualified_inventory()'), { code: '42501' });
+  assert.equal((await pool.query('select * from campaign')).rowCount, 0);
+  assert.equal((await pool.query('select * from campaign_history()')).rowCount, 0);
+});
+
+test('P10 pause, visibility, subscription, stock, budgets, approved changes and gate revalidated live', async () => {
+  const g = await guest7();
+  const ask = () => g.send('عروض زعفران');
+  const pause = (paused: boolean, n: number, status = 200) =>
+    manager.request(admin + 'campaignPause', { id: second10, paused }, status, match(n));
+  await pause(true, 1);
+  await pause(false, 1, 409);
+  assert.equal((await ask()).cards[0].itemId, firstOffer10);
+  const cheap = await g.send('عروض زعفران تحت ١٠ شيكل');
+  assert.equal(cheap.cards.length, 1);
+  assert.ok(!cheap.cards[0].sponsored);
+  const hide = { storeId: store, hidden: true, reason: 'صيانة' };
+  await manager.request(admin + 'visibility', { ...hide, reason: '' }, 422);
+  await manager.request(admin + 'visibility', hide);
+  assert.equal((await ask()).cards.length, 1);
+  const name = (await owner.query("select name->>'en' as name from listing where store_id=$1", [store]))
+    .rows[0].name;
+  assert.equal((await g.send(name)).cards[0].storeId, store);
+  await manager.request(admin + 'visibility', { ...hide, hidden: false }, 200, match(1));
+  await owner.query("update catalog_grant set state='suspended' where id=$1", [termId]);
+  assert.equal((await ask()).cards.length, 1);
+  await owner.query("update catalog_grant set state='active' where id=$1", [termId]);
+  await owner.query("update catalog_item set stock='out' where id=$1", [firstOffer10]);
+  assert.equal((await ask()).cards.length, 1);
+  await owner.query(
+    "update catalog_item set stock='in',candidate=approved||jsonb_build_object('terms','changed'::text),approved=approved||'{\"terms\":\"changed\"}'::jsonb where id=$1",
+    [firstOffer10],
+  );
+  assert.ok(!(await ask()).cards[0].sponsored);
+  assert.equal((await shop.request(queue10)).campaigns[0].blocker, 'changed');
+  await pause(false, 2);
+  assert.equal((await ask()).cards[0].sponsored, true);
+  await root.request(platform + 'placement', { mallId: a, enabled: false }, 200, match(1));
+  assert.ok(!(await g.memory()).result.cards[0].sponsored);
+  await root.request(platform + 'placement', { mallId: a, enabled: true }, 200, match(2));
+});
+test('P10 rejection requires a reason, shop withdrawal, scheduled and expired windows, operations audit', async () => {
+  const draft = { ...fixed10, start: Date.now() + 15000, offerId: await deal9() };
+  const { id } = await shop.request(request10, draft);
+  await manager.request(
+    admin + 'campaignReview',
+    { id, ok: false, reason: 'لا يتناسب', slot: false },
+    200,
+    match(1),
+  );
+  assert.equal((await shop.request(queue10)).campaigns[0].reason, 'لا يتناسب');
+  assert.deepEqual((await shop.request(queue10)).activity, []);
+  assert.deepEqual((await root.request(queue10 + '?mallId=' + a)).activity, []);
+  const history = (await manager.request(queue10)).activity;
+  assert.equal(history[0].event, 'reject');
+  assert.equal(history[0].target, id);
+  assert.deepEqual(Object.keys(history[0]).sort(), ['at', 'event', 'id', 'target']);
+  await shop.request(commands + 'shop/dropCampaign', { id }, 200, match(2));
+  const row = await manager.request(admin + 'campaign', { ...draft, slot: false });
+  assert.equal((await shop.request(queue10)).campaigns[0].status, 'scheduled');
+  await manager.request(
+    admin + 'campaign',
+    { ...draft, id: row.id, slot: false, start: Date.now(), end: Date.now() + 500 },
+    200,
+    match(1),
+  );
+  await owner.query('select pg_sleep(0.55)');
+  assert.equal((await shop.request(queue10)).campaigns[0].status, 'expired');
+  assert.ok(
+    (await owner.query("select from access_log where mall_id=$1 and action='admin/campaignReview'", [a]))
+      .rowCount,
+  );
 });
 
 test('migration runner refuses changed history or a privileged runtime login', async () => {

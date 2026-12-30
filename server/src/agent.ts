@@ -179,9 +179,15 @@ export function agentRoutes(
             choice.mode,
             choice.call,
             request.selection,
+            request.prior ? undefined : request.turn,
           );
           if (!request.prior) {
-            const selection = { ...request.selection, call: resolved, skip: request.selection?.skip ?? [] };
+            const selection = {
+              ...request.selection,
+              placementTurn: request.turn,
+              call: resolved,
+              skip: request.selection?.skip ?? [],
+            };
             const state = remember(row.state, selection, result.cards);
             await record(tx, v, row, state);
             const decision = {

@@ -49,7 +49,10 @@ export const intent = z.strictObject({
   exclude: z.array(z.string().trim().min(1).max(50)).max(6),
 });
 // Only the server planner can attach topics. The provider schema stays read-only.
-export type Intent = z.infer<typeof intent> & { plan?: { topics: string[]; overflow: boolean } };
+export type Intent = z.infer<typeof intent> & {
+  cheapest?: boolean;
+  plan?: { topics: string[]; overflow: boolean };
+};
 const properties = {
   tool: { type: 'string', enum: operations },
   query: { type: 'string' },

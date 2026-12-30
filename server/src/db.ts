@@ -29,12 +29,12 @@ export async function bind(
 export async function checkRuntime(pool: pg.Pool) {
   const { rows } = await pool.query(`SELECT NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb
     OR has_schema_privilege('public','CREATE') OR pg_has_role(c.relowner,'MEMBER')
-    OR has_table_privilege('coupon','INSERT,UPDATE,DELETE') OR has_table_privilege('coupon_attempt','INSERT,UPDATE,DELETE')
+    OR has_table_privilege('campaign_hit','INSERT,UPDATE,DELETE') OR has_table_privilege('coupon','INSERT,UPDATE,DELETE') OR has_table_privilege('coupon_attempt','INSERT,UPDATE,DELETE')
     OR has_table_privilege('agent_attempt','INSERT,UPDATE,DELETE') OR has_table_privilege('agent_meter','INSERT,UPDATE,DELETE')
     OR has_any_column_privilege('billing_posting','UPDATE') OR has_table_privilege('billing_posting','DELETE')
     OR has_table_privilege('bank_reference','INSERT') OR has_table_privilege('principal','INSERT') OR has_column_privilege('principal','platform_owner','UPDATE'))
     AND NOT EXISTS (SELECT FROM pg_class t WHERE t.oid IN
-      ('coupon'::regclass,'coupon_review'::regclass,'coupon_attempt'::regclass,'journey'::regclass,'journey_stop'::regclass,'journey_proposal'::regclass,'journey_receipt'::regclass,
+      ('campaign_gate'::regclass,'campaign_store'::regclass,'campaign'::regclass,'campaign_hit'::regclass,'coupon'::regclass,'coupon_review'::regclass,'coupon_attempt'::regclass,'journey'::regclass,'journey_stop'::regclass,'journey_proposal'::regclass,'journey_receipt'::regclass,
        'agent_thread'::regclass,'agent_preference'::regclass,'agent_proof'::regclass,'agent_fund'::regclass,'agent_policy'::regclass,'agent_turn'::regclass,'agent_attempt'::regclass,'agent_meter'::regclass,'agent_alert'::regclass,
        'public.store_plan'::regclass,'public.billing_invoice'::regclass,'public.billing_posting'::regclass,'public.bank_reference'::regclass,
        'public.catalog_item'::regclass,'public.catalog_event'::regclass,'public.catalog_grant'::regclass,'public.mall_floor'::regclass,'public.map_version'::regclass,'public.directory_category'::regclass,

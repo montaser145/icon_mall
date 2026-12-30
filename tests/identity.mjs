@@ -36,11 +36,11 @@ const errors = [];
 let browser, server, app, current;
 let checks = 0;
 const phone = (i) => '05998765' + String(i).padStart(2, '0');
-async function page(width) {
+async function page(width, touch = width < 600) {
   const c = await browser.newContext({
     viewport: { width, height: 800 },
     isMobile: width < 600,
-    hasTouch: width < 600,
+    hasTouch: touch,
   });
   await c.route(/fonts\./, (r) => r.abort());
   const p = await c.newPage();
@@ -305,7 +305,7 @@ try {
   await a.locator('.person[open] button').click();
   await a.getByText('تم تحديث الصلاحيات').waitFor();
   await check(a, 'admin narrows moderator permissions');
-  const s = await page(1280);
+  const s = await page(1280, true);
   await s.goto(origin);
   await login(s, 4);
   await s.getByText('ربط التطبيق', { exact: true }).waitFor();
@@ -979,6 +979,97 @@ try {
   await ai.getByText('شو حاب تزور اليوم؟').waitFor();
   await check(ai, '390 catalog proposal cancellation leaves no active plan');
   await ai.context().close();
+  // P10: independent platform, merchant, mall and guest sessions on mobile.
+  const discount = {
+    name: { ar: 'خصم الزعفران', en: 'Saffron special' },
+    start: Date.now() - 30000,
+    end: Date.now() + 600000,
+    priceMinor: 600,
+    beforeMinor: 1000,
+    type: 'price',
+    value: 600,
+    qty: 10,
+    perVisitor: 1,
+    terms: 'one',
+  };
+  const {
+    rows: [promoItem],
+  } = await owner.query(
+    `insert into catalog_item(mall_id,store_id,kind,state,candidate,approved)
+    values($1,$2,'offer','approved',$3,$3) returning id`,
+    [mallId, storeId, discount],
+  );
+  current = s;
+  await s.setViewportSize({ width: 375, height: 812 });
+  await s.locator('[data-key=campaigns]').tap();
+  await s.selectOption('[name=campaignMall]', mallId);
+  await tap(s, 'السماح بالتمويل');
+  await exact(s, 'تعطيل التمويل').waitFor();
+  await check(s, 'P10 375 platform allows sponsorship only for selected mall');
+  current = merchant;
+  await merchant.locator('[data-key=campaigns]').tap();
+  await tap(merchant, 'طلب حملة');
+  await merchant.selectOption('[name=promotionOffer]', promoItem.id);
+  await merchant.fill('.promotions [name=note]', 'تجربة الحملة');
+  assert.ok(
+    await merchant
+      .locator('.staff-dock button')
+      .evaluateAll((nodes) => nodes.every((n) => n.offsetWidth >= 44 && n.offsetHeight >= 44)),
+  );
+  await check(merchant, 'P10 320 merchant edits dates and selected approved offer');
+  await tap(merchant, 'إرسال الطلب');
+  await exact(merchant, 'بانتظار الموافقة').waitFor();
+  await check(merchant, 'P10 320 merchant sees pending request');
+  current = a;
+  await a.locator('[data-key=campaigns]').tap();
+  await tap(a, 'الموافقة');
+  await exact(a, 'خانة المول متوقفة').waitFor();
+  await tap(a, 'تشغيل الخانة');
+  await exact(a, 'مؤهلة للظهور').waitFor();
+  await tap(a, 'الدور');
+  await exact(a, '1 · مؤهلة للظهور').waitFor();
+  await check(a, 'P10 390 approval separate from slot activation, rotation order');
+  const guest10 = await page(320);
+  current = guest10;
+  await guest10.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-agent');
+  await guest10.locator('.agent-live input.inp').fill('عروض زعفران');
+  await guest10.locator('.agent-live form button').tap();
+  const sponsored = guest10.locator('.ag-result .ag-sponsored');
+  await sponsored.waitFor();
+  assert.equal(await sponsored.count(), 1);
+  await check(guest10, 'P10 320 exactly one Arabic sponsored badge');
+  await tap(guest10, 'EN');
+  await exact(guest10, 'Sponsored').waitFor();
+  await check(guest10, 'P10 English disclosure and layout');
+  current = a;
+  await tap(a, 'تحديث');
+  await a.getByText(/إجمالي الظهور 1/).waitFor();
+  await tap(a, 'الكل');
+  await tap(a, 'إيقاف مؤقت');
+  await exact(a, 'متوقفة مؤقتاً').waitFor();
+  await check(a, 'P10 refresh counted once, paused campaign');
+  current = guest10;
+  await guest10.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await sponsored.waitFor({ state: 'detached', timeout: 20000 });
+  await guest10.getByText('Saffron special').waitFor();
+  await check(guest10, 'P10 paused label removed, organic offer remains');
+  await guest10.context().close();
+  current = a;
+  await tap(a, 'استئناف');
+  await exact(a, 'مؤهلة للظهور').waitFor();
+  await exact(a, 'سجل العمليات').tap();
+  await a.locator('.promo-history').getByText('استئناف الحملة').waitFor();
+  await check(a, 'P10 390 recent operations after resume');
+  await exact(a, 'ظهور المحلات في التوصيات').tap();
+  await a.selectOption('[name=visibilityStore]', storeId);
+  await a.fill('details [name=reason]', 'تعديل الدوام');
+  await tap(a, 'استبعاد من التوصيات');
+  await exact(a, 'إعادة للتوصيات').waitFor();
+  await check(a, 'P10 390 reasoned exclusion blocks recommendations');
+  await tap(a, 'إعادة للتوصيات');
+  await exact(a, 'استبعاد من التوصيات').waitFor();
+  // End P10
+
   current = visitor;
   await owner.query("update catalog_grant set ends_at=now()+interval '4 seconds' where store_id=$1", [
     storeId,

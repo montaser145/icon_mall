@@ -125,3 +125,18 @@ fieldset .f {
   .shell .staff-dock:has([data-key="ai"]) {overflow-x: auto}
   .shell .staff-dock:has([data-key="ai"]) button {min-width: 48px; padding-inline: 1px; font-size: 12px}
 }
+
+/* Keep full labels and touch targets on the longer operations dock. */
+@media (max-width: 1023px) {
+  .shell .workspace .staff-dock:has([data-key="campaigns"]) {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .shell .workspace .staff-dock:has([data-key="campaigns"]) button {
+    flex: 1 0 auto;
+    min-width: 64px;
+    font-size: 13px;
+    white-space: nowrap;
+    padding-inline: 8px;
+  }
+}

@@ -20,6 +20,7 @@ import type { Structure as Snapshot } from './directoryTypes';
 import type { Summary } from './CouponActivity';
 const Register = lazy(() => import('./Register'));
 const CouponActivity = lazy(() => import('./CouponActivity'));
+const Campaigns = lazy(() => import('./Campaigns'));
 const AgentSettings = lazy(() => import('./AgentSettings'));
 const Billing = lazy(() => import('./Billing'));
 const Catalog = lazy(() => import('./Catalog'));
@@ -306,10 +307,17 @@ export function Workspace(props: Props) {
     items.push({ k: 'billing', label: t('الفوترة', 'Billing') });
   if (s.permissions.includes('ai') || s.permissions.includes('platform'))
     items.push({ k: 'ai', label: t('المساعد', 'Agent') });
+  if (s.permissions.some((k) => k === 'platform' || k === 'm.offers' || k === 'campaigns'))
+    items.push({ k: 'campaigns', label: t('الحملات', 'Campaigns') });
   if (s.permissions.includes('structure')) items.push({ k: 'structure', label: t('الخريطة', 'Map') });
   if (s.memberships.length > 1) items.push({ k: 'switch', label: t('تبديل الجهة', 'Switch') });
   if (!s.preview) items.push({ k: 'account', label: t('حسابي', 'Account') });
   const current = items.find((x) => x.k === page);
+  useEffect(() => {
+    document
+      .querySelector('.staff-dock:has([data-key="campaigns"]) [aria-current]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [page]);
   const to = (op: string, body: object) =>
     run(async () => accept(await api<Identity>(op, { context: s.context, body })));
   const label = selected?.storeName || selected?.mallName || 'ICON AI';
@@ -420,6 +428,11 @@ export function Workspace(props: Props) {
               {page === 'ai' && (
                 <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
                   <AgentSettings s={s} run={run} key={s.context} />
+                </Suspense>
+              )}
+              {page === 'campaigns' && (
+                <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
+                  <Campaigns key={s.context} s={s} sync={sync} />
                 </Suspense>
               )}
               {page === 'billing' && (

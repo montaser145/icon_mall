@@ -5,6 +5,7 @@ import { MemoryPanel, type Memory, type Review } from './AgentMemory';
 import { api, ApiFault, errorText } from './api';
 import './agent.css';
 type Card = {
+  sponsored?: boolean;
   name: string;
   claimable?: boolean;
   itemId?: string;
@@ -320,6 +321,7 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
           )}
           {data.cards.map((c, i) => (
             <article key={i}>
+              {c.sponsored && <span className="ag-sponsored">{t('مموّل', 'Sponsored')}</span>}
               <div className="ag-heading">
                 <b dir="auto">{c.title || c.name}</b>
                 {c.priceMinor !== undefined && (

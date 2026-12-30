@@ -4,7 +4,13 @@ export function redact(text: string) {
   return text.replace(/[\w.+-]+@[\w.-]+/g, '…').replace(/(?:[+٠-٩۰-۹\d][- .]*){7,}/g, '…');
 }
 type Ref = { storeId?: string; itemId?: string; place?: string };
-export type Selection = { call: Intent; skip: string[]; focus?: Ref; ambiguous?: boolean };
+export type Selection = {
+  placementTurn?: string;
+  call: Intent;
+  skip: string[];
+  focus?: Ref;
+  ambiguous?: boolean;
+};
 export type Working = Selection & { results: Ref[]; history: Intent[] };
 export type Filters = Pick<Intent, 'maxMinor' | 'people' | 'floor' | 'offersOnly'>;
 type Summary = Filters & { tool: Intent['tool']; query: string; near: boolean };
@@ -158,7 +164,10 @@ export function continuation(text: string, local: Intent, prev: Working | null):
   if (removeFloor || local.floor !== null) call.floor = removeFloor ? null : local.floor;
   if (removeGroup || local.people) call.people = removeGroup ? null : local.people;
   if (removeOffer || local.offersOnly) call.offersOnly = !removeOffer;
-  if (local.near || cheapest) call.near = !cheapest;
+  if (local.near || cheapest) {
+    call.near = !cheapest;
+    call.cheapest = cheapest;
+  }
   if (resetExcludes) call.exclude = [];
   else if (!control && local.exclude.length)
     call.exclude = [...new Set([...last.exclude, ...local.exclude])].slice(-12);

@@ -158,6 +158,7 @@ function parse(message: string, stores: Store[], settings: Options) {
     tool,
     query: query.slice(0, 100),
     near,
+    cheapest: /ارخص|cheapest|lowest price/.test(q),
     anchor: origin.slice(0, 80),
     floor: floor ? Number(floor) : null,
     maxMinor,
@@ -226,6 +227,7 @@ export async function answer(
   mode: Mode,
   external?: Intent,
   selection?: Selection,
+  freshTurn?: string,
 ) {
   const map = await edition(tx),
     stores = await entries(tx, map.id),
@@ -242,6 +244,7 @@ export async function answer(
             : remote.tool,
         anchor: local.anchor || remote.anchor,
         near: local.near || remote.near,
+        cheapest: local.cheapest,
         offersOnly: local.offersOnly || remote.offersOnly,
         people: local.people ?? remote.people,
         floor: local.floor ?? remote.floor,
@@ -277,6 +280,7 @@ export async function answer(
     mapped: !!s.nodeId,
   });
   type Card = Partial<ReturnType<typeof links>> & {
+    sponsored?: boolean;
     name: string;
     place?: string;
     floorId?: string;
@@ -515,9 +519,27 @@ export async function answer(
       suggestion: { total: best.total, missing: best.missing, overflow: call.plan.overflow },
     };
   }
+  // Match first. The slot must never widen a query or override explicit ordering.
+  const turn = freshTurn ?? selection?.placementTurn;
+  if (turn && call.tool === 'recommend' && !call.plan && !call.near && !call.cheapest && !selection?.focus) {
+    const ids = candidates.filter((c) => c.card.kind === 'offer').map((c) => c.card.itemId);
+    if (ids.length) {
+      const {
+        rows: [pick],
+      } = await tx.execute(
+        sql`select * from campaign_pick(${turn}, array(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)::uuid),${!!freshTurn})`,
+      );
+      const winner = pick && candidates.find((c) => c.card.itemId === pick.offer);
+      if (winner) {
+        winner.card.sponsored = true;
+        winner.card.validUntil = Math.min(winner.card.validUntil!, Number(pick.until_ms));
+      }
+    }
+  }
   const cards = candidates
     .sort(
       (a, b) =>
+        Number(!!b.card.sponsored) - Number(!!a.card.sponsored) ||
         a.distance - b.distance ||
         a.cost - b.cost ||
         a.rank - b.rank ||

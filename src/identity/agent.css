@@ -164,3 +164,13 @@
 .ag-review {
   background: #fff5d6;
 }
+
+.agent-live .ag-sponsored {
+  width: fit-content;
+  background: var(--yellow);
+  color: var(--wine);
+  padding: 3px 12px;
+  align-self: flex-start;
+  border-radius: 14px;
+  font-weight: 700;
+}
