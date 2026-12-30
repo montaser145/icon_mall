@@ -31,8 +31,7 @@ function Document({
     due = d.amountMinor - d.paidMinor;
   const currency = d.currency,
     zone = data.mall.timezone;
-  const store = data.stores.find((s) => s.id === data.storeId)?.name;
-  const name = platform ? 'ICON AI · ' + data.mall.name : data.mall.name + ' · ' + store;
+  const name = d.issuer + ' · ' + d.party;
   const price = (v: number) => (
     <bdi dir="ltr">
       {money(v)} {currency}

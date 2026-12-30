@@ -1,5 +1,4 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { isDeepStrictEqual } from 'node:util';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Tx } from './db.ts';
@@ -7,8 +6,8 @@ import { requireAccess } from './access.ts';
 import { thread, type Visit } from './agentMemory.ts';
 import { open, type Item } from './agentTools.ts';
 import { policy } from './agentSettings.ts';
-import { catalogClock } from './catalog.ts';
-import { position, edition, entries, route } from './directory.ts';
+import { catalogClock, personal, wake } from './catalog.ts';
+import { position, edition, listed, route, together } from './directory.ts';
 
 const id = z.uuid(),
   money = z.int().min(0).max(999999999);
@@ -34,6 +33,7 @@ const command = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('confirm'), proof: id }),
   z.strictObject({ op: z.literal('arrive'), ...edit }),
   z.strictObject({ op: z.literal('skip'), ...edit }),
+  z.strictObject({ op: z.literal('undo'), ...edit }),
   z.strictObject({ op: z.literal('remove'), ...edit }),
   z.strictObject({ op: z.literal('spend'), ...edit, paidMinor: money }),
   z.strictObject({ op: z.literal('finish'), revision: id }),
@@ -61,6 +61,13 @@ type Quote = {
   kind: 'product' | 'offer' | null;
   validUntil: number | null;
 };
+// What the visitor agreed to: the thing, its price and its place. A renewed subscription or a reworded
+// direction is not a change to review.
+const agreed = (a: Quote | null, b: Quote) =>
+  !!a &&
+  (['priceMinor', 'quantity', 'kind', 'unit', 'floorId', 'nodeId'] as const).every((k) => a[k] === b[k]) &&
+  a.name.ar === b.name.ar &&
+  a.title?.ar === b.title?.ar;
 type Target = {
   source: 'assistant' | 'catalog' | 'directory';
   storeId: string;
@@ -97,16 +104,39 @@ async function live(tx: Tx, v: Visit) {
     rows: [clock],
   } = await tx.execute<{ day: number; minute: number; expiresAt: number }>(sql`
  select extract(dow from t)::int as "day", (extract(hour from t)*60+extract(minute from t))::int as "minute",
- (extract(epoch from ((t::date+1)::timestamp at time zone timezone))*1000)::float8 as "expiresAt"
- from (select now() at time zone timezone t,timezone from mall where id=scope_id('mall')) c`);
-  const stores = await entries(tx, map.id);
+ (extract(epoch from ((t::date+case when late and closes>extract(hour from t)*60+extract(minute from t) then 0 else 1 end)::timestamp
+  +make_interval(mins=>case when late then closes else 0 end)) at time zone timezone)*1000)::float8 as "expiresAt"
+ from (select now() at time zone timezone t,timezone,closes,coalesce(closes<opens,false) as late from mall m
+  left join (select mall_id,(settings#>>'{hours,opens}')::int as opens,(settings#>>'{hours,closes}')::int as closes from agent_policy) h on h.mall_id=m.id
+  where m.id=scope_id('mall')) c`);
+  const stores = await listed(tx, map);
   const origin = (await position(tx, v.id, map, stores))?.nodeId ?? null;
   const p = await policy(tx);
-  const offers = (await tx.execute<Item>(sql`select * from agent_inventory()`)).rows;
-  const catalog = (
-    await tx.execute<Item>(
-      sql`select id,store_id,kind,data,boundary from visitor_catalog() where kind in ('offer','product')`,
-    )
+  // The same for every visitor. Those asking at the same moment share one query, and nothing is kept.
+  const offers = await personal(
+    tx,
+    await together(
+      'visits:' + map.id,
+      async () => (await tx.execute<Item>(sql`select * from visit_inventory()`)).rows,
+    ),
+  );
+  const shelves = await together(
+    'shelves:' + map.id,
+    async () =>
+      (
+        await tx.execute<Item>(
+          sql`select id,store_id,kind,data,boundary from shelf_catalog() where kind in ('offer','product')`,
+        )
+      ).rows,
+  );
+  const catalog = await personal(tx, shelves);
+  // A coupon in the wallet keeps its price, also when the offer is gone for everyone else, and after it was used.
+  const promised = (
+    await tx.execute<Item>(sql`select distinct on (offer_id) offer_id as id,store_id,'offer' as kind,
+ jsonb_build_object('name',promise->'title','priceMinor',promise->'priceMinor') as data,
+ floor(extract(epoch from expires_at)*1000)::bigint as boundary
+ from coupon where cancelled_at is null and (redeemed_at is not null or expires_at>now())
+ order by offer_id,redeemed_at nulls first`)
   ).rows;
   function quote(target: Target): Quote | null {
     const store = stores.find((s) => s.id === target.storeId);
@@ -115,12 +145,11 @@ async function live(tx: Tx, v: Visit) {
     const ai = target.source === 'assistant';
     const hours = p.settings.exceptions.find((e) => e.storeId === store.id)?.hours ?? p.settings.hours;
     if (ai && (!p.enabled || !open(hours, clock.day, clock.minute))) return null;
-    const row = product
-      ? (ai ? offers : catalog).find((x) => x.store_id === store.id && x.id === target.itemId)
-      : undefined;
+    const wanted = (x: Item) => x.store_id === store.id && x.id === target.itemId;
+    const row = product ? (promised.find(wanted) ?? (ai ? offers : catalog).find(wanted)) : undefined;
     if (product && !row) return null;
-    if (target.people && !row?.data.serves) return null;
-    const quantity = target.people ? Math.ceil(target.people / row!.data.serves!) : 1;
+    // The assistant already refused food without a serving size. Shoes in a plan for two are still one pair.
+    const quantity = target.people && row?.data.serves ? Math.ceil(target.people / row.data.serves) : 1;
     if (
       quantity > Math.min(row?.units ?? Infinity, row?.data.qty ?? Infinity, row?.data.perVisitor ?? Infinity)
     )
@@ -139,11 +168,13 @@ async function live(tx: Tx, v: Visit) {
       validUntil: row ? Number(row.boundary) : null,
     };
   }
-  const time = await catalogClock(tx);
+  const { timezone, asOf, soonest } = await catalogClock(tx, map.id);
   return {
     quote,
     meta: {
-      ...time,
+      timezone,
+      asOf,
+      nextAt: wake(soonest, asOf),
       expiresAt: clock.expiresAt,
       origin: origin as string | null,
       version: map.id,
@@ -161,7 +192,7 @@ function project(plan: Plan, env: Live) {
         ? 'ready'
         : !offer
           ? 'unavailable'
-          : !isDeepStrictEqual(offer, s.quote)
+          : !agreed(offer, s.quote)
             ? 'changed'
             : 'ready';
     return { id: s.id, storeId: s.storeId, state: s.state, paidMinor: s.paidMinor, quote: offer, situation };
@@ -190,9 +221,8 @@ async function prepare(tx: Tx, v: Visit, plan: Plan, cmd: Prepare, env: Live) {
   requireAccess(cmd.revision === plan.revision, 409);
   const stops: Stop[] = [];
   for (const s of plan.stops) {
-    const quote = s.state === 'todo' ? env.quote(s) : s.quote;
-    requireAccess(quote, 409);
-    stops.push({ ...s, quote });
+    // A stop that sold out keeps its place. It is marked, not counted, and does not block the others.
+    stops.push({ ...s, quote: (s.state === 'todo' && env.quote(s)) || s.quote });
   }
   for (const add of cmd.add) {
     let people = null;
@@ -224,8 +254,7 @@ async function prepare(tx: Tx, v: Visit, plan: Plan, cmd: Prepare, env: Live) {
   const proposed = { revision: plan.revision, stops, budget: cmd.budget };
   const review = project(proposed, env);
   requireAccess(!review.over, 422);
-  const { version, mapRevision, currency } = env.meta;
-  const payload = { cmd, proposed, version, mapRevision, currency };
+  const payload = { cmd, proposed, currency: env.meta.currency };
   const {
     rows: [ticket],
   } = await tx.execute<{
@@ -241,18 +270,13 @@ async function accept(tx: Tx, v: Visit, plan: Plan, proof: string, env: Live) {
   const {
     rows: [row],
   } = await tx.execute<{
-    payload: { cmd: Prepare; proposed: Plan; version: string; mapRevision: number; currency: string };
+    payload: { cmd: Prepare; proposed: Plan; currency: string };
   }>(sql`
  delete from journey_proposal where id=${proof} and expires_at>clock_timestamp() returning payload`);
   requireAccess(row, 409);
-  const { proposed, cmd, version, mapRevision, currency } = row.payload;
-  requireAccess(
-    proposed.revision === plan.revision &&
-      version === env.meta.version &&
-      mapRevision === env.meta.mapRevision &&
-      currency === v.currency,
-    409,
-  );
+  // The place of every stop is part of its quote, so an edit elsewhere on the map changes nothing here.
+  const { proposed, cmd, currency } = row.payload;
+  requireAccess(proposed.revision === plan.revision && currency === v.currency, 409);
   for (const add of cmd.add) {
     if (add.source === 'assistant') {
       const chat = await thread(tx, v, add.conversation);
@@ -260,7 +284,11 @@ async function accept(tx: Tx, v: Visit, plan: Plan, proof: string, env: Live) {
     }
   }
   requireAccess(
-    project(proposed, env).stops.every((s) => s.situation === 'ready'),
+    project(proposed, env).stops.every(
+      (s) =>
+        s.situation === 'ready' ||
+        (s.situation === 'unavailable' && plan.stops.some((known) => known.id === s.id)),
+    ),
     409,
   );
   return proposed;
@@ -302,7 +330,7 @@ export async function journey(
         query.revision === plan.revision &&
         dest.id === query.stopId &&
         dest.quote.nodeId &&
-        isDeepStrictEqual(env.quote(dest), dest.quote),
+        agreed(env.quote(dest), dest.quote),
       409,
     );
     return route(tx, {
@@ -345,6 +373,16 @@ export async function journey(
       if (cmd.op === 'spend') {
         requireAccess(stop.state === 'done', 409);
         stop.paidMinor = cmd.paidMinor;
+      } else if (cmd.op === 'undo') {
+        // A wrong tap. Recorded money is a statement of its own, so it is not undone with it.
+        requireAccess(stop.state !== 'todo' && stop.paidMinor === null, 409);
+        if (stop.state === 'done' && env.meta.origin === stop.quote.nodeId) {
+          env.meta.origin = null;
+          await tx.execute(
+            sql`update guest_session set arrived_node=null,arrived_map=null,arrived_revision=null where id=${v.id}`,
+          );
+        }
+        stop.state = 'todo';
       } else if (cmd.op === 'remove') {
         requireAccess(stop.state !== 'done', 409);
         plan.stops = plan.stops.filter((s) => s !== stop);
@@ -352,7 +390,7 @@ export async function journey(
         requireAccess(stop === next(), 409);
         if (cmd.op === 'skip') stop.state = 'skipped';
         else {
-          requireAccess(isDeepStrictEqual(stop.quote, env.quote(stop)), 409);
+          requireAccess(agreed(env.quote(stop), stop.quote), 409);
           stop.state = 'done';
           env.meta.origin = stop.quote.nodeId;
           await tx.execute(
