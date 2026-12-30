@@ -156,6 +156,8 @@ const port = Number(process.env.LOAD_PORT ?? 4549);
 const host = '127.0.0.1',
   origin = 'http://' + host + ':' + port;
 const zone = 'floor-0-gate-a';
+// The first visitor of a mall after a restart fills the shared map. Here a hundred malls do that at once.
+const COLD = 1000;
 async function measure(n) {
   console.log('tenants', n);
   timings.length = 0;
@@ -204,7 +206,7 @@ async function measure(n) {
     u.route = `route?from=${u.from}&version=${map.id}&mode=lift&revision=${revision}&to=${directory[0].nodeId}`;
     return r;
   };
-  await batch('directory initial', directory, 300);
+  await batch('directory initial', directory, COLD);
   await batch('directory', directory, 300);
   const catalog = async (u) => {
     const r = await send(u, 'catalog');
@@ -218,7 +220,7 @@ async function measure(n) {
     assert.equal(r.data.legs.length, 6);
     return r;
   };
-  await batch('route initial', route, 300);
+  await batch('route initial', route, COLD);
   await batch('route', route, 300);
   const write = async (u) => {
     const r = await send(u, 'impressions', { items: [u.item] });
@@ -398,6 +400,8 @@ const provider = engine(
             floor: null,
             anchor: '',
             maxMinor: null,
+            minMinor: null,
+            topics: [],
             people: null,
             offersOnly: false,
             near: false,

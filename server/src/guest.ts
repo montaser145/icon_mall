@@ -1,7 +1,7 @@
 import { agentRoutes } from './agent.ts';
 import type { Engine } from './agentProvider.ts';
 import { catalogVisitor } from './catalog.ts';
-import { anchor, slug, directory, route, mapCache } from './directory.ts';
+import { anchor, slug, directory, route } from './directory.ts';
 import { randomBytes, createHmac } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sql } from 'drizzle-orm';
@@ -38,12 +38,11 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
     requireAccess(device && token, 401);
     return { subject: digest(mall + ':' + device), digest: digest(token) };
   });
-  const cache = mapCache();
   const endpoint = '/v1/visitor/:mallId/session';
   for (const view of ['directory', 'route', 'catalog'] as const) {
-    // Isolate each public read path so refreshes do not consume the shared sign-in and write limit.
-    const options = { config: { rateLimit: { max: 120, timeWindow: 60000 } } };
-    app.get('/v1/visitor/:mallId/' + view, options, async (r) => {
+    // Everyone on the mall Wi-Fi shares one address, and open pages refresh every minute.
+    const shared = { config: { rateLimit: { max: 6000, timeWindow: 60000 } } };
+    app.get('/v1/visitor/:mallId/' + view, shared, async (r) => {
       const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
       const device = opaque.safeParse(read(r, 'icon_device')).data;
       const bearer = opaque.safeParse(read(r, 'icon_guest_' + mallId)).data;
@@ -57,10 +56,8 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
             sql`select g.id, set_config('icon.visit',g.id::text,true) from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active and (x.saas_end is null or x.saas_end>now())`,
           );
           requireAccess(visit, 401);
-          if (view === 'catalog') return catalogVisitor(tx, r.query, visit.id, config.secret);
-          return view === 'directory'
-            ? directory(tx, visit.id, r.query, config.secret, cache)
-            : route(tx, r.query, cache);
+          if (view === 'catalog') return catalogVisitor(tx, r.query, mallId, visit.id, config.secret);
+          return view === 'directory' ? directory(tx, visit.id, r.query, config.secret) : route(tx, r.query);
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       );
@@ -101,8 +98,18 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
             if (active) {
               if (method === 'DELETE')
                 await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
+              let { expiresAt } = active;
+              if (create && Number(expiresAt) - Date.now() < 20 * 60000) {
+                const {
+                  rows: [longer],
+                } = await tx.execute<{ expiresAt: string }>(sql`update guest_session
+                  set expires_at=greatest(expires_at,least(now()+interval '30 minutes',started_at+interval '12 hours'))
+                  where id=${active.id} returning floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"`);
+                expiresAt = longer.expiresAt;
+              }
               return {
                 ...active,
+                expiresAt,
                 location: method === 'DELETE' ? null : await anchor(tx, active.id, zone),
                 mallName: mall.name,
                 created: false,
@@ -130,6 +137,13 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
           if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
           cookie(reply, cookieName, issued, 1800);
         }
+        if (create && !data.created && bearer)
+          cookie(
+            reply,
+            cookieName,
+            bearer,
+            Math.max(1, Math.ceil((Number(data.expiresAt) - Date.now()) / 1000)),
+          );
         if (method === 'DELETE') cookie(reply, cookieName, '', 0);
         return {
           ok: true,

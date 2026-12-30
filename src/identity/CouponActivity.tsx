@@ -1,11 +1,20 @@
 import { description, type Outcome } from './Coupon';
-import { getLang, t } from '../i18n';
+import { getLang, n, t } from '../i18n';
+import type { Label } from './directoryTypes';
 export type Summary = {
   issued: number;
   redeemed: number;
   expired: number;
   cancelled: number;
-  recent: { at: string; operation: string; outcome: Outcome }[];
+  recent: {
+    at: string;
+    operation: string;
+    outcome: Outcome;
+    by: string;
+    title?: Label | null;
+    priceMinor?: number | null;
+    currency?: string | null;
+  }[];
 };
 export default function CouponActivity({ data }: { data: Summary }) {
   return (
@@ -37,7 +46,18 @@ export default function CouponActivity({ data }: { data: Summary }) {
             {r.operation === 'redeem' && r.outcome === 'valid'
               ? t('تم الصرف', 'Redeemed')
               : description(r.outcome)}
+            {r.title && (
+              <div>
+                <span dir="auto">{n(r.title)}</span>{' '}
+                <bdi dir="ltr">
+                  {((r.priceMinor ?? 0) / 100).toFixed(2)} {r.currency}
+                </bdi>
+              </div>
+            )}
             <div>
+              <small>
+                <bdi>{r.by}</bdi> ·{' '}
+              </small>
               <small>{new Date(r.at).toLocaleString(getLang())}</small>
             </div>
           </div>

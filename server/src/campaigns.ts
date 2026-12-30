@@ -278,7 +278,7 @@ export async function campaignCommand(
     if (!('offerId' in d)) {
       requireAccess(current);
       if ('ok' in d) requireAccess(current.state === 'pending', 409);
-      else requireAccess(['pending', 'rejected'].includes(current.state), 409);
+      else requireAccess(['pending', 'rejected', 'approved'].includes(current.state), 409);
       if (!('ok' in d) || !d.ok) {
         const state = 'ok' in d ? 'rejected' : 'withdrawn';
         if ('ok' in d) requireAccess(d.reason.length >= 3, 422);
@@ -286,7 +286,7 @@ export async function campaignCommand(
         return changed(
           (
             await tx.execute(
-              sql`update campaign set state=${state},reason=${reason},revision=revision+1 where id=${d.id} returning id,revision`,
+              sql`update campaign set state=${state},reason=${reason},paused=false,revision=revision+1 where id=${d.id} returning id,revision`,
             )
           ).rows[0],
           { state, reason },

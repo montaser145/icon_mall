@@ -11,6 +11,9 @@
     "migrate": "node src/migrate.ts",
     "import:icon": "node src/importIcon.ts",
     "provision": "node src/provision.ts",
+    "cleanup": "node src/cleanup.ts",
+    "backup": "node src/backup.ts backup",
+    "restore": "node src/backup.ts restore",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 test/*.integration.ts"
   },
