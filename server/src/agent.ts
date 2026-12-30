@@ -1,3 +1,4 @@
+import { guestSupport } from './operations.ts';
 import { wallet } from './coupons.ts';
 import { journey, directions } from './journey.ts';
 import { Readable } from 'node:stream';
@@ -54,6 +55,21 @@ export function agentRoutes(
       );
       visit.days = config?.days ?? 0;
       return work(tx, visit);
+    });
+  }
+  for (const op of ['complaint', 'support', 'inbox', 'read']) {
+    const post = op === 'complaint' || op === 'read';
+    app.route({
+      method: post ? 'POST' : 'GET',
+      url: '/v1/visitor/:mallId/' + op,
+      config: { rateLimit: { max: op === 'complaint' ? 15 : 120, timeWindow: 60000 } },
+      handler: async (r) => {
+        if (post) z.strictObject({}).parse(r.query);
+        const data = await authorized(r, (tx, v) =>
+          guestSupport(tx, v.visitor, op, post ? r.body : r.query, post ? nonceOf(r) : undefined),
+        );
+        return { ok: true, requestId: r.id, data };
+      },
     });
   }
   app.route({

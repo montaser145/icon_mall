@@ -1,3 +1,4 @@
+import { operationView, operations, operationCommand } from './operations.ts';
 import { campaignOps, campaignView, campaignCommand } from './campaigns.ts';
 import { register, activity } from './coupons.ts';
 import { controls, updateControls } from './agentSettings.ts';
@@ -169,6 +170,26 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
       ).rows;
     }),
   );
+  for (const viewName of ['support', 'inbox', 'audit']) {
+    app.get('/v1/views/' + viewName, { config: { rateLimit: { max: 150, timeWindow: 60000 } } }, (r) =>
+      scoped(r, async (tx, c) => operationView(tx, await resolve(tx, c), viewName, r.query)),
+    );
+  }
+  for (const op of operations) {
+    app.post('/v1/commands/' + op, { config: { rateLimit: { max: 40, timeWindow: 60000 } } }, (r) => {
+      z.strictObject({}).parse(r.query);
+      return scoped(r, async (tx, c) =>
+        operationCommand(
+          tx,
+          await resolve(tx, c),
+          key(r),
+          r.headers['if-match'] === undefined ? null : revision(r),
+          op,
+          r.body,
+        ),
+      );
+    });
+  }
   app.get('/v1/views/campaigns', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
     scoped(r, async (tx, c) => campaignView(tx, await resolve(tx, c), r.query)),
   );

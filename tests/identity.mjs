@@ -1069,6 +1069,95 @@ try {
   await tap(a, 'إعادة للتوصيات');
   await exact(a, 'استبعاد من التوصيات').waitFor();
   // End P10
+  // P11: four separate browser contexts. Only the summary typed by the mall is escalated.
+  const submitCase = async (p, title, body) => {
+    await p.fill('.ops [name=subject]', title);
+    await p.fill('.ops [name=body]', body);
+    await tap(p, 'إرسال الطلب');
+    await exact(p, title).waitFor();
+  };
+  const answerTicket = async (p, text) => {
+    await p.fill('.ops [name=text]', text);
+    await p.check('.ops [name=done]');
+    await tap(p, 'إرسال الرد');
+    await exact(p, text).waitFor();
+  };
+  current = merchant;
+  await merchant.locator('[data-key=support]').tap();
+  await tap(merchant, 'طلب جديد');
+  await check(merchant, 'P11 320 new support ticket and subscription choices');
+  await submitCase(merchant, 'دعم نقطة البيع', 'نص خاص بموظف المحل');
+  await check(merchant, 'P11 320 merchant thread');
+  current = a;
+  await a.locator('[data-key=inbox]').tap();
+  const newCase = a.locator('.ops article').filter({ hasText: 'طلب دعم جديد' }).first();
+  await newCase.getByText('فتح', { exact: true }).tap();
+  await exact(a, 'نص خاص بموظف المحل').waitFor();
+  await tap(a, 'تصعيد للمنصة');
+  await check(a, 'P11 390 scoped inbox link, separate escalation');
+  await submitCase(a, 'مراجعة نظام التشغيل', 'رسالة مخصصة للمنصة');
+  current = s;
+  await s.locator('[data-key=support]').tap();
+  await exact(s, 'مراجعة نظام التشغيل').tap();
+  await exact(s, 'رسالة مخصصة للمنصة').waitFor();
+  assert.equal(await s.getByText('نص خاص بموظف المحل').count(), 0);
+  await answerTicket(s, 'تم فحص النظام');
+  await check(s, 'P11 375 platform sees only explicit summary, closes with reply');
+  current = a;
+  await tap(a, 'تحديث');
+  await exact(a, 'تم فحص النظام').waitFor();
+  await a.locator('.ops a').filter({ hasText: 'رجوع للتذاكر' }).tap();
+  await exact(a, 'دعم نقطة البيع').tap();
+  await answerTicket(a, 'استأنف تشغيل الجهاز');
+  current = merchant;
+  await merchant.locator('[data-key=inbox]').tap();
+  const closed = merchant.locator('.ops article').filter({ hasText: 'إغلاق التذكرة' }).first();
+  await closed.getByText('تحديد كمقروء', { exact: true }).tap();
+  await closed.getByText('تحديد كمقروء', { exact: true }).waitFor({ state: 'detached' });
+  await check(merchant, 'P11 320 individual read state and contextual notification');
+  await closed.getByText('فتح', { exact: true }).tap();
+  await exact(merchant, 'استأنف تشغيل الجهاز').waitFor();
+  await merchant.reload();
+  await exact(merchant, 'استأنف تشغيل الجهاز').waitFor();
+  assert.equal(await merchant.locator('.ops textarea').count(), 0);
+  await tap(merchant, 'EN');
+  await exact(merchant, 'Closed').waitFor();
+  await check(merchant, 'P11 320 English closed support deep link survives reload');
+  const visitor11 = await page(320);
+  current = visitor11;
+  await visitor11.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-agent');
+  await visitor11.locator('.geo-help').tap();
+  await tap(visitor11, 'تقديم شكوى');
+  await submitCase(visitor11, 'صيانة المصعد', 'المصعد بجانب المدخل الرئيسي');
+  assert.ok(
+    await visitor11.locator('.ops a.btn').evaluateAll(
+      (links) =>
+        links.length > 1 &&
+        links.every((link) => {
+          const style = getComputedStyle(link);
+          return style.color !== style.backgroundColor && link.offsetHeight >= 44;
+        }),
+    ),
+  );
+  await check(visitor11, 'P11 320 anonymous guest complaint without local storage');
+  current = a;
+  await a.locator('[data-key=support]').tap();
+  await exact(a, 'صيانة المصعد').tap();
+  await answerTicket(a, 'تم إبلاغ فريق الصيانة');
+  await a.locator('[data-key=audit]').tap();
+  await a.selectOption('.ops select', 'support.');
+  await a.locator('.ops code').filter({ hasText: 'support.close' }).first().waitFor();
+  assert.ok(!(await a.locator('.ops').innerText()).includes('صيانة المصعد'));
+  await check(a, 'P11 390 audit filter excludes private text');
+  current = visitor11;
+  await visitor11.locator('a[href="#v-inbox"]').first().tap();
+  await tap(visitor11, 'تحديد الصفحة كمقروءة');
+  await exact(visitor11, 'غير المقروء · 0').waitFor();
+  await visitor11.locator('.ops article a').first().tap();
+  await exact(visitor11, 'تم إبلاغ فريق الصيانة').waitFor();
+  await check(visitor11, 'P11 320 complaint reply returns to the same device');
+  await visitor11.context().close();
+  // End P11
 
   current = visitor;
   await owner.query("update catalog_grant set ends_at=now()+interval '4 seconds' where store_id=$1", [

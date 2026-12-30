@@ -1,3 +1,4 @@
+import { useUnread } from './Unread';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { ROLE_PERMS, effectivePermissions, type Perm } from '../domain/permissions';
 import { getLang, t } from '../i18n';
@@ -20,6 +21,7 @@ import type { Structure as Snapshot } from './directoryTypes';
 import type { Summary } from './CouponActivity';
 const Register = lazy(() => import('./Register'));
 const CouponActivity = lazy(() => import('./CouponActivity'));
+const Operations = lazy(() => import('./Operations'));
 const Campaigns = lazy(() => import('./Campaigns'));
 const AgentSettings = lazy(() => import('./AgentSettings'));
 const Billing = lazy(() => import('./Billing'));
@@ -86,6 +88,10 @@ function Account({ profile, s, run, accept }: Props & { profile: Profile }) {
   const [notice, setNotice] = useState('');
   const [rev, setRev] = useState(profile.revision);
   const notify = {
+    support: t('الدعم والردود', 'Support and replies'),
+    ...(s.permissions.some((p) => p === 'platform' || p === 'ai')
+      ? { budget: t('تنبيهات الميزانية', 'Budget alerts') }
+      : {}),
     offers: t('العروض والموافقات', 'Offers and approvals'),
     billing: t('الاشتراك والدفعات', 'Billing and payments'),
     coupons: t('الكوبونات', 'Coupons'),
@@ -132,7 +138,7 @@ function Account({ profile, s, run, accept }: Props & { profile: Profile }) {
         </label>
         {Object.entries(notify).map(([key, label]) => (
           <label key={key} className="chk">
-            <input type="checkbox" name={key} defaultChecked={profile.notify[key]} />
+            <input type="checkbox" name={key} defaultChecked={profile.notify[key] !== false} />
             {label}
           </label>
         ))}
@@ -293,7 +299,9 @@ export function Workspace(props: Props) {
   const portal = portalOf(s);
   const selected = s.memberships.find((m) => m.id === s.selection);
   const start = home(s).split('-')[1];
-  const page = route.startsWith(portal + '-') ? route.slice(portal.length + 1) : 'denied';
+  const rawPage = route.startsWith(portal + '-') ? route.slice(portal.length + 1) : 'denied';
+  const page = rawPage.startsWith('support/') ? 'support' : rawPage;
+  const unread = useUnread(s.preview ? '' : '/views', s.context);
   const items = [{ k: start, label: start === 'redeem' ? t('الكاشير', 'Cashier') : t('الرئيسية', 'Home') }];
   if (start !== 'redeem' && s.permissions.includes('m.redeem'))
     items.push({ k: 'redeem', label: t('الكاشير', 'Cashier') });
@@ -311,11 +319,17 @@ export function Workspace(props: Props) {
     items.push({ k: 'campaigns', label: t('الحملات', 'Campaigns') });
   if (s.permissions.includes('structure')) items.push({ k: 'structure', label: t('الخريطة', 'Map') });
   if (s.memberships.length > 1) items.push({ k: 'switch', label: t('تبديل الجهة', 'Switch') });
+  if (!s.preview)
+    items.push({ k: 'inbox', label: t('الإشعارات', 'Inbox') + (unread ? ' (' + unread + ')' : '') });
+  if (s.permissions.some((p) => ['platform', 'm.billing', 'm.settings', 'settings'].includes(p)))
+    items.push({ k: 'support', label: t('الدعم', 'Support') });
+  if (s.permissions.includes('platform') || s.permissions.includes('audit'))
+    items.push({ k: 'audit', label: t('السجل', 'Audit') });
   if (!s.preview) items.push({ k: 'account', label: t('حسابي', 'Account') });
   const current = items.find((x) => x.k === page);
   useEffect(() => {
     document
-      .querySelector('.staff-dock:has([data-key="campaigns"]) [aria-current]')
+      .querySelector('.staff-dock:has([data-key="inbox"]) [aria-current]')
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [page]);
   const to = (op: string, body: object) =>
@@ -380,6 +394,19 @@ export function Workspace(props: Props) {
             </button>
           ) : (
             <fieldset disabled={busy} className="col">
+              {['inbox', 'support', 'audit'].includes(page) && (
+                <Suspense fallback={<p role="status">…</p>}>
+                  <Operations
+                    key={route}
+                    view={page}
+                    ticket={rawPage.split('/')[1]}
+                    base="/views"
+                    s={s}
+                    portal={portal}
+                    sync={sync}
+                  />
+                </Suspense>
+              )}
               {page === 'redeem' && (
                 <Suspense fallback={<p role="status">…</p>}>
                   <Register s={s} sync={sync} />

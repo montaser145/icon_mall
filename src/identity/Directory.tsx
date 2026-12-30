@@ -1,3 +1,5 @@
+import { useUnread } from './Unread';
+import { StaffIcon } from '../ui/StaffIcon';
 import { useJourney, JourneyPage, VisitLink, AddStop, type Journey } from './Journey';
 import { lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { n, t, getLang } from '../i18n';
@@ -10,6 +12,7 @@ import type { Results, Leg, Occupant } from './directoryTypes';
 import '../ui/tour/tour.css';
 import './directory.css';
 
+const Operations = lazy(() => import('./Operations'));
 const Wallet = lazy(() => import('./Wallet'));
 const Agent = lazy(() => import('./Agent'));
 const VisitorCatalog = lazy(() => import('./VisitorCatalog'));
@@ -453,7 +456,9 @@ export default function Directory({
   const [cursor, more] = useState('');
   const [path, params] = route.split('?');
   const wallet = path === 'v-coupons' || path.startsWith('v-coupons/') || path.startsWith('v-cancel/');
-  const planning = path === 'v-visit' || wallet;
+  const support = path === 'v-support' || path.startsWith('v-support/') || path === 'v-inbox';
+  const unread = useUnread(base);
+  const planning = support || path === 'v-visit' || wallet;
   const assisting = path === 'v-agent' || path === 'v-chat';
   const shopping = path === 'v-catalog' || path.startsWith('v-catalog/');
   const touring = path === 'v-map' || path.startsWith('v-map/');
@@ -595,6 +600,14 @@ export default function Directory({
         <a className="geo-chip cp-link" href="#v-coupons" aria-current={wallet ? 'page' : undefined}>
           {t('كوبوناتي', 'Coupons')}
         </a>
+        <a
+          className="geo-help"
+          href={unread ? '#v-inbox' : '#v-support'}
+          aria-label={t('الدعم والإشعارات', 'Support and notifications')}
+        >
+          <StaffIcon name="support" size={23} />
+          {unread > 0 && <span>{unread}</span>}
+        </a>
         <button className="ib" onClick={toggle}>
           {getLang() === 'ar' ? 'EN' : 'ع'}
         </button>
@@ -618,7 +631,18 @@ export default function Directory({
           {t('الخريطة', 'Map')}
         </a>
       </nav>
-      {wallet ? (
+      {support ? (
+        <Suspense fallback={loading()}>
+          <Operations
+            base={base}
+            portal="v"
+            key={path}
+            ticket={id}
+            view={path === 'v-inbox' ? 'inbox' : 'support'}
+            sync={expired}
+          />
+        </Suspense>
+      ) : wallet ? (
         <Suspense fallback={loading()}>
           <Wallet key={path} base={base} offer={id} cancel={path.startsWith('v-cancel/')} expired={expired} />
         </Suspense>

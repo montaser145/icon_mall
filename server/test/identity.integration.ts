@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 11);
+  assert.equal(await migrate(owner, name), 12);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -2309,6 +2309,175 @@ test('P10 rejection requires a reason, shop withdrawal, scheduled and expired wi
     (await owner.query("select from access_log where mall_id=$1 and action='admin/campaignReview'", [a]))
       .rowCount,
   );
+});
+
+const cases11 = '/v1/views/support',
+  box11 = '/v1/views/inbox',
+  audit11 = '/v1/views/audit';
+const open11 = commands + 'shop/request',
+  reply11 = admin + 'reply',
+  read11 = commands + 'system/read';
+const sample11 = { subject: 'مشكلة الكاشير', body: 'وصف خاص 0599100000 للنظر فيه' };
+const detail11 = (id: string) => cases11 + '?id=' + id;
+const response11 = (id: string, done = false) => ({ id, text: 'تمت المتابعة', done });
+test('P11 cashier may request help, with scoped responses and separate platform escalation', async () => {
+  const desk = client(),
+    peer = client();
+  await account('supportDesk11', 'cashier', a, store);
+  await desk.login('supportDesk11');
+  await peer.login('secondRegister');
+  const request = { ...sample11, kind: 'support' },
+    key = { 'idempotency-key': randomUUID() };
+  await desk.request(open11, { ...request, storeId: one }, 422);
+  await desk.request(open11, { ...request, kind: 'renewal' }, 403);
+  const ticket = await desk.request(open11, request, 200, key);
+  const { id } = ticket;
+  assert.equal((await desk.request(open11, request, 200, key)).id, id);
+  await desk.request(open11, { ...request, subject: 'other' }, 409, key);
+  for (const c of [otherShop, peer, root]) await c.request(detail11(id), undefined, 404);
+  for (const c of [finance5, reviewer, shop]) await c.request(cases11, undefined, 403);
+  const other = client();
+  await account('secondMallAdmin11', 'admin', b);
+  await other.login('secondMallAdmin11');
+  const setup = await other.request('enrollMfa', { password: pw });
+  await other.request('verifyMfa', {
+    code: await createOTP(base32.decode(new URL(setup.totpURI).searchParams.get('secret')!)).totp(),
+  });
+  await other.request(detail11(id), undefined, 404);
+  await other.request(reply11, response11(id), 404, match(1));
+  await desk.request(reply11, response11(id), 403, match(1));
+  await root.request(reply11, response11(id), 404, match(1));
+  const escalated = { subject: 'مشكلة في الجهاز', body: 'يرجى فحص إعدادات التشغيل', parent: id };
+  const task = await manager.request(admin + 'askPlatform', escalated);
+  await manager.request(admin + 'askPlatform', escalated, 409);
+  const visible = await root.request(detail11(task.id));
+  assert.equal(visible.items[0].body, escalated.body);
+  assert.ok(!JSON.stringify(visible).includes(id));
+  assert.ok(!JSON.stringify(visible).includes('0599100000'));
+  await desk.request(detail11(task.id), undefined, 404);
+  await manager.request(reply11, response11(task.id), 403, match(1));
+  await root.request(reply11, response11(task.id, true), 200, match(1));
+  assert.equal((await manager.request(detail11(task.id))).items[0].replies[0].origin, 'platform');
+  assert.equal((await manager.request(detail11(id))).items[0].escalation, task.id);
+  const replies = await Promise.allSettled([
+    manager.request(reply11, response11(id), 200, match(1)),
+    manager.request(reply11, response11(id), 200, match(1)),
+  ]);
+  assert.equal(replies.filter((x) => x.status === 'fulfilled').length, 1);
+  assert.match(
+    String((replies.find((x) => x.status === 'rejected') as PromiseRejectedResult).reason),
+    /409 stale/,
+  );
+  await desk.request(commands + 'shop/followUp', response11(id), 200, match(2));
+  await manager.request(reply11, response11(id, true), 200, match(3));
+  await desk.request(commands + 'shop/followUp', response11(id), 409, match(4));
+  await manager.request(reply11, response11(id), 200, match(4));
+  const detail = (await desk.request(detail11(id))).items[0];
+  assert.equal(detail.done, false);
+  assert.equal(detail.replies.length, 4);
+  assert.equal(detail.escalation, null);
+});
+test('P11 billing requests serialize by store and kind, no subscription mutation', async () => {
+  const request = { ...sample11, kind: 'upgrade' };
+  const { id } = await merchant5.request(open11, request);
+  await merchant5.request(open11, request, 409);
+  const rev = (await owner.query('select revision from catalog_grant where id=$1', [termId])).rows[0]
+    .revision;
+  await manager.request(reply11, response11(id, true), 200, match(1));
+  await merchant5.request(open11, request);
+  await merchant5.request(open11, { ...request, kind: 'renewal' });
+  assert.equal(
+    (await owner.query('select revision from catalog_grant where id=$1', [termId])).rows[0].revision,
+    rev,
+  );
+});
+test('P11 visitor complaints are session scoped, nonce safe and throttled. Replies reach the right device only', async () => {
+  const { c } = await guest7(),
+    other = await guest7();
+  const url = guest(a),
+    key = { 'idempotency-key': randomUUID() };
+  const create = url + '/complaint';
+  await client().request(create, sample11, 401);
+  const { id } = await c.request(create, sample11, 200, key);
+  assert.equal((await c.request(create, sample11, 200, key)).id, id);
+  await c.request(create, { ...sample11, body: 'changed' }, 409, key);
+  await c.request(create, { ...sample11, visitor: randomUUID() }, 422);
+  await other.c.request(url + '/support?id=' + id, undefined, 404);
+  await manager.request(reply11, response11(id, true), 200, match(1));
+  const ticket = (await c.request(url + '/support?id=' + id)).items[0];
+  assert.equal(ticket.done, true);
+  assert.equal(ticket.replies[0].text, response11(id).text);
+  const inbox = await c.request(url + '/inbox');
+  assert.equal(inbox.unread, 1);
+  assert.equal(inbox.items[0].ticket, id);
+  const read = { ids: [inbox.items[0].id] };
+  await other.c.request(url + '/read', read, 404);
+  await c.request(url + '/read', read);
+  assert.equal((await c.request(url + '/inbox')).unread, 0);
+  for (let i = 1; i < 5; i++) await c.request(create, sample11);
+  await c.request(create, sample11, 429);
+  await c.request(create, sample11, 200, key);
+});
+test('P11 inbox respects individual delivery preferences and current grants. Batch read is all or nothing', async () => {
+  const u = client();
+  await account('support11', 'owner', a, store);
+  await u.login('support11');
+  const request = { ...sample11, kind: 'support' };
+  const prefs = async (enabled: boolean) => {
+    const p = await u.request('/v1/profile');
+    await u.request(
+      'profile',
+      { name: 'Support', email: 'owner@example.org', notify: { support: enabled } },
+      200,
+      match(p.revision),
+    );
+  };
+  await prefs(false);
+  const { id } = await u.request(open11, request);
+  await manager.request(reply11, response11(id), 200, match(1));
+  assert.equal((await u.request(box11)).unread, 0);
+  await prefs(true);
+  await manager.request(reply11, response11(id), 200, match(2));
+  const [n] = (await u.request(box11)).items;
+  assert.equal(n.ticket, id);
+  const foreign = (await manager.request(box11)).items[0];
+  await u.request(read11, { ids: [n.id, foreign.id] }, 404);
+  assert.equal((await u.request(box11 + '?count=1')).unread, 1);
+  await u.request(read11, { ids: [n.id] });
+  await u.request(read11, { ids: [n.id] });
+  assert.equal((await u.request(box11 + '?unread=1')).items.length, 0);
+  assert.equal((await manager.request(box11)).items[0].read, false);
+  await owner.query("update membership set permissions=ARRAY['m.billing'] where id=$1", [member.support11]);
+  await u.request('/v1/session');
+  await u.request(detail11(id), undefined, 404);
+  assert.equal((await u.request(box11)).items.length, 0);
+});
+test('P11 append-only redacted audit, pagination, separate platform, no browsing in preview', async () => {
+  const records = await manager.request(audit11);
+  assert.equal(records.items.length, 25);
+  const next = await manager.request(audit11 + '?after=' + records.after);
+  assert.ok(next.items.length);
+  assert.ok(
+    !next.items.some((r: { id: string }) => records.items.some((x: { id: string }) => x.id === r.id)),
+  );
+  const support = await manager.request(audit11 + '?action=support');
+  assert.ok(support.items.length > 0);
+  assert.ok(!JSON.stringify(support).includes('0599100000'));
+  assert.equal((await manager.request(audit11 + '?until=1')).items.length, 0);
+  assert.equal((await manager.request(audit11 + '?action=placement.platform')).items.length, 0);
+  assert.ok((await root.request(audit11 + '?action=placement.platform')).items.length > 0);
+  assert.ok(
+    (await merchant5.request(box11)).items.some((r: { event: string }) => r.event === 'coupon.redeem'),
+  );
+  for (const c of [finance5, merchant5, reviewer]) await c.request(audit11, undefined, 403);
+  await root.request('preview', { mallId: a });
+  for (const view of [cases11, box11, audit11]) await root.request(view, undefined, 403);
+  await root.request('endPreview', {});
+  for (const table of ['notification', 'help_reply', 'help_ticket', 'operation_event']) {
+    assert.equal((await pool.query('select * from ' + table)).rowCount, 0);
+    await assert.rejects(pool.query('delete from ' + table), { code: '42501' });
+  }
+  await assert.rejects(pool.query("update operation_event set action='tamper'"), { code: '42501' });
 });
 
 test('migration runner refuses changed history or a privileged runtime login', async () => {

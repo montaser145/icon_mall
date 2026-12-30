@@ -214,3 +214,17 @@
   .geo nav a svg {display: none}
   .geo nav a:nth-child(-n+2) {flex: 1.18}
 }
+.geo .geo-help {
+  display:grid; place-items:center; position:relative; flex:none;
+  width:44px; height:44px; border-radius:50%; background:#fff3ea; color:var(--wine);
+}
+.geo-help span {
+  position:absolute; top:0; inset-inline-end:-2px; background:var(--wine);
+  color:white; font-size:12px; border-radius:16px; padding:2px 5px;
+}
+@media(max-width:420px){
+ .geo header:has(.geo-help) {gap:3px;}
+ .geo header:has(.geo-help) .row {min-width:0; flex:1; flex-wrap:nowrap; gap:4px}
+ .geo header:has(.geo-help) .row b {font-size:15px}
+ .geo header:has(.geo-help) .cp-link {padding-inline:7px}
+}

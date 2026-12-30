@@ -65,6 +65,10 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT SELECT,INSERT,UPDATE(state,reason,ends_at,revision) ON catalog_grant TO ${role};
       GRANT SELECT,INSERT,UPDATE(void_reason,void_at,void_by,revision) ON billing_invoice TO ${role};
       GRANT SELECT,INSERT ON billing_posting TO ${role};
+      GRANT EXECUTE ON FUNCTION ops_member(text,boolean),ticket_reply(uuid,int,text,boolean,boolean) TO ${role};
+      GRANT SELECT ON help_ticket,help_reply,notification,operation_event TO ${role};
+      GRANT INSERT(mall_id,store_id,sender,source,kind,subject,body,parent,nonce) ON help_ticket TO ${role};
+      GRANT UPDATE(read_at) ON notification TO ${role};
       REVOKE EXECUTE ON FUNCTION qualified_inventory() FROM ${role};
       GRANT EXECUTE ON FUNCTION campaign_access(boolean),campaign_history(),campaign_counts(),campaign_offers(),campaign_pick(uuid,uuid[],boolean) TO ${role};
       GRANT SELECT,INSERT,UPDATE(enabled,revision) ON campaign_gate TO ${role};

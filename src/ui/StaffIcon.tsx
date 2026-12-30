@@ -25,7 +25,7 @@ const paths: Record<string, string> = {
   support: 'M3 14v-2a9 9 0 0 1 18 0v5q0 4-8 4M3 12h4v6H3zM17 12h4v6h-4z',
 };
 const aliases: Record<string, string> = {
-  offers: 'tag', coupons: 'ticket', stores: 'store', finance: 'billing', subs: 'billing',
+  inbox: 'bell', offers: 'tag', coupons: 'ticket', stores: 'store', finance: 'billing', subs: 'billing',
   users: 'staff', usage: 'reports', convs: 'chat', structure: 'map', categories: 'products', settings: 'cog',
 };
 export function StaffIcon({ name, size = 20 }: { name: string; size?: number }) {

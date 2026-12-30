@@ -128,11 +128,11 @@ fieldset .f {
 
 /* Keep full labels and touch targets on the longer operations dock. */
 @media (max-width: 1023px) {
-  .shell .workspace .staff-dock:has([data-key="campaigns"]) {
+  .shell .workspace .staff-dock:has([data-key="inbox"]) {
     overflow-x: auto;
     overscroll-behavior-x: contain;
   }
-  .shell .workspace .staff-dock:has([data-key="campaigns"]) button {
+  .shell .workspace .staff-dock:has([data-key="inbox"]) button {
     flex: 1 0 auto;
     min-width: 64px;
     font-size: 13px;
