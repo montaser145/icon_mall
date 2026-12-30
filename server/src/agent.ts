@@ -7,7 +7,7 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Fault, requireAccess } from './access.ts';
-import { bind, type DB, type Tx } from './db.ts';
+import { bindGuest, type DB, type Tx } from './db.ts';
 import { interpret, type Engine, type Intent, type Mode } from './agentProvider.ts';
 import { classify, answer } from './agentTools.ts';
 
@@ -35,8 +35,7 @@ export function agentRoutes(
     const mall = mallOf(r);
     const { subject, digest } = credentials(r, mall);
     return db.transaction(async (tx) => {
-      await bind(tx, 'mall', mall);
-      await bind(tx, 'subject', subject);
+      await bindGuest(tx, mall, subject);
       const {
         rows: [visit],
       } = await tx.execute<Visit>(sql`select v.id,v.visitor_id as visitor,v.active_thread as active,m.currency
@@ -44,9 +43,8 @@ export function agentRoutes(
   where v.token_digest=${digest} and v.mall_id=${mall} and v.expires_at>now() and v.revoked_at is null and m.active
   and (m.saas_end is null or m.saas_end>now()) for update of v`);
       requireAccess(visit, 401);
-      await bind(tx, 'visit', visit.id);
       await tx.execute(
-        sql`select pg_advisory_xact_lock_shared(hashtextextended(${'ai:' + mall},0)),pg_advisory_xact_lock(hashtextextended(${'memory:' + visit.visitor},0))`,
+        sql`select set_config('icon.visit',${visit.id},true),pg_advisory_xact_lock_shared(hashtextextended(${'ai:' + mall},0)),pg_advisory_xact_lock(hashtextextended(${'memory:' + visit.visitor},0))`,
       );
       const {
         rows: [config],

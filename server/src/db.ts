@@ -27,6 +27,11 @@ export async function bind(
 ) {
   await tx.execute(sql`select set_config(${'icon.' + key}, ${value ?? ''}, true)`);
 }
+export async function bindGuest(tx: Tx, mall: string, subject: string) {
+  await tx.execute(
+    sql`select set_config('icon.mall',${mall},true),set_config('icon.subject',${subject},true)`,
+  );
+}
 // Keep an explicit inventory so a missing relation fails the same check as disabled RLS.
 const scopedTables = [
   'report_event',
@@ -124,6 +129,7 @@ export async function checkRuntime(pool: pg.Pool) {
  AND has_function_privilege('public.purge_journeys()','EXECUTE')
  AND has_function_privilege('public.purge_agent_memory()','EXECUTE')
  AND has_function_privilege('public.purge_coupon_reviews()','EXECUTE')
+ AND has_function_privilege('public.directory_entries(uuid,boolean)','EXECUTE')
  AND has_function_privilege('public.identity_choices()','EXECUTE')
  AND has_function_privilege('public.coupon_register(text,text,text,text)','EXECUTE')
  AND has_function_privilege('public.agent_reserve(uuid,int,text,bigint,bigint,int,int,bigint)','EXECUTE')

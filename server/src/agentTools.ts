@@ -79,7 +79,7 @@ const match = (terms: string[], ...values: string[]) => {
   const tags = new Set(words(values.join(' ')));
   return terms.every((w) => tags.has(w));
 };
-function identified(stores: Store[], q: string) {
+function identified<T extends Pick<Store, 'name'>>(stores: T[], q: string) {
   return stores
     .filter((s) => names(s.name).some((n) => includes(q, n)))
     .sort(
@@ -87,7 +87,7 @@ function identified(stores: Store[], q: string) {
         Math.max(...names(b.name).map((n) => n.length)) - Math.max(...names(a.name).map((n) => n.length)),
     );
 }
-function parse(message: string, stores: Store[], settings: Options) {
+function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options) {
   const raw = digits(message),
     full = norm(raw);
   const start = raw.match(
@@ -210,7 +210,11 @@ function parse(message: string, stores: Store[], settings: Options) {
 }
 export async function classify(tx: Tx, text: string) {
   const { settings, enabled } = await policy(tx);
-  const call = parse(text, await entries(tx, (await edition(tx)).id), settings);
+  // Intent recognition needs only published names. Re-read full details
+  // under the current permissions when producing the answer.
+  const map = await edition(tx);
+  const names = await tx.execute<{ name: Label }>(sql`select name from directory_entries(${map.id},false)`);
+  const call = parse(text, names.rows, settings);
   return { call, enabled };
 }
 
@@ -453,8 +457,9 @@ export async function answer(
         metrics.categories.add(c.id);
     }
   }
+  const byStore = new Map(stores.map((store) => [store.id, store]));
   for (const row of rows) {
-    const s = stores.find((s) => s.id === row.store_id),
+    const s = byStore.get(row.store_id),
       d = row.data;
     if (!allowed(selection, { storeId: row.store_id, itemId: row.id })) continue;
     if (!s || !Number.isFinite(distance(s.nodeId)) || (call.offersOnly && row.kind !== 'offer')) continue;

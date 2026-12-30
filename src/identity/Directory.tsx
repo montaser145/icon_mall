@@ -533,13 +533,14 @@ export default function Directory({
         if (!c.signal.aborted) wait(false);
       }
     };
-    const timer = setTimeout(update, 180);
+    // Debounce typing only. Navigation, paging and expiry refreshes are immediate.
+    const timer = setTimeout(update, q && !cursor ? 180 : 0);
     return () => {
       clearTimeout(timer);
       clearTimeout(boundary);
       c.abort();
     };
-  }, [base, filters, count, cursor, expired, shopping, assisting, planning]);
+  }, [base, filters, count, cursor, expired, shopping, assisting, planning, q]);
   useEffect(() => {
     const reload = () => {
       if (!document.hidden && (!cursor || route.startsWith('v-map'))) {

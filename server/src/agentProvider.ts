@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { bind, type DB } from './db.ts';
+import { type DB } from './db.ts';
 
 // Rates in integer nanodollars per token, including the full price for uncached input.
 const rate = z.int().positive().max(10000000);
@@ -100,9 +100,8 @@ export async function interpret(
   const { mall, session, turn } = scope;
   const record = (statement: ReturnType<typeof sql>) =>
     db.transaction(async (tx) => {
-      await bind(tx, 'mall', mall);
-      await bind(tx, 'visit', session);
-      await bind(tx, 'subject', scope.subject);
+      await tx.execute(sql`select set_config('icon.mall',${mall},true),set_config('icon.visit',${session},true),
+        set_config('icon.subject',${scope.subject},true)`);
       return (await tx.execute(statement)).rows[0];
     });
   const post = async (path: string, body: object) => {

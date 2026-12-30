@@ -1,3 +1,4 @@
+import { home, portalOf } from './portal';
 import { useUnread } from './Unread';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { ROLE_PERMS, effectivePermissions, type Perm } from '../domain/permissions';
@@ -291,10 +292,6 @@ function Team({ all, s, run }: Props & { all: Member[] }) {
     </div>
   );
 }
-export const portalOf = (s: Active) =>
-  s.preview ? 'admin' : s.role === 'super' ? 'platform' : s.storeId ? 'shop' : 'admin';
-export const home = (s: Active) =>
-  portalOf(s) + '-' + (s.role === 'cashier' && s.permissions.includes('m.redeem') ? 'redeem' : 'home');
 export function Workspace(props: Props) {
   const { route, s, toggle, run, accept, busy, error, logout, go, sync } = props;
   const portal = portalOf(s);

@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 14);
+  assert.equal(await migrate(owner, name), 15);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -573,6 +573,24 @@ test('database route crosses floors by lift, then relocation changes shape and i
   const trip = await v.request(path + pizza.nodeId);
   assert.equal(trip.legs.length, 6);
   assert.equal(trip.legs[0].transfer, 'lift');
+  const back = await v.request(path.replace(start.location.nodeId, pizza.nodeId) + start.location.nodeId);
+  assert.deepEqual(
+    back.legs.map((leg: { points: number[][] }) => leg.points),
+    trip.legs.map((leg: { points: number[][] }) => leg.points.toReversed()).reverse(),
+  );
+  const stationary = await v.request(path + start.location.nodeId);
+  assert.equal(stationary.legs.length, 1);
+  assert.equal(stationary.legs[0].points.length, 1);
+  // A change outside editStructure still invalidates both cached views.
+  await owner.query('update store set active=false where mall_id=$1 and id=$2', [a, pizza.id]);
+  try {
+    assert.equal((await v.request(base + '/directory?q=Pizza')).total, 0);
+    await v.request(path + pizza.nodeId, undefined, 404);
+  } finally {
+    await owner.query('update store set active=true where mall_id=$1 and id=$2', [a, pizza.id]);
+  }
+  assert.equal((await v.request(base + '/directory?q=Pizza')).directory[0].id, pizza.id);
+  await v.request(path + pizza.nodeId);
   await v.request(path + randomUUID(), undefined, 404);
   const admin = operatorSession;
   const info = await admin.request(structureUrl);

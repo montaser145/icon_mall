@@ -3,8 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api, ApiFault, errorText, type Identity, type Guest } from './api';
 import { getLang, setLangValue, t } from '../i18n';
 import { Logo } from '../ui/art';
-import { SignIn } from './SignIn';
-import { Workspace, home } from './Workspace';
+import { home } from './portal';
 import '../styles.css';
 import '../staff.css';
 import './style.css';
@@ -12,7 +11,10 @@ import './style.css';
 const route = () => location.hash.slice(1);
 const channels = typeof BroadcastChannel === 'function' ? new BroadcastChannel('icon.identity') : null;
 const initialLink = () => (/^(admin|shop|platform)-/.test(route()) ? route() : '');
-const Directory = lazy(() => import('./Directory'));
+const SignIn = lazy(() => import('./SignIn').then(({ SignIn }) => ({ default: SignIn })));
+const Workspace = lazy(() => import('./Workspace').then(({ Workspace }) => ({ default: Workspace })));
+const loadDirectory = () => import('./Directory');
+const Directory = lazy(loadDirectory);
 function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
   const [zone] = useState(() => new URLSearchParams(location.search).get('zone'));
   const expired = useCallback(() => {
@@ -28,6 +30,9 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
   const [ended, end] = useState(false);
   useEffect(() => {
     if (!valid) return;
+    // Fetch the visitor UI alongside the session check, without loading staff or 3D.
+    void loadDirectory().catch(() => undefined);
+    if (/^v-(agent|chat)(\?|$)/.test(route())) void import('./Agent').catch(() => undefined);
     const controller = new AbortController();
     api<Guest>(url, { signal: controller.signal, ...(zone === null ? {} : { body: { zone } }) })
       .then((data) => {
@@ -290,8 +295,14 @@ function App() {
         )}
       </main>
     );
-  if (!identity || identity.step)
-    return <SignIn key={identity?.step ?? 'login'} {...common} sms={sms} identity={identity} />;
-  return <Workspace key={identity.context} {...common} s={identity} route={r} sync={sync} go={go} />;
+  return (
+    <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
+      {!identity || identity.step ? (
+        <SignIn key={identity?.step ?? 'login'} {...common} sms={sms} identity={identity} />
+      ) : (
+        <Workspace key={identity.context} {...common} s={identity} route={r} sync={sync} go={go} />
+      )}
+    </Suspense>
+  );
 }
 createRoot(document.getElementById('root')!).render(<App />);

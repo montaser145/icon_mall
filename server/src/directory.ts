@@ -67,18 +67,7 @@ type Entry = {
   listed: boolean;
 };
 export async function entries(tx: Tx, map: string, admin = false) {
-  return (
-    await tx.execute<Entry>(sql`select l.store_id as id,l.name,l.way,f.name as "floorName",l.category_id as "categoryId",u.floor_id as "floorId",u.number as unit,
- u.id as "unitId",s.shape_id as "shapeId",s.accuracy,n.id as "nodeId",l.listed
- from listing l join store t on (t.mall_id,t.id)=(l.mall_id,l.store_id) and t.active
- join occupancy o on (o.mall_id,o.store_id)=(l.mall_id,l.store_id)
- join mall_unit u on (u.mall_id,u.id)=(o.mall_id,o.unit_id)
- join mall_floor f on (f.mall_id,f.id)=(u.mall_id,u.floor_id)
- left join unit_shape s on (s.mall_id,s.map_id,s.unit_id)=(u.mall_id,${map},u.id)
- left join map_node n on (n.mall_id,n.map_id,n.unit_id)=(u.mall_id,${map},u.id) and n.active
- where o.ended_at is null and (l.listed or ${admin})
- order by f.level,u.number,l.store_id`)
-  ).rows;
+  return (await tx.execute<Entry>(sql`select * from directory_entries(${map},${admin})`)).rows;
 }
 export async function position(
   tx: Tx,
@@ -86,41 +75,103 @@ export async function position(
   map: { id: string; revision: number },
   stores: Entry[],
 ) {
+  // These callers already set the visit scope. Fetch the verified QR fallback
+  // alongside the arrival, without rebinding or reading another session.
   const {
     rows: [last],
-  } = await tx.execute<{ node: string }>(sql`select arrived_node as node from guest_session
- where id=${session} and arrived_map=${map.id} and arrived_revision=${map.revision} and arrived_node is not null`);
-  const store = last && stores.find((s) => s.nodeId === last.node && s.shapeId);
-  return store
-    ? { nodeId: last.node, name: store.name, floorId: store.floorId, arrival: true }
-    : anchor(tx, session);
+  } = await tx.execute<{
+    node: string | null;
+    id: string | null;
+    nodeId: string;
+    floorId: string;
+    name: Label;
+    slug: string;
+  }>(sql`select case when g.arrived_map=${map.id} and g.arrived_revision=${map.revision}
+     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
+     from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
+       and q.enabled and q.map_id=${map.id}
+     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
+       and n.active and n.kind<>'unit'
+     where g.id=${session}`);
+  const store = last?.node && stores.find((s) => s.nodeId === last.node && s.shapeId);
+  if (store) return { nodeId: last.node!, name: store.name, floorId: store.floorId, arrival: true };
+  if (!last?.nodeId) return null;
+  const { id, nodeId, floorId, name, slug } = last;
+  return { id, nodeId, floorId, name, slug };
 }
 export async function meta(tx: Tx, map: string) {
-  const floors = (await tx.execute(sql`select id,level,name from mall_floor order by level`)).rows;
-  const categories = (
-    await tx.execute<{ id: string; name: Label }>(sql`select id,name from directory_category order by id`)
-  ).rows;
-  const places = (
-    await tx.execute(
-      sql`select id,kind,name,floor_id as "floorId",x,y from map_node where map_id=${map} and active and kind<>'unit' order by floor_id,kind,id`,
-    )
-  ).rows;
-  return { floors, categories, places };
+  const {
+    rows: [info],
+  } = await tx.execute<{
+    floors: { id: string; level: number; name: Label }[];
+    categories: { id: string; name: Label }[];
+    places: { id: string; kind: string; name: Label; floorId: string; x: number; y: number }[];
+  }>(sql`select
+    coalesce((select json_agg(f) from (select id,level,name from mall_floor order by level) f),'[]'::json) as floors,
+    coalesce((select json_agg(c) from (select id,name from directory_category order by id) c),'[]'::json) as categories,
+    coalesce((select json_agg(n) from (select id,kind,name,floor_id as "floorId",x,y
+      from map_node where map_id=${map} and active and kind<>'unit' order by floor_id,kind,id) n),'[]'::json) as places`);
+  return info;
 }
-export async function directory(tx: Tx, session: string, input: unknown, secret: string) {
+// Per app. Never share sessions, positions, catalog flags, unpublished stores
+// or route results. Only the repeatable-read guest paths pass this cache.
+// Share the first read per generation and evict failed reads immediately.
+type MapData = {
+  stores?: Promise<Entry[]>;
+  search?: Map<string, string>;
+  info?: ReturnType<typeof meta>;
+  graph?: ReturnType<typeof topology>;
+};
+export function mapCache() {
+  const cache = new Map<string, MapData>();
+  return async (tx: Tx) => {
+    // Always read through RLS, even on hits. Don't expose the cache key in the DTO.
+    const {
+      rows: [row],
+    } = await tx.execute<{ id: string; revision: number; asset: string; generation: string; mall: string }>(
+      sql`select id,revision,asset,mall_id as mall,public_generation as generation
+          from map_version where published_at is not null`,
+    );
+    requireAccess(row, 404);
+    const { mall, generation, ...map } = row;
+    const key = [mall, map.id, map.revision, generation].join(':');
+    const data = cache.get(key) ?? {};
+    cache.delete(key);
+    cache.set(key, data);
+    if (cache.size > 128) cache.delete(cache.keys().next().value!);
+    return { map, data };
+  };
+}
+type Cache = ReturnType<typeof mapCache>;
+export async function directory(tx: Tx, session: string, input: unknown, secret: string, cache: Cache) {
   const opts = query.parse(input);
   const { cursor, ...filter } = opts;
-  const map = await edition(tx);
-  const info = await meta(tx, map.id);
+  const { map, data } = await cache(tx);
+  const info = await (data.info ??= meta(tx, map.id).catch((error) => {
+    delete data.info;
+    throw error;
+  }));
   requireAccess(!opts.floorId || info.floors.some((f) => f.id === opts.floorId), 422);
   requireAccess(!opts.categoryId || info.categories.some((c) => c.id === opts.categoryId), 422);
-  const all = await entries(tx, map.id);
+  const all = await (data.stores ??= entries(tx, map.id).catch((error) => {
+    delete data.stores;
+    throw error;
+  }));
   const words = fold(opts.q).split(' ').filter(Boolean);
+  if (words.length && !data.search) {
+    const categories = new Map(info.categories.map((c) => [c.id, c.name]));
+    data.search = new Map(
+      all.map((s) => {
+        const category = categories.get(s.categoryId ?? '');
+        return [s.id, fold([s.name.ar, s.name.en, category?.ar, category?.en].join(' '))];
+      }),
+    );
+  }
   const rows = all.filter((s) => {
     if ((opts.floorId && s.floorId !== opts.floorId) || (opts.categoryId && s.categoryId !== opts.categoryId))
       return false;
-    const category = info.categories.find((c) => c.id === s.categoryId);
-    const text = fold([s.name.ar, s.name.en, category?.name.ar, category?.name.en].join(' '));
+    if (!words.length) return true;
+    const text = data.search!.get(s.id)!;
     return words.every((w) => text.includes(w));
   });
   const key = (id: string) =>
@@ -159,32 +210,41 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
 }
 
 type XY = [number, number];
-type Edge = { a: string; b: string; length: number; points: XY[] };
+type Edge = { a: string; b: string; length: number; accessible: boolean; reverse?: boolean };
 type Node = { id: string; floor: string; kind: string; x: number; y: number };
-export async function distances(
-  tx: Tx,
-  map: { id: string },
-  opts: { from: string; to?: string; mode: 'any' | 'lift' },
-) {
+async function topology(tx: Tx, map: { id: string }) {
   const nodes = (
     await tx.execute<Node>(
-      sql`select id,kind,floor_id as floor,x,y from map_node where map_id=${map.id} and active`,
+      sql`select n.id,n.kind,n.floor_id as floor,n.x,n.y from map_node n
+      where n.map_id=${map.id} and n.active and (n.kind<>'unit' or exists(
+        select from occupancy o join listing l using(mall_id,store_id)
+        join store s on (s.mall_id,s.id)=(l.mall_id,l.store_id)
+        where o.mall_id=n.mall_id and o.unit_id=n.unit_id and o.ended_at is null and l.listed and s.active))`,
     )
   ).rows;
-  const active = new Set((await entries(tx, map.id)).map((x) => x.nodeId));
-  const visible = new Map(nodes.filter((x) => x.kind !== 'unit' || active.has(x.id)).map((x) => [x.id, x]));
-  requireAccess(visible.has(opts.from) && (!opts.to || visible.has(opts.to)), 404);
+  const visible = new Map(nodes.map((x) => [x.id, x]));
   const edges = (
-    await tx.execute<Edge>(
-      sql`select a,b,length,points from map_edge where map_id=${map.id} and (accessible or ${opts.mode === 'any'})`,
-    )
+    await tx.execute<Edge>(sql`select a,b,length,accessible from map_edge where map_id=${map.id}`)
   ).rows;
   const adj = new Map([...visible.keys()].map((k) => [k, [] as Edge[]]));
   for (const e of edges) {
     if (!visible.has(e.a) || !visible.has(e.b)) continue;
     adj.get(e.a)!.push(e);
-    adj.get(e.b)!.push({ ...e, a: e.b, b: e.a, points: [...e.points].reverse() });
+    adj.get(e.b)!.push({ ...e, a: e.b, b: e.a, reverse: true });
   }
+  return { visible, adj };
+}
+export async function distances(
+  tx: Tx,
+  map: { id: string },
+  opts: { from: string; to?: string; mode: 'any' | 'lift' },
+  data: MapData = {},
+) {
+  const { visible, adj } = await (data.graph ??= topology(tx, map).catch((error) => {
+    delete data.graph;
+    throw error;
+  }));
+  requireAccess(visible.has(opts.from) && (!opts.to || visible.has(opts.to)), 404);
   const prev = new Map<string, Edge>(),
     dist = new Map([[opts.from, 0]]),
     pending = new Set([opts.from]);
@@ -193,6 +253,7 @@ export async function distances(
     if (a === opts.to) break;
     pending.delete(a);
     for (const edge of adj.get(a)!) {
+      if (!edge.accessible && opts.mode !== 'any') continue;
       const cost = dist.get(a)! + edge.length;
       if (cost < (dist.get(edge.b) ?? Infinity)) {
         prev.set(edge.b, edge);
@@ -203,7 +264,7 @@ export async function distances(
   }
   return { dist, prev, nextNode: visible };
 }
-export async function route(tx: Tx, input: unknown) {
+export async function route(tx: Tx, input: unknown, cache?: Cache) {
   const opts = z
     .strictObject({
       from: id,
@@ -213,9 +274,9 @@ export async function route(tx: Tx, input: unknown) {
       mode: z.enum(['any', 'lift']).default('any'),
     })
     .parse(input);
-  const map = await edition(tx);
+  const { map, data } = cache ? await cache(tx) : { map: await edition(tx), data: undefined };
   requireAccess(map.id === opts.version && opts.revision === map.revision, 409);
-  const { dist, prev, nextNode: visible } = await distances(tx, map, opts);
+  const { dist, prev, nextNode: visible } = await distances(tx, map, opts, data);
   requireAccess(dist.has(opts.to), 404);
   const path: Edge[] = [];
   for (let cur = opts.to; cur !== opts.from;) {
@@ -223,13 +284,31 @@ export async function route(tx: Tx, input: unknown) {
     path.unshift(e);
     cur = e.a;
   }
+  // Transfer geometry only for the selected path, in traversal order. Keep
+  // the original edge orientation for the composite index lookup.
+  const geometry = path.length
+    ? (
+        await tx.execute<{ points: XY[] }>(sql`
+    select e.points from jsonb_to_recordset(${JSON.stringify(
+      path.map((e, i) => ({
+        i,
+        a: e.reverse ? e.b : e.a,
+        b: e.reverse ? e.a : e.b,
+      })),
+    )}::jsonb) as p(i int,a uuid,b uuid)
+    join map_edge e on e.map_id=${map.id} and e.a=p.a and e.b=p.b order by p.i`)
+      ).rows
+    : [];
+  requireAccess(geometry.length === path.length, 409);
   const leg = (n: Node) => ({ floorId: n.floor, points: [[n.x, n.y] as XY], transfer: '' });
   const legs = [leg(visible.get(opts.from)!)];
-  for (const e of path) {
+  for (const [i, e] of path.entries()) {
     const next = visible.get(e.b)!;
     const last = legs.at(-1)!;
-    if (next.floor === last.floorId) last.points.push(...e.points.slice(1));
-    else {
+    if (next.floor === last.floorId) {
+      const points = geometry[i].points;
+      last.points.push(...(e.reverse ? points.reverse() : points).slice(1));
+    } else {
       last.transfer = next.kind;
       legs.push(leg(next));
     }

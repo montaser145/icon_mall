@@ -1,12 +1,12 @@
 import { agentRoutes } from './agent.ts';
 import type { Engine } from './agentProvider.ts';
 import { catalogVisitor } from './catalog.ts';
-import { anchor, slug, directory, route } from './directory.ts';
+import { anchor, slug, directory, route, mapCache } from './directory.ts';
 import { randomBytes, createHmac } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { bind, type DB } from './db.ts';
+import { bindGuest, type DB } from './db.ts';
 import { requireAccess } from './access.ts';
 import type { Settings } from './identity.ts';
 
@@ -38,6 +38,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
     requireAccess(device && token, 401);
     return { subject: digest(mall + ':' + device), digest: digest(token) };
   });
+  const cache = mapCache();
   const endpoint = '/v1/visitor/:mallId/session';
   for (const view of ['directory', 'route', 'catalog'] as const) {
     // Isolate each public read path so refreshes do not consume the shared sign-in and write limit.
@@ -49,17 +50,17 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
       requireAccess(device && bearer, 401);
       const data = await db.transaction(
         async (tx) => {
-          await bind(tx, 'mall', mallId);
-          await bind(tx, 'subject', digest(mallId + ':' + device));
+          await bindGuest(tx, mallId, digest(mallId + ':' + device));
           const {
             rows: [visit],
           } = await tx.execute<{ id: string }>(
-            sql`select g.id from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active and (x.saas_end is null or x.saas_end>now())`,
+            sql`select g.id, set_config('icon.visit',g.id::text,true) from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active and (x.saas_end is null or x.saas_end>now())`,
           );
           requireAccess(visit, 401);
-          await bind(tx, 'visit', visit.id);
           if (view === 'catalog') return catalogVisitor(tx, r.query, visit.id, config.secret);
-          return view === 'directory' ? directory(tx, visit.id, r.query, config.secret) : route(tx, r.query);
+          return view === 'directory'
+            ? directory(tx, visit.id, r.query, config.secret, cache)
+            : route(tx, r.query, cache);
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       );
@@ -84,8 +85,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
         const subject = digest(mallId + ':' + subjectToken);
         const issued = token();
         const data = await db.transaction(async (tx) => {
-          await bind(tx, 'mall', mallId);
-          await bind(tx, 'subject', subject);
+          await bindGuest(tx, mallId, subject);
           const {
             rows: [mall],
           } = await tx.execute(
