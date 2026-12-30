@@ -306,6 +306,21 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
             </small>
           )}
           <h2 role="status">{data.message}</h2>
+          {data.action === 'clarify' && !!active?.optionCount && (
+            <div className="ag-chips" data-choose>
+              {Array.from({ length: active.optionCount }, (_, i) => (
+                <button
+                  key={i}
+                  className="geo-chip"
+                  disabled={!!busy}
+                  onClick={() => ask(t('الخيار رقم ', 'Option ') + (i + 1))}
+                >
+                  {t('الخيار ', 'Option ')}
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+          )}
           {data.suggestion && (
             <div className="ag-memory">
               {data.suggestion.overflow && (
@@ -338,7 +353,17 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
           )}
           {data.cards.map((c, i) => (
             <article key={i}>
-              {c.sponsored && <span className="ag-sponsored">{t('مموّل', 'Sponsored')}</span>}
+              {(c.sponsored || (!data.suggestion && (data.cards.length > 1 || !!active?.selected))) && (
+                <div className="ag-heading">
+                  {!data.suggestion && (
+                    <small className="ag-option">
+                      {t('الخيار ', 'Option ')}
+                      {active?.selected || i + 1}
+                    </small>
+                  )}
+                  {c.sponsored && <span className="ag-sponsored">{t('مموّل', 'Sponsored')}</span>}
+                </div>
+              )}
               <div className="ag-heading">
                 <b dir="auto">{c.title || c.name}</b>
                 {c.priceMinor !== undefined && (
@@ -352,6 +377,11 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
                 <span>
                   {t('الكمية', 'Quantity')} · {c.quantity}
                 </span>
+              )}
+              {c.quantity && c.quantity > 1 && c.priceMinor !== undefined && (
+                <small dir="ltr">
+                  {c.quantity} × {(c.priceMinor / 100).toFixed(2)} {data.currency}
+                </small>
               )}
               {c.floor && (
                 <span>
@@ -405,6 +435,36 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
       )}
       {data && !review && data.tool === 'recommend' && (
         <div className="ag-chips">
+          {active?.canUndo && (
+            <button
+              className="geo-chip"
+              data-undo
+              disabled={!!busy}
+              onClick={() => ask(t('ارجع خطوة', 'Undo'))}
+            >
+              {t('تراجع خطوة', 'Undo last change')}
+            </button>
+          )}
+          {!!active && (active.skipped > 0 || active.exclusions.length > 0) && (
+            <button
+              className="geo-chip"
+              data-include
+              disabled={!!busy}
+              onClick={() => ask(t('الغي الاستثناءات', 'Clear exclusions'))}
+            >
+              {t('إلغاء الاستثناءات', 'Clear exclusions')}
+            </button>
+          )}
+          {data.cards.length > 1 && !data.suggestion && !active?.current?.cheapest && (
+            <button
+              className="geo-chip"
+              data-cheapest
+              disabled={!!busy}
+              onClick={() => ask(t('بدي الأرخص', 'Cheapest'))}
+            >
+              {t('الأرخص أولًا', 'Lowest price first')}
+            </button>
+          )}
           {data.cards.length > 0 && (
             <button className="geo-chip" disabled={!!busy} onClick={() => ask(t('غيرهم', 'Other options'))}>
               {t('خيارات أخرى', 'Other options')}

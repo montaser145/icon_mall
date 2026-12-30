@@ -228,7 +228,44 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await p.locator('.agent-live form button').tap();
   await p.locator('.ag-result').waitFor();
   assert.match(await p.locator('.ag-result').innerText(), /6\.00 ILS/);
-  await p.locator('.agent-live input.inp').fill('عروض بيتزا لشخصين');
+  const follow = async (q) => {
+    await p.locator('.agent-live input.inp').fill(q);
+    await p.locator('.agent-live form button').tap();
+    await p.locator('.ag-question').filter({ hasText: q }).waitFor();
+    await p.locator('.ag-result').waitFor();
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
+  };
+  const matches16 = p.locator('.ag-result article');
+  assert.equal(await matches16.count(), 3);
+  const initial16 = await matches16
+    .locator('.cp-claim')
+    .evaluateAll((links) => links.map((a) => a.getAttribute('href')));
+  await follow('قديش حقها؟');
+  await p.locator('[data-choose] button').nth(1).tap();
+  await p.locator('.ag-option').filter({ hasText: 'الخيار 2' }).waitFor();
+  assert.equal(await matches16.locator('.cp-claim').getAttribute('href'), initial16[1]);
+  await p.reload();
+  await p.locator('.ag-option').filter({ hasText: 'الخيار 2' }).waitFor();
+  await follow('والأول؟');
+  assert.equal(await matches16.locator('.cp-claim').getAttribute('href'), initial16[0]);
+  await follow('طيب خليها بخمسة شيكل');
+  assert.equal(await matches16.count(), 0);
+  await p.locator('[data-undo]').tap();
+  await p.locator('.ag-option').filter({ hasText: 'الخيار 1' }).waitFor();
+  assert.equal(await matches16.locator('.cp-claim').getAttribute('href'), initial16[0]);
+  await follow('ورجيني عروض عالبيتزا معي عشرين شيكل');
+  await p.locator('[data-cheapest]').tap();
+  await p.locator('.ag-result h2').filter({ hasText: 'السعر الإجمالي' }).waitFor();
+  await follow('ما بدي الأول');
+  assert.ok(
+    !(
+      await matches16.locator('.cp-claim').evaluateAll((links) => links.map((a) => a.getAttribute('href')))
+    ).includes(initial16[0]),
+  );
+  await p.locator('[data-include]').tap();
+  await p.locator('[data-include]').waitFor({ state: 'detached' });
+  await matches16.nth(2).waitFor();
+  await p.locator('.agent-live input.inp').fill('احنا اتنين');
   await p.locator('.agent-live form button').tap();
   await p.locator('.ag-result').getByText('12.00 ILS', { exact: true }).first().waitFor();
   await p.locator('.cp-claim').first().tap();

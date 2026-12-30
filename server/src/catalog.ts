@@ -112,13 +112,15 @@ function pagination(secret: string, scope: string[], query: { after?: string }) 
   if (after !== undefined) requireAccess(key && id.safeParse(key).success && token(key) === after, 409);
   return { key, token };
 }
+// Reuse the same server clock in the catalog, directory and assistant without extra round trips.
+export type CatalogTime = { timezone: string; asOf: number; nextAt: number | null };
+export const catalogTimeFields = sql`timezone, ${now}::float8 as "asOf",
+ least(catalog_next_change(),floor(extract(epoch from saas_end)*1000)::bigint)::float8 as "nextAt"`;
 export async function catalogClock(tx: Tx) {
   const {
     rows: [clock],
-  } = await tx.execute(
-    sql`select ${now}::text as ms, least(catalog_next_change(),floor(extract(epoch from saas_end)*1000)::bigint)::text as next,timezone from mall where id=scope_id('mall')`,
-  );
-  return { timezone: clock.timezone, asOf: Number(clock.ms), nextAt: clock.next ? Number(clock.next) : null };
+  } = await tx.execute<CatalogTime>(sql`select ${catalogTimeFields} from mall where id=scope_id('mall')`);
+  return clock;
 }
 export async function catalogVisitor(tx: Tx, query: unknown, visit: string, secret: string) {
   const q = z

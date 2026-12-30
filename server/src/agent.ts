@@ -189,7 +189,7 @@ export function agentRoutes(
           ? row.state
             ? { ...row.state, ambiguous: turn.decision.ambiguous }
             : undefined
-          : continuation(body.message, call, row.state);
+          : continuation(redact(body.message), call, row.state);
         return {
           mall,
           subject,
@@ -199,7 +199,7 @@ export function agentRoutes(
           rev,
           generation,
           selection,
-          useModel: !selection && enabled && body.consent && call.tool === 'recommend',
+          useModel: !selection && enabled && body.consent && call.tool === 'recommend' && !!call.query,
         };
       });
       async function run() {

@@ -77,6 +77,16 @@
   border-radius: 9px;
   padding: 6px 10px;
 }
+.ag-option {
+  font-weight: 700;
+  color: var(--wine);
+  background: #ffecb2;
+  padding: 4px 10px;
+  border-radius: 12px;
+}
+.agent-live .ag-chips button {
+  min-height: 44px;
+}
 .ag-result article b {
   font-size: 19px;
 }

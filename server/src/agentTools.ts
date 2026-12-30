@@ -1,8 +1,9 @@
+import { norm, spoken } from './agentLanguage.ts';
 import { allowed, type Selection } from './agentContext.ts';
 import { sql } from 'drizzle-orm';
 import type { Tx } from './db.ts';
 import { position, distances, edition, entries, meta } from './directory.ts';
-import { catalogClock } from './catalog.ts';
+import { catalogTimeFields, type CatalogTime } from './catalog.ts';
 import { policy, type Options } from './agentSettings.ts';
 import type { Intent, Mode } from './agentProvider.ts';
 
@@ -26,26 +27,67 @@ export type Item = {
     perVisitor?: number;
   };
 };
-const digits = (s: string) => s.replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) & 15)).replace(/٫/g, '.');
-const norm = (x: string) =>
-  digits(x)
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[\p{M}ـ]/gu, '')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .replace(/[^\p{L}\d]+/gu, ' ')
-    .trim();
 const names = (n: Label) => [norm(n.ar), norm(n.en)].filter(Boolean);
 const includes = (s: string, w: string) => !!w && (' ' + s + ' ').includes(' ' + w + ' ');
 const aliases: Record<string, string> = {
+  بيتزات: 'بيتزا',
+  بيتسه: 'بيتزا',
+  pizzas: 'بيتزا',
+  برغر: 'برجر',
+  بركر: 'برجر',
+  burgers: 'برجر',
+  همبرغر: 'برجر',
+  همبرجر: 'برجر',
+  قهوي: 'قهوه',
+  كوفي: 'قهوه',
+  كافيه: 'قهوه',
+  coffeehouse: 'قهوه',
+  وردات: 'ورد',
+  ورود: 'ورد',
+  زهور: 'ورد',
+  flowers: 'ورد',
+  لابتوبات: 'لابتوب',
+  لابتوب: 'لابتوب',
+  laptops: 'لابتوب',
+  شوز: 'احذيه',
+  شوزات: 'احذيه',
+  كندره: 'احذيه',
+  كنادر: 'احذيه',
+  جزمه: 'احذيه',
+  بوط: 'احذيه',
+  بواط: 'احذيه',
+  shoe: 'احذيه',
+  رياضيه: 'رياضي',
+  sports: 'رياضي',
+  sport: 'رياضي',
+  تليفون: 'تلفون',
+  تلفونات: 'تلفون',
+  تليفونات: 'تلفون',
+  جوالات: 'تلفون',
+  موبايلات: 'تلفون',
+  شواحن: 'شاحن',
+  charger: 'شاحن',
+  موبايل: 'تلفون',
+  جوال: 'تلفون',
+  phone: 'تلفون',
+  نضارات: 'نظارات',
+  نظاره: 'نظارات',
+  نضاره: 'نظارات',
+  اصنصير: 'مصعد',
+  اسنصير: 'مصعد',
+  مصاعد: 'مصعد',
+  حمامات: 'حمام',
+  تواليت: 'حمام',
+  restroom: 'حمام',
+  toilet: 'حمام',
+  بوابه: 'مدخل',
+  gate: 'مدخل',
   pizza: 'بيتزا',
   بيتسا: 'بيتزا',
   بيتزه: 'بيتزا',
   coffee: 'قهوه',
   كافي: 'قهوه',
   burger: 'برجر',
-  برغر: 'برجر',
   laptop: 'لابتوب',
   glasses: 'نظارات',
   roses: 'ورد',
@@ -62,15 +104,36 @@ const aliases: Record<string, string> = {
   stairs: 'درج',
   entrance: 'مدخل',
 };
+const productWords = new Set([
+  'بيتزا',
+  'قهوه',
+  'برجر',
+  'لابتوب',
+  'نظارات',
+  'احذيه',
+  'ورد',
+  'شاحن',
+  'تلفون',
+  'عطر',
+  'عصير',
+  'زعفران',
+]);
 const stop = new Set(
   norm(
-    'عندكم عندكو عندك عندكن بتبيعوا بكم قديش شو فيه في ايش اي وين بلاقي اقدر الاقي بدّي بدي ابحث بحث اعطيني اقترح علي اختار لنا لي نفسي من الى عن على عند مول اليوم هسا الان حاليا محلات محل متاجر متجر متوفر من فضلك فيه طابق الطابق بالطابق دور الدور floor باقل بسعر ب عروض عرض خصم خصومات تنزيلات اقل اكثر تحت بسعر شيكل شيكلين ميزانيتي ميزانيه لحد بحدود بس حدود حد اقصى مبلغ اشخاص شخص نفر ناس دليل تصفح المول قريب الاقرب اقرب ارخص احسن افضل طريق كيف اوصل دلني ممكن انصحني يكون سعر سعره اسعار find a an show the shops store stores shop where is are i can please me recommend suggest for of in at mall want any today now near nearest closest directions to offers offer deals deal discount discounts under less than up budget ils nis people person directory browse only best cheap cheapest some looking',
+    'خيارات طيب طب اقترحلي خليهم بقدر بلاقي بلاقيه الاقيلك الاقيلي بديلي بدنا وينه بدور ادور هسه هلق هلقيت حاليا هان هون حوالي حواليي قريبه قريبي مني الي عنا عندكوا لو سمحت بتقدر ممكن تدلني ورجيني فرجيني شوفلي رشحلي انصحوني بتنصحني بتنصحوني احكيلي اشتري اشرب فيه فيو حق بكام بديش ارخصلي بديكي كديش قديش قدي حقها سعرها بسعرها متاح متاحه عاملين عليها عليه ع عروضات تخفيضات تخفيض كملي عندكم عندكو عندك عندكن بتبيعوا بكم قديش شو فيه في ايش اي وين بلاقي اقدر الاقي بدّي بدي ابحث بحث اعطيني اقترح علي اختار لنا لي نفسي من الى عن على عند مول اليوم هسا الان حاليا محلات محل متاجر متجر متوفر من فضلك فيه طابق الطابق بالطابق دور الدور floor باقل بسعر ب عروض عرض خصم خصومات تنزيلات اقل اكثر تحت بسعر شيكل شيكلين ميزانيتي ميزانيه لحد بحدود بس حدود حد اقصى مبلغ اشخاص شخص نفر ناس دليل تصفح المول قريب الاقرب اقرب ارخص احسن افضل طريق كيف اوصل دلني ممكن انصحني يكون سعر سعره اسعار find a an show the shops store stores shop where is are i can please me recommend suggest for of in at mall want any today now near nearest closest directions to offers offer deals deal discount discounts under less than up budget ils nis people person directory browse only best cheap cheapest some looking',
   ).split(' '),
 );
 function words(s: string) {
   const tokens = norm(s)
+    .replace(/(?:^| )لاب توب(?= |$)/g, ' لابتوب')
+    .replace(/(?:^| )(?:شوز|حذاء|كندره|احذيه|بوط|كنادر) رياضه(?= |$)/g, ' احذيه رياضي')
     .split(' ')
-    .filter((w) => w && !stop.has(w) && !/^\d+$/.test(w));
+    .filter(
+      (w, i, all) =>
+        w &&
+        !stop.has(w) &&
+        (!/^\d+$/.test(w) || /^(iphone|ايفون|galaxy|جالكسي|بلايستيشن|playstation)$/.test(all[i - 1])),
+    );
   return tokens
     .map((w) => w.replace(/^ال(?=.{3})/u, ''))
     .map((w) => (Object.hasOwn(aliases, w) ? aliases[w] : w));
@@ -87,15 +150,18 @@ function identified<T extends Pick<Store, 'name'>>(stores: T[], q: string) {
         Math.max(...names(b.name).map((n) => n.length)) - Math.max(...names(a.name).map((n) => n.length)),
     );
 }
-function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options) {
-  const raw = digits(message),
-    full = norm(raw);
+export function parse(message: string, stores: Pick<Store, 'name'>[], settings: Pick<Options, 'faq'>) {
+  const raw = spoken(message),
+    full = norm(message);
   const start = raw.match(
     /^(?:(?:انا|أنا)\s+)?(?:عند|واقف عند|i am at|i'm at|from)\s+(.+?)(?:[,،؟?]|\s+(?=وين|بدي|شو|اقرب|أقرب|where|find))/iu,
   );
   const q = norm(start ? raw.slice(start[0].length) : raw),
     origin = start?.[1] ?? '';
-  const offersOnly = /عروض|عرض|خصم|تنزيلات|offers?|deals?|discounts?/i.test(q);
+  const offersOnly =
+    /(?:^| )(?:ال)?(?:عروضات?|عروض|عرض|خصومات|خصم|تخفيضات|تخفيض|تنزيلات)(?= |$)|offers?|deals?|discounts?/i.test(
+      q,
+    );
   const near = /اقرب|قريب|closest|nearest|\bnear\b/.test(q);
   const amount =
     raw.match(
@@ -107,24 +173,34 @@ function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options
       ? '3'
       : undefined;
   const people = group ?? raw.match(/(\d+)\s*(?:أشخاص|اشخاص|شخص|نفر|people|persons?)/i)?.[1];
-  const limit = Number(q.match(/(\d+)\s*(?:محلات|مطاعم|خيارات|stores|options|shops|restaurants)/)?.[1] ?? 3);
+  const limit = Number(
+    q.match(/(\d+)\s*(?:محلات|مطاعم|خيارات|عروض|stores|options|shops|restaurants)/)?.[1] ?? 3,
+  );
   const floorNames = ['ارضي', 'اول', 'ثاني', 'ثالث', 'رابع', 'خامس'];
   const named = q.match(/(?:طابق|دور) (?:ال)?(ارضي|اول|ثاني|ثالث|رابع|خامس)(?: |$)/)?.[1];
   const floor = named ? String(floorNames.indexOf(named)) : q.match(/(?:طابق|دور|floor)\s*(\d+)/)?.[1];
   const explicit = /دليل|تصفح|directory|browse/.test(q);
-  const exact = identified(stores, q).find((s) =>
+  const exclude = (start ? raw.slice(start[0].length) : raw)
+    .replace(/ (?:بس )?مش (?!شرط|بس |مهم|ضروري)/g, ' بدون ')
+    .split(/(?:^| )(?:بدون|غير|ما بدي|الا|except|excluding|without) /i);
+  const positive = norm(exclude[0]);
+  const exact = identified(stores, positive).find((s) =>
     names(s.name).some(
       (n) =>
         n === q ||
-        (!offersOnly &&
+        (includes(positive, n) &&
+          !offersOnly &&
           !near &&
-          !/اقترح|recommend|suggest/.test(q) &&
+          !/اقترح|recommend|suggest|رشحلي/.test(q) &&
           !/^(بيتزا|pizza|coffee|قهوه|ورد|احذيه|نظارات)$/.test(n)),
     ),
   );
   const faq = settings.faq.find((f) => norm(f.question) === full);
   const tool: Intent['tool'] =
-    faq || /ساعات الدوام|دوام المول|فتح المول|متي (?:ب?يفتح|ب?يسكر)|working hours|opening hours/.test(q)
+    faq ||
+    /ساعات الدوام|دوام المول|فتح المول|المول (?:فاتح|مفتوح|مسكر)|ايمت[اي]? (?:ب?يفتح|ب?يسكر) المول|لحد (?:اي ساعه|امتي) المول|متي (?:ب?يفتح|ب?يسكر)|working hours|opening hours/.test(
+      q,
+    )
       ? 'knowledge'
       : explicit
         ? 'directory'
@@ -134,12 +210,11 @@ function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options
             : 'direct'
           : /فعاليات|فعاليه|events?/.test(q)
             ? 'events'
-            : /مصعد|درج|حمام|مدخل|مرافق|lift|elevator|stairs|restroom|entrance|facilities/.test(q)
+            : /مصعد|مصاعد|اصنصير|اسنصير|درج|حمام|تواليت|مدخل|بوابه|مرافق|lift|elevator|stairs|restroom|toilet|entrance|facilities/.test(
+                  q,
+                )
               ? 'facilities'
               : 'recommend';
-  const exclude = (start ? raw.slice(start[0].length) : raw).split(
-    /(?:بدون|غير |ما بدي |except |excluding |without )/i,
-  );
   const query =
     exact && !explicit
       ? exact.name.ar
@@ -147,9 +222,19 @@ function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options
           norm(exclude.length > 1 ? exclude[0] : q)
             .replace(/(?:^| )كم (?=سعر|حق|بتكلف)/g, ' ')
             .replace(/(?:^| )ب(?=\d+)/g, ' ')
-            .replace(/(?:^| )(?:ل?شخصين|لاثنين|ل?ثلاثه اشخاص|two people|three people|ل?\d+)(?= |$)/g, ' '),
+            .replace(
+              /(?:^| )(?:اللي|يلي|الي|بدي اياها|بدنا اياه|مش شرط|بس اللي|انا|احنا|عندي|شي|اشي) (?=عليها|عليه|عرض|عروض|قريب|رخيص|بسعر|ارخص|بدي|بدنا|ميزانيتي)/g,
+              ' ',
+            )
+            .replace(/(?:^| )(?:اقل سعر|اقل اشي|lowest price)(?= |$)/g, ' ')
+            .replace(/(?:^| )(?:ل?شخصين|لاثنين|ل?ثلاثه اشخاص|two people|three people|ل\d+)(?= |$)/g, ' '),
         )
-          .filter((w) => !stop.has(w) && w !== named)
+          .filter(
+            (w, _, all) =>
+              !stop.has(w) &&
+              w !== named &&
+              !(w === 'مطاعم' && all.some((x) => ['برجر', 'بيتزا'].includes(x))),
+          )
           .join(' ');
   const maxMinor = amount
     ? Math.min(999999999, Math.round(Number(amount) * 100) - (/اقل من|تحت|under|less than/.test(q) ? 1 : 0))
@@ -158,7 +243,7 @@ function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options
     tool,
     query: query.slice(0, 100),
     near,
-    cheapest: /ارخص|cheapest|lowest price/.test(q),
+    cheapest: /ارخص|اقل سعر|اقل اشي|cheapest|lowest price/.test(q),
     anchor: origin.slice(0, 80),
     floor: floor ? Number(floor) : null,
     maxMinor,
@@ -241,20 +326,27 @@ export async function answer(
   // Allow interpretation of open-ended requests only. A concrete product, even
   // one missing from the alias dictionary, must still match a catalog attribute.
   const openEnded =
-    /^(?:(?:something|drink) (?:warm|cold|hot)|(?:warm|cold|hot) drink|هديه(?: راقيه)?|(?:شي|اشي|مشروب) (?:دافي|ساخن|بارد))$/.test(
+    /^(?:(?:something|drink) (?:warm|cold|hot)|(?:warm|cold|hot) drink|هديه(?: راقيه| بسيطه| حلوه)?|(?:شي|اشي|مشروب) (?:دافي|ساخن|بارد|يدفيني|يبردني|ينعشني|خفيف|للاكل|للشرب)|(?:جوعان|عطشان))$/.test(
       local.query,
     );
   const concrete = !!local.query && !openEnded;
-  const remote = external && local.tool === 'recommend' ? external : undefined;
-  // A parsed model intent may narrow a search. It never grants directory access by fallback.
+  // Use additional model constraints only when it recognized the same concrete subject.
+  // Never let a model turn a request for all offers into an arbitrary product recommendation.
+  const compatible =
+    external &&
+    (!concrete ||
+      (external.tool === 'recommend' &&
+        match(words(local.query), external.query) &&
+        match(words(external.query), local.query)));
+  const remote =
+    compatible && local.tool === 'recommend' && (local.query || !local.offersOnly) ? external : undefined;
+  // Model interpretation is limited to read-only discovery.
   const initial = remote
     ? {
         ...remote,
+        query: concrete ? local.query : remote.query,
         tool:
-          (concrete && remote.tool !== 'clarify') ||
-          remote.tool === 'directory' ||
-          remote.tool === 'direct' ||
-          remote.tool === 'route'
+          remote.tool === 'directory' || remote.tool === 'direct' || remote.tool === 'route'
             ? ('recommend' as const)
             : remote.tool,
         anchor: local.anchor || remote.anchor,
@@ -271,14 +363,16 @@ export async function answer(
   const call = selection?.call ?? initial;
   const {
     rows: [clock],
-  } = await tx.execute<{
-    currency: string;
-    day: number;
-    minute: number;
-  }>(sql`select currency,extract(dow from localtime_at)::int as day,
+  } = await tx.execute<
+    CatalogTime & {
+      currency: string;
+      day: number;
+      minute: number;
+    }
+  >(sql`select ${catalogTimeFields},currency,extract(dow from localtime_at)::int as day,
  (extract(hour from localtime_at)*60+extract(minute from localtime_at))::int as minute
- from (select currency,now() at time zone timezone as localtime_at from mall where id=scope_id('mall')) x`);
-  const now = await catalogClock(tx);
+ from (select currency,timezone,saas_end,now() at time zone timezone as localtime_at from mall where id=scope_id('mall')) x`);
+  const now = { asOf: clock.asOf, nextAt: clock.nextAt, timezone: clock.timezone };
   const info = await meta(tx, map.id);
   const floors = info.floors as { id: string; level: number; name: Label }[];
   const places = info.places as { id: string; name: Label; floorId: string; kind: string }[];
@@ -308,8 +402,7 @@ export async function answer(
     claimable?: boolean;
     quantity?: number;
   };
-  const literal = words(selection ? call.query : local.query);
-  const terms = [...new Set([...words(call.query), ...(remote && !selection && concrete ? literal : [])])];
+  const terms = [...new Set(words(call.query))];
   const faq =
     call.tool === 'knowledge'
       ? p.settings.faq.find((f) => norm(f.question) === norm(selection ? call.query : text))
@@ -358,7 +451,7 @@ export async function answer(
   if (selection?.ambiguous)
     return result(
       t(
-        'أي خيار تقصد؟ اذكر اسم المحل أو رقم الخيار المتاح.',
+        'أي خيار تقصد؟ اختار من النتائج السابقة أو اكتب اسم المحل.',
         'Which option? Name a store or choose an available result number.',
       ),
       [],
@@ -394,7 +487,9 @@ export async function answer(
     ? origins.length === 1
       ? origins[0].nodeId
       : places.find((f) => names(f.name).includes(norm(call.anchor)))?.id
-    : (await position(tx, session, map, stores))?.nodeId;
+    : call.near
+      ? (await position(tx, session, map, stores))?.nodeId
+      : undefined;
   if (call.near && !source)
     return result(
       t(
@@ -450,7 +545,7 @@ export async function answer(
       'browse-directory',
     );
   if (!terms.length && !call.offersOnly) return clarify();
-  if (call.offersOnly && literal.length && !terms.length) return browse();
+
   const rows = (await tx.execute<Item>(sql`select * from agent_inventory()`)).rows;
   const seen = new Set<string>();
   const topics = call.plan?.topics ?? [];
@@ -476,8 +571,12 @@ export async function answer(
     if (!open(schedule, clock.day, clock.minute)) continue;
     const tags = [...names(d.name), ...(d.keywords ?? []), ...names(cat(d.catId) ?? { ar: '', en: '' })];
     const attributes = [...tags, ...names(s.name), ...names(cat(s.categoryId) ?? { ar: '', en: '' })];
-    const matches = topics.filter((topic) => match(words(topic), ...attributes));
-    if (topics.length ? !matches.length : !match(terms, ...attributes)) continue;
+    // A name on a storefront is not evidence that every item it sells matches a product.
+    const relevant = (keys: string[]) =>
+      match(keys, ...tags) ||
+      (match(keys, ...attributes) && keys.every((k) => !productWords.has(k) || match([k], ...tags)));
+    const matches = topics.filter((topic) => relevant(words(topic)));
+    if (topics.length ? !matches.length : !relevant(terms)) continue;
     if (call.exclude.some((e) => words(e).length && match(words(e), ...tags, ...names(s.name)))) continue;
     const category = d.catId ?? s.categoryId;
     if (category && (terms.length || topics.length)) metrics?.categories.add(category);
@@ -579,7 +678,9 @@ export async function answer(
     ? result(
         call.near
           ? t('الأقرب حسب مسارات الخريطة التقريبية', 'Closest by approximate map routes')
-          : t('خيارات متاحة الآن', 'Available now'),
+          : call.cheapest
+            ? t('مرتّبة حسب السعر الإجمالي، من الأرخص', 'Sorted by total price, lowest first')
+            : t('خيارات متاحة الآن', 'Available now'),
         cards,
         undefined,
         source ?? undefined,

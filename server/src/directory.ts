@@ -1,4 +1,4 @@
-import { catalogClock } from './catalog.ts';
+import { catalogTimeFields, type CatalogTime } from './catalog.ts';
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -69,30 +69,37 @@ type Entry = {
 export async function entries(tx: Tx, map: string, admin = false) {
   return (await tx.execute<Entry>(sql`select * from directory_entries(${map},${admin})`)).rows;
 }
+type LastPosition = {
+  node: string | null;
+  id: string | null;
+  nodeId: string;
+  floorId: string;
+  name: Label;
+  slug: string;
+};
+function positionQuery(session: string, map: { id: string; revision: number }) {
+  // These callers already set the visit scope. Fetch the verified QR fallback
+  // alongside the arrival, without rebinding or reading another session.
+  return sql`select case when g.arrived_map=${map.id} and g.arrived_revision=${map.revision}
+     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
+     from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
+       and q.enabled and q.map_id=${map.id}
+     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
+       and n.active and n.kind<>'unit'
+     where g.id=${session}`;
+}
 export async function position(
   tx: Tx,
   session: string,
   map: { id: string; revision: number },
   stores: Entry[],
 ) {
-  // These callers already set the visit scope. Fetch the verified QR fallback
-  // alongside the arrival, without rebinding or reading another session.
   const {
     rows: [last],
-  } = await tx.execute<{
-    node: string | null;
-    id: string | null;
-    nodeId: string;
-    floorId: string;
-    name: Label;
-    slug: string;
-  }>(sql`select case when g.arrived_map=${map.id} and g.arrived_revision=${map.revision}
-     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
-     from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
-       and q.enabled and q.map_id=${map.id}
-     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
-       and n.active and n.kind<>'unit'
-     where g.id=${session}`);
+  } = await tx.execute<LastPosition>(positionQuery(session, map));
+  return resolvePosition(last, stores);
+}
+function resolvePosition(last: LastPosition | null, stores: Entry[]) {
   const store = last?.node && stores.find((s) => s.nodeId === last.node && s.shapeId);
   if (store) return { nodeId: last.node!, name: store.name, floorId: store.floorId, arrival: true };
   if (!last?.nodeId) return null;
@@ -181,11 +188,17 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
   const start = cursor === undefined ? 0 : rows.findIndex((s) => key(s.id) === cursor) + 1;
   requireAccess(cursor === undefined || start > 0, 409);
   const page = rows.slice(start, start + opts.limit);
-  const published = new Set(
-    (await tx.execute(sql`select distinct store_id from visitor_catalog()`)).rows.map((r) => r.store_id),
-  );
+  const {
+    rows: [{ published: ids, last, ...clock }],
+  } = await tx.execute<
+    CatalogTime & { published: string[]; last: LastPosition | null }
+  >(sql`select ${catalogTimeFields},
+    (select row_to_json(loc) from (${positionQuery(session, map)}) loc) as last,
+    array(select distinct store_id from visitor_catalog()) as published
+    from mall where id=scope_id('mall')`);
+  const published = new Set(ids);
   return {
-    ...(await catalogClock(tx)),
+    ...clock,
     revision: String(map.revision),
     ...info,
     directory: page.map((row) => ({ ...row, hasCatalog: published.has(row.id) })),
@@ -205,7 +218,7 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
           accuracy,
         })),
     },
-    location: await position(tx, session, map, all),
+    location: resolvePosition(last, all),
   };
 }
 

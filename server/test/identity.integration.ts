@@ -1230,7 +1230,7 @@ const provider = engine(
     if (behavior === 'slow') await new Promise((r) => setTimeout(r, 250));
     const args = {
       tool: 'recommend',
-      query: 'coffee',
+      query: behavior === 'wrongTopic' ? 'laptop' : 'coffee',
       anchor: '',
       limit: 3,
       offersOnly: false,
@@ -1542,6 +1542,75 @@ test('P7 follows dialect corrections and resets topic limits, exclusions and gro
   r = await send('شو في عروض اليوم؟', r.memory.active);
   assert.equal(r.memory.active.current.query, '');
   assert.equal(generations.length, start);
+});
+test('P16.3 Palestinian budget, group, correction and genuine topic reset', async () => {
+  const { send, memory } = await guest7();
+  let r = await send('يعطيك العافية، وين بقدر ألاقي قهوة معي عشرين شيكل؟');
+  assert.equal(r.cards.length, 1);
+  assert.equal(r.memory.active.current.maxMinor, 2000);
+  r = await send('طب خليها بعشرة بس', r.memory.active, 200, true);
+  assert.equal(r.cards.length, 0);
+  assert.equal(r.memory.active.current.maxMinor, 1000);
+  r = await send('لا قصدي خمسة وعشرين', r.memory.active);
+  assert.equal(r.cards.length, 1);
+  assert.equal(r.memory.active.current.maxMinor, 2500);
+  r = await send('احنا تلاتة', r.memory.active);
+  assert.equal(r.memory.active.current.people, 3);
+  assert.equal(r.cards.length, 0);
+  r = await send('لا لحالي', r.memory.active);
+  assert.equal(r.cards.length, 1);
+  r = await send('بس اللي عليها عروض', r.memory.active);
+  assert.equal(r.memory.active.current.offersOnly, true);
+  r = await send('مش شرط عرض', r.memory.active);
+  assert.equal(r.memory.active.current.query, 'قهوه');
+  assert.equal(r.cards.length, 1);
+  r = await send('طيب بدي شوز رياضي', r.memory.active);
+  assert.equal(r.memory.active.current.maxMinor, null);
+  assert.equal(r.cards.length, 0);
+  assert.equal((await memory()).memory.saved, null);
+});
+test('P16.3 ambiguity, exclusions, consecutive undo and context recovery', async () => {
+  const { send, memory } = await guest7();
+  assert.equal((await send('وين التاني؟')).action, 'clarify');
+  let r = await send('قهوة بعشرين شيكل');
+  r = await send('ما بدي الأول', r.memory.active);
+  assert.equal(r.cards.length, 0);
+  assert.equal(r.memory.active.skipped, 1);
+  r = await send('خليها بعشرة', r.memory.active);
+  r = await send('ارجع خطوة', r.memory.active);
+  assert.equal(r.memory.active.current.maxMinor, 2000);
+  assert.equal(r.memory.active.skipped, 1);
+  assert.equal(r.cards.length, 0);
+  r = await send('ارجع خطوة', r.memory.active);
+  assert.equal(r.cards.length, 1);
+  assert.equal(r.memory.active.skipped, 0);
+  r = await send('قديش حقها؟', r.memory.active);
+  assert.equal(r.cards.length, 1);
+  assert.equal((await memory()).result.cards[0].itemId, r.cards[0].itemId);
+});
+test('P16.3 exact product survives a conflicting model and no store-name substitution', async () => {
+  behavior = 'wrongTopic';
+  const r = await ask('بدي قهوة بعشرين شيكل', true);
+  behavior = 'ok';
+  assert.equal(r.mode, 'model');
+  assert.equal(r.cards.length, 1);
+  assert.equal(r.memory.active.current.maxMinor, 2000);
+  const name = r.cards[0].name;
+  assert.equal((await ask('اقترح علي ' + name + ' شاحن')).cards.length, 0);
+  assert.equal((await ask('وين بلاقي قهوة تحت ١٢٫٥٠ شيكل؟')).cards.length, 0);
+});
+test('P16.3 consent gates vague dialect needs and generic offers never reserve a call', async () => {
+  const before = generations.length;
+  const direct = await ask('شو في عروض اليوم؟', true);
+  assert.equal(direct.mode, 'local');
+  assert.equal(direct.memory.active.current.query, '');
+  const local = await ask('بدي اشي يدفيني');
+  assert.equal(local.cards.length, 0);
+  assert.equal(generations.length, before);
+  const smart = await ask('بدي إشي يدفيني', true);
+  assert.equal(smart.mode, 'model');
+  assert.equal(smart.cards[0].itemId, productId);
+  assert.equal(generations.length, before + 1);
 });
 test('P7 recall keeps FAQs distinct from hours and removes personal contact data and session anchors', async () => {
   const { send, memory } = await guest7();
@@ -2444,6 +2513,22 @@ test('P10 one sponsored result, fair across concurrent sessions, no counts for r
     assert.equal(c.today, 3);
     assert.equal(c.total, 3);
   }
+});
+test('P16.3 follow-up numbers refer to the visible list across reload and focus changes', async () => {
+  const { send, memory } = await guest7();
+  let r = await send('ارخص عروض زعفران');
+  assert.equal(r.cards.length, 2);
+  const [one, two] = r.cards;
+  r = await send('وين التاني؟', r.memory.active);
+  assert.equal(r.cards[0].storeId, two.storeId);
+  r = await send('والأول؟', (await memory()).memory.active);
+  assert.equal(r.cards[0].storeId, one.storeId);
+  r = await send('شو سعر الخيار رقم ٢؟', r.memory.active);
+  assert.equal(r.cards[0].storeId, two.storeId);
+  assert.ok(!r.cards[0].sponsored);
+  r = await send('وين الثالث؟', r.memory.active);
+  assert.equal(r.action, 'clarify');
+  assert.equal(r.memory.active.current.query, 'زعفران');
 });
 test('P10 daily rotation takes precedence over lifetime, then lifetime breaks a tie', async () => {
   // Move one original exposure across the reporting boundary and add older history.

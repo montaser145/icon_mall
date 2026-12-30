@@ -7,6 +7,7 @@ import {
   filters,
   meaningful,
   remember,
+  restore,
   references,
   summary,
   type Filters,
@@ -70,6 +71,16 @@ function active(row: Thread) {
     generation: row.generation,
     pinned: row.pinned,
     current: call ? summary(call) : null,
+    optionCount: (row.state?.choices ?? row.state?.results)?.length ?? 0,
+    selected: row.state?.focus
+      ? (row.state.choices?.findIndex(
+          (x) =>
+            x.storeId === row.state?.focus?.storeId &&
+            x.itemId === row.state?.focus?.itemId &&
+            x.place === row.state?.focus?.place,
+        ) ?? -1) + 1
+      : 0,
+    canUndo: (row.state?.cursor ?? (row.state?.history.length ?? 0) - 1) > 0,
     canSave: !!call && call.tool === 'recommend' && meaningful(filters(call)),
     history: row.state?.history.map(summary) ?? [],
     exclusions: call?.exclude ?? [],
@@ -177,7 +188,7 @@ export async function memory(
         await activate(tx, v, cmd.conversation);
       } else if (cmd.op === 'restore') {
         requireAccess(row?.state && row.state.history[cmd.index] && v.active === row.id, 409);
-        const selection = { call: row.state.history[cmd.index], skip: [] };
+        const selection = restore(row.state, cmd.index);
         const data = await answer(tx, v.id, '', q.lang, 'local', undefined, selection);
         await record(tx, v, row, remember(row.state, selection, data.cards));
       } else if (cmd.op === 'reuse') {

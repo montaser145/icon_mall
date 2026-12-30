@@ -1,7 +1,7 @@
 import { getLang, t } from '../i18n';
 
 type Filters = { maxMinor: number | null; people: number | null; floor: number | null; offersOnly: boolean };
-type Summary = Filters & { query: string; near: boolean; tool: string };
+type Summary = Filters & { cheapest?: boolean; query: string; near: boolean; tool: string };
 type Thread = { id: string; revision: number; pinned: boolean; topic: string; tool: string; at: number };
 export type Memory = {
   days: number;
@@ -13,6 +13,9 @@ export type Memory = {
     current: Summary | null;
     exclusions: string[];
     skipped: number;
+    optionCount: number;
+    selected: number;
+    canUndo: boolean;
     canSave: boolean;
     history: Summary[];
   };
@@ -36,6 +39,10 @@ const terms = new Map<string, [string, string]>([
   ['احذيه', ['أحذية', 'Shoes']],
   ['مطاعم', ['مطاعم', 'Restaurants']],
   ['مصعد', ['مصعد', 'Elevator']],
+  ['تلفون', ['هاتف', 'Phone']],
+  ['شاحن', ['شاحن', 'Charger']],
+  ['رياضي', ['رياضي', 'Sports']],
+  ['حمام', ['دورات المياه', 'Restrooms']],
   ['درج', ['درج', 'Stairs']],
   ['مدخل', ['مدخل', 'Entrance']],
 ]);
@@ -91,7 +98,12 @@ export function MemoryPanel({
   const request = active?.current;
   const target = { conversation: active?.id, revision: active?.revision };
   const describeRequest = (s: Summary) =>
-    [topic(s.query, s.tool), describe(s, currency), s.near && t('الأقرب', 'Nearest')]
+    [
+      topic(s.query, s.tool),
+      describe(s, currency),
+      s.near && t('الأقرب', 'Nearest'),
+      s.cheapest && t('الأرخص', 'Lowest price'),
+    ]
       .filter(Boolean)
       .join(' · ');
   const retention = days
