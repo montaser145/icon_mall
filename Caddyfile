@@ -1,0 +1,31 @@
+{
+	admin off
+	skip_install_trust
+}
+
+{$PILOT_HOST} {
+	root * {$PILOT_ROOT:/srv}
+	header {
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+	}
+	@api path /v1 /v1/* /health/live /health/ready
+	handle @api {
+		reverse_proxy 127.0.0.1:3000 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle /assets/* {
+		encode zstd gzip
+		@exists file
+		header @exists Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	handle {
+		header Cache-Control "no-cache"
+		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		file_server
+	}
+}

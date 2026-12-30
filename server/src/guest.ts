@@ -2,7 +2,7 @@ import { agentRoutes } from './agent.ts';
 import type { Engine } from './agentProvider.ts';
 import { catalogVisitor } from './catalog.ts';
 import { anchor, slug, directory, route, mapCache } from './directory.ts';
-import { randomBytes, createHmac } from 'node:crypto';
+import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -19,6 +19,21 @@ const read = (r: FastifyRequest, name: string) =>
     .find((v) => v.startsWith(name + '='))
     ?.slice(name.length + 1);
 const opaque = z.string().regex(/^[0-9a-f]{64}$/);
+
+// Separate issued visitor sessions on shared mall Wi-Fi. This ticket only
+// selects a rate bucket, never grants access. Entry and staff stay IP-limited.
+const ticket = (secret: string, mall: string, bearer: string, until: string) =>
+  createHmac('sha256', secret).update(`limit:${mall}:${bearer}:${until}`).digest('hex');
+export function rateBucket(r: FastifyRequest, secret: string) {
+  const path = r.routeOptions.url;
+  if (!path?.startsWith('/v1/visitor/:mallId/') || path.endsWith('/session')) return r.ip;
+  const mall = (r.params as { mallId: string }).mallId;
+  const bearer = read(r, 'icon_guest_' + mall);
+  const proof = read(r, 'icon_limit_' + mall)?.match(/^(\d{13})\.([0-9a-f]{64})$/);
+  if (!bearer || !proof || Number(proof[1]) <= Date.now()) return r.ip;
+  const expected = ticket(secret, mall, bearer, proof[1]);
+  return timingSafeEqual(Buffer.from(expected), Buffer.from(proof[2])) ? 'visit:' + expected : r.ip;
+}
 
 export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, provider?: Engine) {
   const digest = (value: string) => createHmac('sha256', config.secret).update(value).digest('hex');
@@ -71,6 +86,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
     app.route({
       method,
       url: endpoint,
+      config: { rateLimit: { max: 120, timeWindow: 60000 } },
       handler: async (r, reply) => {
         const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
         if (method === 'DELETE') requireAccess(r.headers.origin === config.origin);
@@ -129,8 +145,18 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
         if (data.created) {
           if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
           cookie(reply, cookieName, issued, 1800);
+          const until = String(data.expiresAt);
+          cookie(
+            reply,
+            'icon_limit_' + mallId,
+            until + '.' + ticket(config.secret, mallId, issued, until),
+            1800,
+          );
         }
-        if (method === 'DELETE') cookie(reply, cookieName, '', 0);
+        if (method === 'DELETE') {
+          cookie(reply, cookieName, '', 0);
+          cookie(reply, 'icon_limit_' + mallId, '', 0);
+        }
         return {
           ok: true,
           requestId: r.id,

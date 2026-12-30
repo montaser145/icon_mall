@@ -1,0 +1,95 @@
+.pilot {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pilot .card,
+.pilot .f,
+.pilot .inp {
+  min-width: 0;
+  max-width: 100%;
+}
+.pilot .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  min-height: 44px;
+}
+.pilot .row a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 700;
+}
+.pilot .print-qr {
+  text-align: center;
+  background: white;
+  color: #4b0d22;
+  gap: 0.4rem;
+}
+.pilot .print-qr svg {
+  height: auto;
+  margin: auto;
+}
+.pilot ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.pilot-checks li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 0.6rem 0;
+  gap: 0.5rem;
+  border-bottom: 1px solid #4b0d2220;
+}
+.pilot [data-pass] {
+  background: #fff1bd;
+  color: #612c04;
+  padding: 0.2rem 0.6rem;
+  border-radius: 0.6rem;
+}
+.pilot [data-pass='true'] {
+  background: #dbf4e9;
+  color: #104931;
+}
+.pilot-stores {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.75rem;
+}
+.pilot-stores li {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+  padding: 1rem;
+  border: 1px solid #4b0d2230;
+  border-radius: 1rem;
+}
+.pilot ol {
+  padding-inline-start: 1.3rem;
+  line-height: 1.8;
+}
+@media print {
+  /* Remove long checklists from layout to prevent extra blank pages. */
+  body:has(.pilot .print-qr) :not(:has(.print-qr), .print-qr, .print-qr *) {
+    display: none !important;
+  }
+  body:has(.pilot .print-qr) :has(.print-qr) {
+    display: block !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    position: static !important;
+    min-height: 0 !important;
+    height: auto !important;
+    transform: none !important;
+  }
+  .pilot .print-qr {
+    position: static;
+    margin: 30mm auto;
+    break-inside: avoid;
+  }
+}

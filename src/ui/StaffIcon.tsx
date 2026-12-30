@@ -26,7 +26,7 @@ const paths: Record<string, string> = {
 };
 const aliases: Record<string, string> = {
   inbox: 'bell', offers: 'tag', coupons: 'ticket', stores: 'store', finance: 'billing', subs: 'billing',
-  users: 'staff', usage: 'reports', convs: 'chat', structure: 'map', categories: 'products', settings: 'cog',
+  pilot: 'reports', users: 'staff', usage: 'reports', convs: 'chat', structure: 'map', categories: 'products', settings: 'cog',
 };
 export function StaffIcon({ name, size = 20 }: { name: string; size?: number }) {
   const key = aliases[name] ?? name;

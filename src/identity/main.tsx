@@ -27,9 +27,14 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
   const [visit, set] = useState<Guest>();
   const [error, fail] = useState('');
   const [busy, wait] = useState(valid);
+  const [attempt, retry] = useState(0);
+  const [retryable, canRetry] = useState(false);
   const [ended, end] = useState(false);
   useEffect(() => {
     if (!valid) return;
+    wait(true);
+    fail('');
+    canRetry(false);
     // Fetch the visitor UI alongside the session check, without loading staff or 3D.
     void loadDirectory().catch(() => undefined);
     if (/^v-(agent|chat)(\?|$)/.test(route())) void import('./Agent').catch(() => undefined);
@@ -45,18 +50,19 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
         set(data);
       })
       .catch((e) => {
-        if (!controller.signal.aborted && e.status !== 401)
-          fail(
-            zone !== null && [404, 422].includes(e.status)
-              ? t('رمز الموقع غير صالح أو موقوف.', 'Location code invalid or disabled.')
-              : errorText(e),
-          );
+        if (controller.signal.aborted || e.status === 401) return;
+        canRetry(!e.status || e.status >= 500 || e.status === 429);
+        fail(
+          zone !== null && [404, 422].includes(e.status)
+            ? t('رمز الموقع غير صالح أو موقوف.', 'Location code invalid or disabled.')
+            : errorText(e),
+        );
       })
       .finally(() => {
         if (!controller.signal.aborted) wait(false);
       });
     return () => controller.abort();
-  }, [url, valid, zone]);
+  }, [url, valid, zone, attempt]);
   useEffect(() => {
     if (!visit) return;
     const timer = setTimeout(
@@ -110,6 +116,11 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
       </div>
       <h1>{t('زيارة المول', 'Mall visit')}</h1>
       {error && <p role="alert">{error}</p>}
+      {!busy && retryable && (
+        <button type="button" className="btn main" data-retry-entry onClick={() => retry((i) => i + 1)}>
+          {t('إعادة المحاولة', 'Retry')}
+        </button>
+      )}
       {!valid ? (
         <p>{t('افتح رابط المول لبدء الزيارة.', 'Open a valid mall link to begin.')}</p>
       ) : busy ? (

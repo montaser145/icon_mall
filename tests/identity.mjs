@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { engine } from '../server/src/agentProvider.ts';
 import { importIcon } from '../server/src/importIcon.ts';
 // Exercise the production identity bundle against real HTTP and an isolated PostgreSQL database.
@@ -325,6 +326,40 @@ try {
   await g.getByText('انتهت زيارتك.').waitFor();
   await check(g, 'guest start, resume and end');
   const scan = origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-stores';
+  const interrupted = await page(320);
+  await interrupted.addInitScript(() => {
+    Object.defineProperty(AbortSignal, 'any', { value: undefined });
+    Object.defineProperty(AbortSignal, 'timeout', { value: undefined });
+    Object.defineProperty(window, 'TextDecoderStream', { value: undefined });
+  });
+  const sessionPattern = '**/v1/visitor/*/session';
+  await interrupted.route(sessionPattern, (r) => r.abort('internetdisconnected'));
+  await interrupted.goto(scan);
+  await interrupted.getByRole('alert').waitFor();
+  await interrupted.unroute(sessionPattern);
+  await interrupted.locator('[data-retry-entry]').tap();
+  await interrupted.locator('.geo-here').filter({ hasText: 'الأرضي' }).waitFor();
+  assert.ok(!new URL(interrupted.url()).searchParams.has('zone'));
+  await interrupted.locator('nav a[href="#v-agent"]').tap();
+  await interrupted.locator('.ag-welcome').waitFor();
+  const draft = interrupted.locator('.agent-live input.inp');
+  await draft.fill('وين بيتزا؟');
+  let sends = 0;
+  const agentPattern = '**/v1/visitor/*/agent';
+  await interrupted.route(agentPattern, (r) => {
+    sends++;
+    return r.abort('internetdisconnected');
+  });
+  await interrupted.locator('.agent-live form button').tap();
+  await interrupted.locator('.agent-live [role=alert] button').tap();
+  await interrupted.locator('.ag-welcome').waitFor();
+  assert.equal(await draft.inputValue(), 'وين بيتزا؟');
+  assert.equal(sends, 1);
+  await interrupted.unroute(agentPattern);
+  await interrupted.locator('.agent-live form button').tap();
+  await interrupted.locator('.ag-result').waitFor();
+  await check(interrupted, 'P15 retry retains QR and assistant streams without newer browser APIs');
+  await interrupted.context().close();
   const live = await page(360);
   live.setDefaultTimeout(18000);
   await live.goto(scan);
@@ -365,6 +400,47 @@ try {
   await live.evaluate(() => document.querySelector('canvas').dispatchEvent(new Event('webglcontextlost')));
   await live.locator('.geo-stage[data-mode=plan]').waitFor();
   await check(live, 'WebGL loss automatically opens a flat plan');
+  await a.click('[data-key=pilot]');
+  await a.locator('.pilot .print-qr svg').waitFor();
+  const viewport = a.viewportSize();
+  await a.setViewportSize({ ...viewport, width: 320 });
+  await check(a, 'P15 pilot readiness on a narrow phone');
+  await a.selectOption('[name=pilotZone]', { index: 1 });
+  const entry = await a.locator('.pilot a[href*="zone="]').getAttribute('href');
+  assert.equal(entry, origin + '/?mall=' + mallId + '&zone=floor-1-gate-a#v-agent');
+  const [file] = await Promise.all([
+    a.waitForEvent('download'),
+    a.getByText('تنزيل الرمز', { exact: true }).click(),
+  ]);
+  await a.addScriptTag({ path: 'node_modules/jsqr/dist/jsQR.js' });
+  assert.equal(
+    await a.evaluate(
+      async (data) => {
+        const img = new Image();
+        img.src = 'data:image/svg+xml;base64,' + data;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, 512, 512);
+        return window.jsQR(ctx.getImageData(0, 0, 512, 512).data, 512, 512)?.data;
+      },
+      await readFile(await file.path(), 'base64'),
+    ),
+    entry,
+  );
+  await a.emulateMedia({ media: 'print' });
+  assert.ok(await a.locator('.pilot .print-qr svg').isVisible());
+  const pdf = await a.pdf({ format: 'A4' });
+  assert.ok(pdf.length > 1000);
+  assert.equal(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length, 1);
+  await a.emulateMedia({ media: 'screen' });
+  await a.setViewportSize(viewport);
+  const opened = await page(375);
+  await opened.goto(entry);
+  await opened.locator('.ag-welcome').waitFor();
+  await check(opened, 'P15 downloaded QR leads to assistant');
+  await opened.context().close();
   await a.click('[data-key=structure]');
   await a.locator('.print-qr svg').waitFor();
   await check(a, 'QR management for a mall admin');

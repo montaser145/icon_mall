@@ -28,7 +28,7 @@ import {
   view,
   type Context,
 } from './access.ts';
-import { guestRoutes } from './guest.ts';
+import { guestRoutes, rateBucket } from './guest.ts';
 
 const headersFor = (r: FastifyRequest) => new Headers({ cookie: r.headers.cookie ?? '' });
 const empty = z.strictObject({});
@@ -53,6 +53,7 @@ export async function buildApp(
   send?: Sender,
   provider?: Engine,
   maintenanceReady: () => boolean = () => true,
+  loopbackProxy = false,
 ) {
   await checkRuntime(pool);
   const db = database(pool);
@@ -61,9 +62,13 @@ export async function buildApp(
     bodyLimit: 16384,
     genReqId: () => randomUUID(),
     requestIdHeader: false,
-    trustProxy: false,
+    trustProxy: loopbackProxy ? (ip, hop) => hop === 0 && ip === '127.0.0.1' : false,
   });
-  await app.register(rateLimit, { max: 120, timeWindow: 60000 });
+  await app.register(rateLimit, {
+    max: 120,
+    timeWindow: 60000,
+    keyGenerator: (r) => rateBucket(r, config.secret),
+  });
   app.addHook('onRequest', async (r, reply) => {
     reply
       .header('cache-control', 'no-store')
@@ -206,6 +211,28 @@ export async function buildApp(
       );
     });
   }
+  app.get('/v1/views/pilot', async (r) => {
+    z.strictObject({}).parse(r.query);
+    return scoped(r, async (tx, c) => {
+      const actor = await resolve(tx, c);
+      requireAccess(
+        actor.role === 'admin' &&
+          !actor.preview &&
+          !actor.storeId &&
+          actor.mallId &&
+          (['staff', 'structure', 'moderation', 'subs', 'ai'] as const).every((p) =>
+            actor.permissions.includes(p),
+          ),
+      );
+      const {
+        rows: [row],
+      } = await tx.execute<{ snapshot: Record<string, unknown> | null }>(
+        sql`select pilot_snapshot() as snapshot`,
+      );
+      requireAccess(row?.snapshot);
+      return { ...row.snapshot, providerConfigured: !!provider, maintenance: maintenanceReady() };
+    });
+  });
   app.get('/v1/views/reports', { config: { rateLimit: { max: 60, timeWindow: 60000 } } }, (r) =>
     scoped(r, async (tx, c) => reports(tx, await resolve(tx, c), r.query)),
   );

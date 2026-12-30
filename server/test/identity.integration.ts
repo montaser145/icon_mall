@@ -33,8 +33,7 @@ const member: Record<string, string> = {};
 let a: string, b: string, one: string, two: string;
 const prefix = '/v1/commands/auth/';
 let clients = 0;
-function client() {
-  const remoteAddress = '127.0.0.' + ++clients;
+function client(remoteAddress = '127.0.0.' + ++clients) {
   let context = '';
   const jar = new Map<string, string>();
   async function request(
@@ -98,7 +97,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 15);
+  assert.equal(await migrate(owner, name), 16);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -512,6 +511,64 @@ test('install an approximate map explicitly and expose structure only to an assu
     'if-match': '1',
   });
   assert.equal((await pool.query('select * from map_node')).rowCount, 0);
+});
+test('P15 pilot checks are scoped to an assured admin and reflect current map and role changes', async () => {
+  const path = '/v1/views/pilot';
+  const foreign = await provision(owner, { kind: 'store', name: 'Foreign', mallId: b });
+  const report = await operatorSession.request(path);
+  assert.equal(report.anchors.length, 6);
+  assert.equal(report.connected, true);
+  assert.ok(report.shops.some((x: { connected: boolean; mapped: boolean }) => x.connected && x.mapped));
+  assert.equal(
+    report.shops.some((x: { id: string }) => x.id === foreign),
+    false,
+  );
+  assert.equal(report.agent, false);
+  const target = report.shops.find((x: { mapped: boolean }) => x.mapped);
+  assert.equal(target.visible, true);
+  await owner.query(
+    "insert into campaign_store(mall_id,store_id,hidden,reason) values($1,$2,true,'on hold')",
+    [a, target.id],
+  );
+  try {
+    const hidden = await operatorSession.request(path);
+    assert.equal(hidden.shops.find((x: { id: string }) => x.id === target.id).visible, false);
+  } finally {
+    await owner.query('delete from campaign_store where mall_id=$1 and store_id=$2', [a, target.id]);
+  }
+  assert.equal((await pool.query('select pilot_snapshot() as snap')).rows[0].snap, null);
+  const shop = client();
+  await shop.login('owner');
+  await shop.request(path, undefined, 403);
+  await operatorSession.request(path + '?mallId=' + b, undefined, 422);
+  await owner.query('update mall_qr set enabled=false where mall_id=$1', [a]);
+  try {
+    const paused = await operatorSession.request(path);
+    assert.equal(paused.connected, false);
+    assert.deepEqual(paused.anchors, []);
+  } finally {
+    await owner.query('update mall_qr set enabled=true where mall_id=$1', [a]);
+  }
+  await owner.query("update membership set permissions=array['structure'] where id=$1", [member.mapper]);
+  try {
+    await operatorSession.request('/v1/session');
+    await operatorSession.request(path, undefined, 403);
+  } finally {
+    await owner.query('update membership set permissions=null where id=$1', [member.mapper]);
+    await operatorSession.request('/v1/session');
+  }
+});
+test('P15 guests sharing Wi-Fi keep independent browsing limits, sign-in stays IP bound', async () => {
+  const ip = '192.0.2.89';
+  const people = [client(ip), client(ip), client(ip)];
+  for (const v of people) await v.request(guest(a) + '/session', {});
+  const path = guest(a) + '/directory?limit=1';
+  for (let i = 0; i < 42; i++) await Promise.all(people.map((v) => v.request(path)));
+  for (let i = 42; i < 120; i++) await people[0].request(path);
+  await people[0].request(path, undefined, 429);
+  await people[1].request(path);
+  for (let i = 0; i < 8; i++) await people[i % 3].request('password', {}, 422);
+  await people[2].request('password', {}, 429);
 });
 test('QR validation is atomic, preserves a valid session and isolates mall cookies', async () => {
   const v = client(),

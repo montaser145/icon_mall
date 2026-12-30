@@ -79,6 +79,25 @@ export function errorText(err: unknown) {
       );
   }
 }
+// Keep cancellation and the deadline active through body consumption, even
+// on mobile browsers without AbortSignal.any / timeout.
+export async function withDeadline<T>(
+  parent: AbortSignal | undefined,
+  ms: number,
+  run: (signal: AbortSignal) => Promise<T>,
+) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (parent?.aborted) abort();
+  else parent?.addEventListener('abort', abort, { once: true });
+  const timer = window.setTimeout(abort, ms);
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+    parent?.removeEventListener('abort', abort);
+  }
+}
 export async function api<T>(
   path: string,
   opts: {
@@ -98,19 +117,20 @@ export async function api<T>(
   }
   if (opts.context) headers.set('X-Icon-Context', opts.context);
   if (opts.revision) headers.set('If-Match', opts.revision);
-  const timeout = AbortSignal.timeout(15000);
-  const res = await fetch('/v1' + url, {
-    method: opts.remove ? 'DELETE' : opts.body ? 'POST' : 'GET',
-    headers,
-    body: JSON.stringify(opts.body),
-    signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
+  return withDeadline(opts.signal, 15000, async (signal) => {
+    const res = await fetch('/v1' + url, {
+      method: opts.remove ? 'DELETE' : opts.body ? 'POST' : 'GET',
+      headers,
+      body: JSON.stringify(opts.body),
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+    });
+    if (!res.ok) throw new ApiFault(res.status);
+    const payload = await res.json();
+    if (!payload?.ok || !payload.data) throw new ApiFault(503);
+    return payload.data;
   });
-  if (!res.ok) throw new ApiFault(res.status);
-  const payload = await res.json();
-  if (!payload?.ok || !payload.data) throw new ApiFault(503);
-  return payload.data;
 }
 export const digits = (input: string) => input.replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) & 15));

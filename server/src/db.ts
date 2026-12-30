@@ -129,6 +129,7 @@ export async function checkRuntime(pool: pg.Pool) {
  AND has_function_privilege('public.purge_journeys()','EXECUTE')
  AND has_function_privilege('public.purge_agent_memory()','EXECUTE')
  AND has_function_privilege('public.purge_coupon_reviews()','EXECUTE')
+ AND has_function_privilege('public.pilot_snapshot()','EXECUTE')
  AND has_function_privilege('public.directory_entries(uuid,boolean)','EXECUTE')
  AND has_function_privilege('public.identity_choices()','EXECUTE')
  AND has_function_privilege('public.coupon_register(text,text,text,text)','EXECUTE')

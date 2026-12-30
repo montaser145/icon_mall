@@ -2,7 +2,7 @@ import { AddStop, type Journey } from './Journey';
 import { useState, useEffect, useRef } from 'react';
 import { getLang, t } from '../i18n';
 import { MemoryPanel, type Memory, type Review } from './AgentMemory';
-import { api, ApiFault, errorText } from './api';
+import { api, ApiFault, errorText, withDeadline } from './api';
 import './agent.css';
 type Card = {
   sponsored?: boolean;
@@ -35,42 +35,45 @@ type Answer = {
   nextAt: number | null;
   asOf: number;
 };
-type Request = { nonce: string; payload: string };
+type Request = { nonce: string; payload: string; draft: string };
 async function stream(base: string, request: Request, signal: AbortSignal, progress: () => void) {
-  const res = await fetch('/v1' + base + '/agent', {
-    method: 'POST',
-    credentials: 'same-origin',
-    redirect: 'error',
-    cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(32000)]),
-    headers: {
-      'content-type': 'application/json',
-      accept: 'text/event-stream',
-      'idempotency-key': request.nonce,
-    },
-    body: request.payload,
-  });
-  if (!res.ok || !res.body) throw new ApiFault(res.status);
-  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-  let pending = '';
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) throw new ApiFault(503);
-      pending += chunk.value;
-      let i;
-      while ((i = pending.indexOf('\n\n')) >= 0) {
-        const [type, data] = pending.slice(0, i).split('\n');
-        pending = pending.slice(i + 2);
-        const json = JSON.parse(data.slice(6));
-        if (type === 'event: progress') progress();
-        if (type === 'event: error') throw new ApiFault(json.status);
-        if (type === 'event: answer' && json.ok) return json.data as Answer;
+  return withDeadline(signal, 32000, async (deadline) => {
+    const res = await fetch('/v1' + base + '/agent', {
+      method: 'POST',
+      credentials: 'same-origin',
+      redirect: 'error',
+      cache: 'no-store',
+      signal: deadline,
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        'idempotency-key': request.nonce,
+      },
+      body: request.payload,
+    });
+    if (!res.ok || !res.body) throw new ApiFault(res.status);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let pending = '';
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new ApiFault(503);
+        pending += decoder.decode(chunk.value, { stream: true });
+        let i;
+        while ((i = pending.indexOf('\n\n')) >= 0) {
+          const [type, data] = pending.slice(0, i).split('\n');
+          pending = pending.slice(i + 2);
+          const json = JSON.parse(data.slice(6));
+          if (type === 'event: progress') progress();
+          if (type === 'event: error') throw new ApiFault(json.status);
+          if (type === 'event: answer' && json.ok) return json.data as Answer;
+        }
       }
+    } finally {
+      await reader.cancel();
     }
-  } finally {
-    await reader.cancel();
-  }
+  });
 }
 export default function Agent({ base, expired, j }: { j: Journey; base: string; expired: () => void }) {
   const [input, edit] = useState(''),
@@ -112,6 +115,7 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
     send({
       request: {
         nonce: crypto.randomUUID(),
+        draft: text.trim(),
         payload: JSON.stringify({
           message: text.trim(),
           consent,
@@ -184,6 +188,8 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
         set(undefined);
         inspect(undefined);
         show('');
+        const draft = work.request?.draft;
+        if (initial && draft) edit((old) => old || draft);
         update(undefined);
         if (e instanceof ApiFault && e.status === 401) expired();
         else fail(errorText(e));

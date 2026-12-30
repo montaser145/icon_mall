@@ -20,6 +20,7 @@ import { Memberships } from './SignIn';
 
 import type { Structure as Snapshot } from './directoryTypes';
 import type { Summary } from './CouponActivity';
+const Pilot = lazy(() => import('./Pilot'));
 const Register = lazy(() => import('./Register'));
 const CouponActivity = lazy(() => import('./CouponActivity'));
 const Operations = lazy(() => import('./Operations'));
@@ -315,6 +316,12 @@ export function Workspace(props: Props) {
     items.push({ k: 'ai', label: t('المساعد', 'Agent') });
   if (s.permissions.some((k) => k === 'platform' || k === 'm.offers' || k === 'campaigns'))
     items.push({ k: 'campaigns', label: t('الحملات', 'Campaigns') });
+  if (
+    s.role === 'admin' &&
+    !s.preview &&
+    (['staff', 'structure', 'subs', 'moderation', 'ai'] as const).every((p) => s.permissions.includes(p))
+  )
+    items.push({ k: 'pilot', label: t('التجربة الميدانية', 'Field pilot') });
   if (s.permissions.includes('structure')) items.push({ k: 'structure', label: t('الخريطة', 'Map') });
   if (s.memberships.length > 1) items.push({ k: 'switch', label: t('تبديل الجهة', 'Switch') });
   if (!s.preview)
@@ -409,6 +416,11 @@ export function Workspace(props: Props) {
                   />
                 </Suspense>
               )}
+              {page === 'pilot' && (
+                <Suspense fallback={<p role="status">…</p>}>
+                  <Pilot s={s} />
+                </Suspense>
+              )}
               {page === 'redeem' && (
                 <Suspense fallback={<p role="status">…</p>}>
                   <Register s={s} sync={sync} />
@@ -432,6 +444,11 @@ export function Workspace(props: Props) {
                     </Read>
                   ) : (
                     <>
+                      {items.some((i) => i.k === 'pilot') && (
+                        <a href="#admin-pilot" className="btn main">
+                          {t('فحص جاهزية التجربة', 'Check pilot readiness')}
+                        </a>
+                      )}
                       <p>{t('الصلاحيات المفعّلة لحسابك', 'Your active permissions')}</p>
                       <div className="row">
                         {s.permissions.map((p) => (

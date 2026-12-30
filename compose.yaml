@@ -1,0 +1,45 @@
+# One host, one origin. Supply a bare DNS name and a private runtime DB URL.
+# Apply migrations separately using operator credentials before startup.
+services:
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      PILOT_HOST: ${PILOT_HOST:?Set the pilot hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - tls:/data
+      - config:/config
+  api:
+    build:
+      context: .
+      target: api
+    network_mode: service:web
+    depends_on:
+      web:
+        condition: service_started
+        restart: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      APP_ORIGIN: https://${PILOT_HOST:?Set the pilot hostname}
+      ICON_PROXY: loopback-caddy
+      DATABASE_URL: ${DATABASE_URL:?Use the restricted PostgreSQL role}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Supply the auth secret}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ICON_AI_MODELS: ${ICON_AI_MODELS:-}
+      ICON_AI_CEILING_NANO: ${ICON_AI_CEILING_NANO:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  tls:
+  config:

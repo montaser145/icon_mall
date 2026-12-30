@@ -21,7 +21,14 @@ async function start() {
       console.error('Paid inference disabled. Check model rates and platform budget.');
     }
     let healthy = false;
-    const app = await buildApp(pool, config, undefined, provider, () => healthy);
+    const app = await buildApp(
+      pool,
+      config,
+      undefined,
+      provider,
+      () => healthy,
+      process.env.ICON_PROXY === 'loopback-caddy',
+    );
     const purge = async () => {
       await pool.query(
         'SELECT purge_expired_access(),purge_agent_memory(),purge_journeys(),purge_coupon_reviews()',
