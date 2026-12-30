@@ -7,7 +7,10 @@ const id = z.uuid(),
   money = z.int().min(1).max(999999999),
   reason = z.string().trim().min(1).max(300);
 const revision = z.string().regex(/^[1-9]\d{0,8}$/);
-const names = z.strictObject({ ar: z.string().trim().min(1).max(70), en: z.string().trim().min(1).max(70) });
+const names = z.strictObject({
+  ar: z.string().trim().min(1).max(70),
+  en: z.string().trim().min(1).max(70),
+});
 const features = z
   .array(z.enum(['profile', 'product', 'offer', 'coupons', 'ai', 'analytics']))
   .min(1)
@@ -25,7 +28,11 @@ const plan = z.strictObject({
 });
 const sub = z.discriminatedUnion('act', [
   z.strictObject({ id, act: z.literal('renew'), planRevision: revision }),
-  z.strictObject({ id, act: z.literal('extend'), days: z.int().min(1).max(180) }),
+  z.strictObject({
+    id,
+    act: z.literal('extend'),
+    days: z.int().min(1).max(180),
+  }),
   z.strictObject({ id, act: z.enum(['suspend', 'cancel']), reason }),
   z.strictObject({ id, act: z.literal('resume') }),
 ]);
@@ -42,7 +49,12 @@ const reverse = z.strictObject({ paymentId: id, reason });
 const voidDoc = z.strictObject({ id, reason });
 const commands = {
   'admin/plan': plan,
-  'admin/subscribe': z.strictObject({ storeId: id, planId: id, planRevision: revision, trial: z.boolean() }),
+  'admin/subscribe': z.strictObject({
+    storeId: id,
+    planId: id,
+    planRevision: revision,
+    trial: z.boolean(),
+  }),
   'admin/sub': sub,
   'admin/invoice': z.strictObject({
     storeId: id,
@@ -54,7 +66,11 @@ const commands = {
   'admin/pay': pay,
   'admin/reverse': reverse,
   'admin/voidInvoice': voidDoc,
-  'platform/contract': z.strictObject({ mallId: id, annualMinor: money, trialEnabled: z.boolean() }),
+  'platform/contract': z.strictObject({
+    mallId: id,
+    annualMinor: money,
+    trialEnabled: z.boolean(),
+  }),
   'platform/renew': z.strictObject({ mallId: id }),
   'platform/pay': z.strictObject({ mallId: id, data: pay }),
   'platform/reverse': z.strictObject({ mallId: id, data: reverse }),
@@ -133,7 +149,7 @@ export async function billingView(tx: Tx, a: Actor, input: unknown) {
           await tx.execute(sql`select g.id,g.plan_id as "planId",g.plan_name as name,g.features,g.trial,g.state,g.reason,g.revision::text,
  floor(extract(epoch from g.starts_at)*1000)::float8 as start,floor(extract(epoch from g.ends_at)*1000)::float8 as "end",
  g.state='active' and g.starts_at<=now() and now()<g.ends_at as effective,
- exists(select from catalog_grant n where n.mall_id=g.mall_id and n.previous_id=g.id) as renewed
+ exists(select from catalog_grant n where n.mall_id=g.mall_id and n.previous_id=g.id and n.state<>'cancelled') as renewed
  from catalog_grant g where g.mall_id=${mall.id} and g.store_id=${storeId} order by g.ends_at desc,g.id`)
         ).rows
       : [];
@@ -142,7 +158,7 @@ export async function billingView(tx: Tx, a: Actor, input: unknown) {
     ? (
         await tx.execute<{
           number: string;
-        }>(sql`select i.id,i.number::text,i.term_id as "termId",i.currency,i.description,i.amount_minor as "amountMinor",i.revision::text,
+        }>(sql`select i.id,i.number::text,i.issuer,i.party,i.term_id as "termId",i.currency,i.description,i.amount_minor as "amountMinor",i.revision::text,
  i.void_reason as "voidReason",floor(extract(epoch from i.due)*1000)::float8 as due,
  floor(extract(epoch from i.issued)*1000)::float8 as issued, r.paid::integer as "paidMinor",r.receipts
  from billing_invoice i cross join lateral (select coalesce(sum(p.amount_minor),0) as paid,
@@ -155,7 +171,13 @@ export async function billingView(tx: Tx, a: Actor, input: unknown) {
     : [];
   const asOf = await single(tx, sql`select floor(extract(epoch from now())*1000)::float8 as ms`);
   return {
-    mall: platform ? mall : { ...mall, annualMinor: undefined },
+    mall: platform
+      ? mall
+      : {
+          ...mall,
+          annualMinor: undefined,
+          saasEnd: a.storeId ? undefined : mall.saasEnd,
+        },
     asOf: asOf.ms,
     stores,
     storeId,
@@ -182,14 +204,26 @@ async function invoice(
  values(${m.id},${store},${term ?? null},${desc},${store ? m.currency : 'USD'},${amount},
  ${due ? sql`to_timestamp(${due}/1000.0)` : sql`now()`},${a.id}) returning id,revision::text`,
   );
-  await audit(tx, a.id, m.id, 'billing.invoice', doc.id, { store, amount, term });
+  await audit(tx, a.id, m.id, 'billing.invoice', doc.id, {
+    store,
+    amount,
+    term,
+  });
   return doc;
 }
-async function storeLock(tx: Tx, m: Mall, store: string) {
+async function storeLock(tx: Tx, m: Mall, store: string, closing = false) {
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${m.id + ':' + store},0))`);
-  await single(tx, sql`select id from store where mall_id=${m.id} and id=${store} and active`);
+  await single(
+    tx,
+    sql`select id from store where mall_id=${m.id} and id=${store} and (active or ${closing})`,
+  );
 }
-type Term = Doc & { store_id: string; plan_id: string | null; state: string; expired: boolean };
+type Term = Doc & {
+  store_id: string;
+  plan_id: string | null;
+  state: string;
+  expired: boolean;
+};
 async function activate(
   tx: Tx,
   a: Actor,
@@ -201,7 +235,11 @@ async function activate(
   prior?: Term,
 ) {
   const sold = await single<
-    Doc & { name: { ar: string; en: string }; price_minor: number; trial_days: number }
+    Doc & {
+      name: { ar: string; en: string };
+      price_minor: number;
+      trial_days: number;
+    }
   >(
     tx,
     sql`select id,name,price_minor,trial_days,revision::text from store_plan
@@ -278,7 +316,11 @@ async function settle(tx: Tx, a: Actor, m: Mall, rev: string, data: Settlement) 
     requireAccess(data.currency === doc.currency, 422);
     requireAccess(data.amountMinor <= doc.amount_minor - paid, 409);
   }
-  const posting = await single<{ paymentId: string; receiptId: string; number: string }>(
+  const posting = await single<{
+    paymentId: string;
+    receiptId: string;
+    number: string;
+  }>(
     tx,
     sql`insert into billing_posting(mall_id,invoice_id,amount_minor,method,reference,reverses,reason,actor,actor_name)
  values(${m.id},${doc.id},${'amountMinor' in data ? data.amountMinor : -original!.amount_minor},${'method' in data ? data.method : original!.method},
@@ -333,7 +375,8 @@ async function execute(tx: Tx, a: Actor, m: Mall, op: Op, input: unknown, rev: s
         tx,
         sql`select store_id from catalog_grant where mall_id=${m.id} and id=${b.id}`,
       );
-      await storeLock(tx, m, target.store_id);
+      // The subscription of a store that was switched off can still be stopped.
+      await storeLock(tx, m, target.store_id, b.act === 'cancel' || b.act === 'suspend');
       const current = await single<Term>(
         tx,
         sql`select store_id,id,plan_id,state,revision::text,ends_at<=now() as expired from catalog_grant
@@ -359,16 +402,23 @@ async function execute(tx: Tx, a: Actor, m: Mall, op: Op, input: unknown, rev: s
       }
       requireAccess(!current.expired, 409);
       let change: SQL;
+      // A queued renewal follows its term. Otherwise a suspended or cancelled store returns by itself on that date.
+      let queued: SQL | undefined;
       if (b.act === 'extend') {
         requireAccess(current.state === 'active', 409);
         change = sql`ends_at=((ends_at at time zone ${m.timezone})+make_interval(days=>${b.days})) at time zone ${m.timezone}`;
       } else if (b.act === 'resume') {
         requireAccess(current.state === 'suspended', 409);
         change = sql`state='active',reason=null`;
+        queued = sql`state='suspended' and reason=(select reason from catalog_grant where mall_id=${m.id} and id=${b.id})`;
       } else {
         requireAccess(b.act === 'cancel' || current.state === 'active', 409);
         change = sql`state=${b.act === 'suspend' ? 'suspended' : 'cancelled'},reason=${b.reason}`;
+        queued = b.act === 'suspend' ? sql`state='active'` : sql`state<>'cancelled'`;
       }
+      if (queued)
+        await tx.execute(sql`update catalog_grant set ${change},revision=revision+1 where mall_id=${m.id} and store_id=${current.store_id}
+ and ${queued} and starts_at>=(select ends_at from catalog_grant where mall_id=${m.id} and id=${b.id})`);
       return single<Doc>(
         tx,
         sql`update catalog_grant set ${change},revision=revision+1 where mall_id=${m.id} and id=${b.id} returning id,revision::text`,

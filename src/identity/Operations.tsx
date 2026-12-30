@@ -19,12 +19,21 @@ type Case = {
   escalation?: string;
   replies?: { origin: string; revision: number; text: string; at: number }[];
 };
-type Notice = { id: string; at: number; read: boolean; event: string; perm: string; ticket?: string };
+type Notice = {
+  id: string;
+  at: number;
+  read: boolean;
+  event: string;
+  perm: string;
+  n: number;
+  ticket?: string;
+};
 type Audit = {
   id: string;
   at: number;
   role: string;
   actor?: string;
+  who?: string;
   reference?: string;
   action: string;
   change: Record<string, string | number | boolean>;
@@ -71,6 +80,8 @@ function title(key: string) {
     void: t('إلغاء فاتورة', 'Invoice voided'),
     'subscription.active': t('تحديث اشتراك فعّال', 'Active subscription updated'),
     'subscription.suspended': t('تعليق الاشتراك', 'Subscription suspended'),
+    'subscription.ending': t('الاشتراك ينتهي خلال أسبوع', 'Subscription ends within a week'),
+    system: t('النظام', 'System'),
     'subscription.cancelled': t('إلغاء الاشتراك', 'Subscription cancelled'),
     visitor: t('زائر', 'Visitor'),
     mall: t('إدارة المول', 'Mall team'),
@@ -157,7 +168,9 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
   const guest = !s,
     admin = !!s?.permissions.includes('settings'),
     platform = s?.role === 'super',
-    write = !s?.readOnly;
+    // A read-only mall can still write to the platform and read its messages.
+    write = !s?.readOnly || admin;
+  const full = !s?.readOnly;
   const href = '#' + portal + '-support';
   const params = new URLSearchParams();
   if (ticket) params.set('id', ticket);
@@ -186,7 +199,8 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
         }
       } catch (e) {
         if (ctrl.signal.aborted) return;
-        set(undefined);
+        // Keep what is on the screen, and a reply being written, when only the connection is gone.
+        if (e instanceof ApiFault && e.status < 500) set(undefined);
         fail(errorText(e));
         if (e instanceof ApiFault && (e.status === 401 || (!guest && [403, 409].includes(e.status)))) sync();
       }
@@ -201,7 +215,7 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
     };
   }, [path, version, s?.context, sync, guest]);
   async function send(op: string, body: object, revision?: number) {
-    if (busy || !write) return;
+    if (busy || (!write && op !== 'system/read')) return;
     const payload = JSON.stringify([op, body, revision]);
     if (last.current?.payload !== payload) last.current = { payload, nonce: crypto.randomUUID() };
     lock(true);
@@ -243,6 +257,7 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
   };
   const details = ticket ? (data?.items[0] as Case | undefined) : undefined;
   const respond = !!details && (platform || (admin && details.source !== 'mall'));
+  const answering = !!details && (respond || !details.done) && (full || (admin && details.source === 'mall'));
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -369,18 +384,27 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
               <p dir="auto">{r.text}</p>
             </section>
           ))}
-          {write && !guest && (respond || !details.done) && (
+          {answering && (
             <form
               className="cat-info"
-              key={details.revision}
+              key={details.id}
               onSubmit={(e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
+                const form = e.currentTarget;
                 void send(
-                  respond ? 'admin/reply' : s.storeId ? 'shop/followUp' : 'admin/followUp',
-                  { id: details.id, text: f.get('text'), done: f.has('done') },
-                  details.revision,
-                );
+                  guest
+                    ? 'followUp'
+                    : respond
+                      ? 'admin/reply'
+                      : s.storeId
+                        ? 'shop/followUp'
+                        : 'admin/followUp',
+                  guest
+                    ? { id: details.id, text: f.get('text'), revision: details.revision }
+                    : { id: details.id, text: f.get('text'), done: f.has('done') },
+                  guest ? undefined : details.revision,
+                ).then((ok) => ok && form.reset());
               }}
             >
               <label>
@@ -463,7 +487,7 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
           <strong>
             {t('غير المقروء', 'Unread')} · {data.unread}
           </strong>
-          {!!unread.length && write && (
+          {!!unread.length && (
             <button className="btn" disabled={busy} onClick={() => void mark(unread.map((n) => n.id))}>
               {t('تحديد الصفحة كمقروءة', 'Mark page read')}
             </button>
@@ -475,13 +499,15 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
           if ('event' in row)
             return (
               <article className="cat-panel" key={row.id}>
-                <strong>{title(row.event)}</strong>
+                <strong>
+                  {title(row.event)} {row.n > 1 && <bdi>×{row.n}</bdi>}
+                </strong>
                 <small>{date(row.at)}</small>
                 <div className="cat-actions">
                   <a href={link(row, portal)} className="btn">
                     {t('فتح', 'Open')}
                   </a>
-                  {!row.read && write && (
+                  {!row.read && (
                     <button disabled={busy} className="btn main" onClick={() => void mark([row.id])}>
                       {t('تحديد كمقروء', 'Mark read')}
                     </button>
@@ -494,7 +520,8 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
               <article className="cat-panel" key={row.id}>
                 <b>{title(row.action)}</b>
                 <small>
-                  {date(row.at)} · {title(row.role)} {row.actor && <bdi>#{row.actor}</bdi>}
+                  {date(row.at)} · {title(row.role)} ·{' '}
+                  {row.who ? <bdi>{row.who}</bdi> : row.actor && <bdi>#{row.actor}</bdi>}
                 </small>
                 <div className="cat-actions">
                   <code dir="ltr">{row.action}</code>

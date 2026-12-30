@@ -1,7 +1,7 @@
 import { getLang, t } from '../i18n';
 
 type Filters = {
-  minMinor?: number;
+  minMinor?: number | null;
   maxMinor: number | null;
   people: number | null;
   floor: number | null;
@@ -78,7 +78,7 @@ function topic(query: string, tool: string) {
 }
 function describe(f: Filters, currency: string) {
   return [
-    f.minMinor !== undefined &&
+    !!f.minMinor &&
       t('من ', 'From ') + '\u2066' + (f.minMinor / 100).toFixed(2) + ' ' + currency + '\u2069',
     f.maxMinor !== null &&
       t('حتى ', 'Up to ') + '\u2066' + (f.maxMinor / 100).toFixed(2) + ' ' + currency + '\u2069',

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { ROLE_PERMS, effectivePermissions } from '../../src/domain/permissions.ts';
 import type { Role, Perm } from '../../src/domain/permissions.ts';
-import { bind, type Tx } from './db.ts';
+import type pg from 'pg';
+import { bind, database, type Tx } from './db.ts';
 
 export class Fault extends Error {
   status: number;
@@ -37,7 +38,8 @@ export interface Actor {
   preview: boolean;
 }
 export type Session = { session: { id: string }; user: { id: string } };
-export async function loadContext(tx: Tx, session: Session) {
+// Lock the session row only for writes. Locking reads let one busy session hold every pooled connection.
+export async function loadContext(tx: Tx, session: Session, write = true) {
   const user = session.user.id;
   await bind(tx, 'actor', user);
   await bind(tx, 'sid', session.session.id);
@@ -58,7 +60,7 @@ export async function loadContext(tx: Tx, session: Session) {
     from principal p join "user" u on u.id=p.id join "session" s on s."userId"=p.id
     join auth_context c on c.session_id=s.id
     where p.id=${user} and p.active and s.id=${session.session.id} and s."expiresAt">now()
-    for update of c`);
+    ${write ? sql`for update of c` : sql``}`);
   requireAccess(row, 401);
   const { rows: members } = await tx.execute<
     Pick<Member, 'id' | 'role' | 'permissions' | 'mall_id' | 'store_id' | 'revision'> & {
@@ -181,6 +183,21 @@ export async function audit(
   await tx.execute(sql`insert into access_log(actor,mall_id,action,target,details)
     values(${actor},${mall},${action},${target},${JSON.stringify(details)}::jsonb)`);
 }
+// Password changed or reset: drop every other pending ticket and record it.
+export async function credentialsChanged(pool: pg.Pool, user: string, action: string) {
+  await database(pool).transaction(async (tx) => {
+    await bind(tx, 'actor', user);
+    await tx.execute(sql`delete from verification where value=${user}`);
+    await audit(tx, user, null, action, user);
+  });
+}
+// Safe to log: error class and driver code. Messages can hold personal data or credentials.
+export function reason(error: unknown) {
+  const parts: string[] = [];
+  for (let e = error, i = 0; e instanceof Error && i < 3; e = e.cause, i++)
+    parts.push(e.name + ('code' in e && typeof e.code === 'string' ? ':' + e.code : ''));
+  return parts.join(' < ') || 'Error';
+}
 export function requireStaff(a: Actor) {
   requireAccess(!a.preview && a.permissions.includes(a.storeId ? 'm.staff' : 'staff'));
 }
@@ -271,6 +288,7 @@ export async function changeAccess(
     await audit(tx, a.id, a.mallId, 'access', input.id, {
       active: input.active,
       permissions: grants,
+      before: { active: target.active, permissions: effectivePermissions(target.role, target.permissions) },
       revision,
     });
     return result.rows[0];

@@ -117,7 +117,6 @@ function Controls({
       {i.kind === 'product' && (
         <button
           className="btn"
-          disabled={!!i.inventory?.held}
           onClick={() => send('shop/stock', { id: i.id, stock: i.stock === 'in' ? 'out' : 'in' }, i)}
         >
           {i.stock === 'in' ? t('تسجيل النفاد', 'Mark sold out') : t('إعادة للمخزون', 'Restock')}
@@ -340,6 +339,14 @@ export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<
                   {i.approved && i.pub !== 'active' && <span>{caption(i.pub)}</span>}
                   {i.approved?.end && i.approved.end <= page.asOf && (
                     <span>{t('انتهت مدة العرض', 'Offer expired')}</span>
+                  )}
+                  {i.priceChanged && (
+                    <b>
+                      {t(
+                        'مخفي عن الزوار: تغيّر سعر المنتج. عدّل العرض وأعد إرساله.',
+                        'Hidden from visitors: the product price changed. Edit and resubmit this offer.',
+                      )}
+                    </b>
                   )}
                   {i.approved?.start && i.approved.start > page.asOf && (
                     <span>{t('مجدول', 'Scheduled')}</span>

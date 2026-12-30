@@ -225,6 +225,7 @@ export default function Structure({
               {data.stores.map((x) => (
                 <option value={x.id} key={x.id}>
                   {x.name}
+                  {!x.active && t(' · موقوف', ' · suspended')}
                 </option>
               ))}
             </select>
@@ -257,6 +258,20 @@ export default function Structure({
                     {other ? t('تأكيد التبديل', 'Confirm swap') : t('تأكيد النقل', 'Confirm move')}
                   </button>
                 </>
+              )}
+              {s.permissions.includes('stores') && (
+                <details key={'vacate' + store}>
+                  <summary>{t('المحل غادر المول؟', 'Store left the mall?')}</summary>
+                  <p>
+                    {t(
+                      'يختفي المحل من الدليل وتصبح وحدته متاحة لمحل آخر. يمكنك إضافته من جديد لاحقًا.',
+                      'Removes the store from the directory and frees its unit. You can list it again later.',
+                    )}
+                  </p>
+                  <button className="btn" onClick={() => send({ kind: 'vacate', storeId: store })}>
+                    {t('إخلاء الوحدة', 'Free the unit')}
+                  </button>
+                </details>
               )}
             </>
           )}

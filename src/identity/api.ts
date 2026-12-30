@@ -134,7 +134,11 @@ export async function api<T>(
       cache: 'no-store',
       redirect: 'error',
     });
-    if (!res.ok) throw new ApiFault(res.status);
+    if (!res.ok) {
+      // A read refused for an outdated session asks for the current one now, not at the next 30 second check.
+      if (res.status === 409 && opts.context && !opts.body) window.dispatchEvent(new Event('icon:stale'));
+      throw new ApiFault(res.status);
+    }
     const payload = await res.json();
     if (!payload?.ok || !payload.data) throw new ApiFault(503);
     return payload.data;

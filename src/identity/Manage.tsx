@@ -24,6 +24,7 @@ type View = {
   pending?: Pending[];
   configured?: boolean;
   units?: (Unit & { id: string })[];
+  placed?: boolean;
   hours?: Hours;
   closedUntil?: number;
   status?: string;
@@ -207,6 +208,13 @@ function Merchant({ v, send }: { v: View; send: Run }) {
           <button className="btn" onClick={() => send({ op: 'cancel', revision })}>
             {t('سحب الطلب', 'Withdraw request')}
           </button>
+        ) : v.placed === false ? (
+          <p>
+            {t(
+              'محلك بلا وحدة بعد. إدارة المول تحدد أول وحدة من الهيكل والدليل.',
+              'Your store has no unit yet. Mall management assigns the first one.',
+            )}
+          </p>
         ) : !v.units?.length ? (
           <p>{t('لا توجد وحدة متاحة للنقل.', 'No available units.')}</p>
         ) : (

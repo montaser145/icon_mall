@@ -1,4 +1,4 @@
-import { catalogTimeFields, type CatalogTime } from './catalog.ts';
+import { catalogClock, wake } from './catalog.ts';
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -7,7 +7,10 @@ import { type Actor, requireAccess, once, audit } from './access.ts';
 
 const id = z.uuid();
 export const slug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/);
-const name = z.strictObject({ ar: z.string().trim().min(1).max(100), en: z.string().trim().min(1).max(100) });
+const name = z.strictObject({
+  ar: z.string().trim().min(1).max(100),
+  en: z.string().trim().min(1).max(100),
+});
 const query = z.strictObject({
   q: z.string().trim().max(100).default(''),
   floorId: id.optional(),
@@ -28,7 +31,13 @@ export async function anchor(tx: Tx, session: string, zone?: string) {
   await bind(tx, 'visit', session);
   const {
     rows: [point],
-  } = await tx.execute<{ id: string; nodeId: string; floorId: string; name: object; slug: string }>(sql`
+  } = await tx.execute<{
+    id: string;
+    nodeId: string;
+    floorId: string;
+    name: object;
+    slug: string;
+  }>(sql`
   select q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug from mall_qr q
   join map_version v on (v.mall_id,v.id)=(q.mall_id,q.map_id) and v.published_at is not null
   join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
@@ -45,11 +54,52 @@ export async function anchor(tx: Tx, session: string, zone?: string) {
 export async function edition(tx: Tx) {
   const {
     rows: [map],
-  } = await tx.execute<{ id: string; revision: number; asset: string }>(
-    sql`select id,revision,asset from map_version where published_at is not null`,
+  } = await tx.execute<{ id: string; revision: number; asset: string; generation: string }>(
+    sql`select id,revision,asset,public_generation as generation from map_version where published_at is not null`,
   );
   requireAccess(map, 404);
   return map;
+}
+// Public mall data is the same for every visitor. Share it instead of joining it per request. The caller has already
+// read this map edition under row security. The database gives the edition a new, random generation in the same
+// transaction as any change to a store, unit, floor or path, so a key never outlives what it describes and never
+// belongs to two malls. Catalog hints have no generation and live for five seconds.
+const LONG = 600000;
+const shelf = new Map<string, { until: number; value: Promise<unknown> }>();
+// Subscriptions decide which stores have a catalog link. Call once such a change is committed.
+export function forgetPublished() {
+  for (const k of shelf.keys()) if (/^(published|boundary):/.test(k)) shelf.delete(k);
+}
+// Visitors asking the same question at the same moment get one query. Nothing is kept once it is answered,
+// so a hold or a sold-out product is never delayed.
+const flying = new Map<string, Promise<unknown>>();
+export function together<T>(key: string, load: () => Promise<T>): Promise<T> {
+  const held = flying.get(key);
+  if (held) return held as Promise<T>;
+  const value = load().finally(() => flying.delete(key));
+  flying.set(key, value);
+  return value;
+}
+export function shared<T>(
+  key: string,
+  load: () => Promise<T>,
+  ends?: (value: T) => number,
+  life = 5000,
+): Promise<T> {
+  const now = Date.now();
+  const held = shelf.get(key);
+  if (held && held.until > now) return held.value as Promise<T>;
+  for (const [k, v] of shelf) if (v.until <= now) shelf.delete(k);
+  const value = load();
+  const entry = { until: now + life, value };
+  shelf.set(key, entry);
+  // Oldest first. A few hundred malls at a time are plenty.
+  if (shelf.size > 2000) shelf.delete(shelf.keys().next().value!);
+  value.then(
+    (v) => ends && (entry.until = Math.min(entry.until, ends(v))),
+    () => shelf.get(key) === entry && shelf.delete(key),
+  );
+  return value;
 }
 type Label = { ar: string; en: string };
 type Entry = {
@@ -69,25 +119,6 @@ type Entry = {
 export async function entries(tx: Tx, map: string, admin = false) {
   return (await tx.execute<Entry>(sql`select * from directory_entries(${map},${admin})`)).rows;
 }
-type LastPosition = {
-  node: string | null;
-  id: string | null;
-  nodeId: string;
-  floorId: string;
-  name: Label;
-  slug: string;
-};
-function positionQuery(session: string, map: { id: string; revision: number }) {
-  // These callers already set the visit scope. Fetch the verified QR fallback
-  // alongside the arrival, without rebinding or reading another session.
-  return sql`select case when g.arrived_map=${map.id} and g.arrived_revision=${map.revision}
-     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
-     from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
-       and q.enabled and q.map_id=${map.id}
-     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
-       and n.active and n.kind<>'unit'
-     where g.id=${session}`;
-}
 export async function position(
   tx: Tx,
   session: string,
@@ -96,10 +127,21 @@ export async function position(
 ) {
   const {
     rows: [last],
-  } = await tx.execute<LastPosition>(positionQuery(session, map));
-  return resolvePosition(last, stores);
-}
-function resolvePosition(last: LastPosition | null, stores: Entry[]) {
+  } = await tx.execute<{
+    node: string | null;
+    id: string | null;
+    nodeId: string;
+    floorId: string;
+    name: Label;
+    slug: string;
+  }>(sql`select case when g.arrived_map=${map.id}
+     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
+     from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
+       and q.enabled and q.map_id=${map.id}
+     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
+       and n.active and n.kind<>'unit'
+     where g.id=${session}`);
+  // Any management edit raises the revision. The point stays valid while the same store is still there.
   const store = last?.node && stores.find((s) => s.nodeId === last.node && s.shapeId);
   if (store) return { nodeId: last.node!, name: store.name, floorId: store.floorId, arrival: true };
   if (!last?.nodeId) return null;
@@ -120,66 +162,43 @@ export async function meta(tx: Tx, map: string) {
       from map_node where map_id=${map} and active and kind<>'unit' order by floor_id,kind,id) n),'[]'::json) as places`);
   return info;
 }
-// Per app. Never share sessions, positions, catalog flags, unpublished stores
-// or route results. Only the repeatable-read guest paths pass this cache.
-// Share the first read per generation and evict failed reads immediately.
-type MapData = {
-  stores?: Promise<Entry[]>;
-  search?: Map<string, string>;
-  info?: ReturnType<typeof meta>;
-  graph?: ReturnType<typeof topology>;
-};
-export function mapCache() {
-  const cache = new Map<string, MapData>();
-  return async (tx: Tx) => {
-    // Always read through RLS, even on hits. Don't expose the cache key in the DTO.
-    const {
-      rows: [row],
-    } = await tx.execute<{ id: string; revision: number; asset: string; generation: string; mall: string }>(
-      sql`select id,revision,asset,mall_id as mall,public_generation as generation
-          from map_version where published_at is not null`,
-    );
-    requireAccess(row, 404);
-    const { mall, generation, ...map } = row;
-    const key = [mall, map.id, map.revision, generation].join(':');
-    const data = cache.get(key) ?? {};
-    cache.delete(key);
-    cache.set(key, data);
-    if (cache.size > 128) cache.delete(cache.keys().next().value!);
-    return { map, data };
-  };
-}
-type Cache = ReturnType<typeof mapCache>;
-export async function directory(tx: Tx, session: string, input: unknown, secret: string, cache: Cache) {
+type Edition = Awaited<ReturnType<typeof edition>>;
+export const listed = (tx: Tx, map: Edition) =>
+  shared('entries:' + map.generation, () => entries(tx, map.id), undefined, LONG);
+export const overview = (tx: Tx, map: Edition) =>
+  shared('meta:' + map.generation, () => meta(tx, map.id), undefined, LONG);
+// What a search compares with, folded once per edition instead of once per visitor and store.
+const haystack = (tx: Tx, map: Edition) =>
+  shared(
+    'search:' + map.generation,
+    async () => {
+      const categories = new Map((await overview(tx, map)).categories.map((c) => [c.id, c.name]));
+      return new Map(
+        (await listed(tx, map)).map((s) => {
+          const category = categories.get(s.categoryId ?? '');
+          return [s.id, fold([s.name.ar, s.name.en, category?.ar, category?.en].join(' '))];
+        }),
+      );
+    },
+    undefined,
+    LONG,
+  );
+export async function directory(tx: Tx, session: string, input: unknown, secret: string) {
   const opts = query.parse(input);
   const { cursor, ...filter } = opts;
-  const { map, data } = await cache(tx);
-  const info = await (data.info ??= meta(tx, map.id).catch((error) => {
-    delete data.info;
-    throw error;
-  }));
+  const current = await edition(tx);
+  // The generation is a key of ours. It is not part of the answer.
+  const map = { id: current.id, revision: current.revision, asset: current.asset };
+  const info = await overview(tx, current);
   requireAccess(!opts.floorId || info.floors.some((f) => f.id === opts.floorId), 422);
   requireAccess(!opts.categoryId || info.categories.some((c) => c.id === opts.categoryId), 422);
-  const all = await (data.stores ??= entries(tx, map.id).catch((error) => {
-    delete data.stores;
-    throw error;
-  }));
+  const all = await listed(tx, current);
   const words = fold(opts.q).split(' ').filter(Boolean);
-  if (words.length && !data.search) {
-    const categories = new Map(info.categories.map((c) => [c.id, c.name]));
-    data.search = new Map(
-      all.map((s) => {
-        const category = categories.get(s.categoryId ?? '');
-        return [s.id, fold([s.name.ar, s.name.en, category?.ar, category?.en].join(' '))];
-      }),
-    );
-  }
+  const text = words.length ? await haystack(tx, current) : undefined;
   const rows = all.filter((s) => {
     if ((opts.floorId && s.floorId !== opts.floorId) || (opts.categoryId && s.categoryId !== opts.categoryId))
       return false;
-    if (!words.length) return true;
-    const text = data.search!.get(s.id)!;
-    return words.every((w) => text.includes(w));
+    return words.every((w) => text!.get(s.id)!.includes(w));
   });
   const key = (id: string) =>
     createHmac('sha256', secret)
@@ -188,20 +207,25 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
   const start = cursor === undefined ? 0 : rows.findIndex((s) => key(s.id) === cursor) + 1;
   requireAccess(cursor === undefined || start > 0, 409);
   const page = rows.slice(start, start + opts.limit);
-  const {
-    rows: [{ published: ids, last, ...clock }],
-  } = await tx.execute<
-    CatalogTime & { published: string[]; last: LastPosition | null }
-  >(sql`select ${catalogTimeFields},
-    (select row_to_json(loc) from (${positionQuery(session, map)}) loc) as last,
-    array(select distinct store_id from visitor_catalog()) as published
-    from mall where id=scope_id('mall')`);
-  const published = new Set(ids);
+  const { asOf, soonest } = await catalogClock(tx, current.generation);
+  // A hint for a link only. The catalog itself is always read live.
+  const published = await shared(
+    'published:' + current.generation,
+    async () =>
+      new Set(
+        (await tx.execute(sql`select distinct store_id from shelf_catalog()`)).rows.map((r) => r.store_id),
+      ),
+    () => soonest,
+  );
   return {
-    ...clock,
+    asOf,
+    nextAt: wake(soonest, asOf),
     revision: String(map.revision),
     ...info,
-    directory: page.map((row) => ({ ...row, hasCatalog: published.has(row.id) })),
+    directory: page.map((row) => ({
+      ...row,
+      hasCatalog: published.has(row.id),
+    })),
     total: rows.length,
     nextCursor: start + page.length < rows.length ? key(page.at(-1)!.id) : undefined,
     map: {
@@ -218,14 +242,14 @@ export async function directory(tx: Tx, session: string, input: unknown, secret:
           accuracy,
         })),
     },
-    location: resolvePosition(last, all),
+    location: await position(tx, session, map, all),
   };
 }
 
 type XY = [number, number];
-type Edge = { a: string; b: string; length: number; accessible: boolean; reverse?: boolean };
+type Edge = { a: string; b: string; length: number; accessible: boolean; flipped?: boolean };
 type Node = { id: string; floor: string; kind: string; x: number; y: number };
-async function topology(tx: Tx, map: { id: string }) {
+async function topology(tx: Tx, map: Edition) {
   const nodes = (
     await tx.execute<Node>(
       sql`select n.id,n.kind,n.floor_id as floor,n.x,n.y from map_node n
@@ -243,20 +267,16 @@ async function topology(tx: Tx, map: { id: string }) {
   for (const e of edges) {
     if (!visible.has(e.a) || !visible.has(e.b)) continue;
     adj.get(e.a)!.push(e);
-    adj.get(e.b)!.push({ ...e, a: e.b, b: e.a, reverse: true });
+    adj.get(e.b)!.push({ ...e, a: e.b, b: e.a, flipped: true });
   }
   return { visible, adj };
 }
 export async function distances(
   tx: Tx,
-  map: { id: string },
+  map: Edition,
   opts: { from: string; to?: string; mode: 'any' | 'lift' },
-  data: MapData = {},
 ) {
-  const { visible, adj } = await (data.graph ??= topology(tx, map).catch((error) => {
-    delete data.graph;
-    throw error;
-  }));
+  const { visible, adj } = await shared('graph:' + map.generation, () => topology(tx, map), undefined, LONG);
   requireAccess(visible.has(opts.from) && (!opts.to || visible.has(opts.to)), 404);
   const prev = new Map<string, Edge>(),
     dist = new Map([[opts.from, 0]]),
@@ -277,7 +297,7 @@ export async function distances(
   }
   return { dist, prev, nextNode: visible };
 }
-export async function route(tx: Tx, input: unknown, cache?: Cache) {
+export async function route(tx: Tx, input: unknown) {
   const opts = z
     .strictObject({
       from: id,
@@ -287,9 +307,9 @@ export async function route(tx: Tx, input: unknown, cache?: Cache) {
       mode: z.enum(['any', 'lift']).default('any'),
     })
     .parse(input);
-  const { map, data } = cache ? await cache(tx) : { map: await edition(tx), data: undefined };
+  const map = await edition(tx);
   requireAccess(map.id === opts.version && opts.revision === map.revision, 409);
-  const { dist, prev, nextNode: visible } = await distances(tx, map, opts, data);
+  const { dist, prev, nextNode: visible } = await distances(tx, map, opts);
   requireAccess(dist.has(opts.to), 404);
   const path: Edge[] = [];
   for (let cur = opts.to; cur !== opts.from;) {
@@ -297,31 +317,29 @@ export async function route(tx: Tx, input: unknown, cache?: Cache) {
     path.unshift(e);
     cur = e.a;
   }
-  // Transfer geometry only for the selected path, in traversal order. Keep
-  // the original edge orientation for the composite index lookup.
-  const geometry = path.length
-    ? (
-        await tx.execute<{ points: XY[] }>(sql`
-    select e.points from jsonb_to_recordset(${JSON.stringify(
-      path.map((e, i) => ({
-        i,
-        a: e.reverse ? e.b : e.a,
-        b: e.reverse ? e.a : e.b,
-      })),
-    )}::jsonb) as p(i int,a uuid,b uuid)
-    join map_edge e on e.map_id=${map.id} and e.a=p.a and e.b=p.b order by p.i`)
-      ).rows
-    : [];
-  requireAccess(geometry.length === path.length, 409);
-  const leg = (n: Node) => ({ floorId: n.floor, points: [[n.x, n.y] as XY], transfer: '' });
+  // Load drawn lines for the chosen path only, not for every pair of units in the mall. The lateral lookup keeps the
+  // database from reading all edges when it guesses that the path is long.
+  const keys = path.map((e) => (e.flipped ? { a: e.b, b: e.a } : { a: e.a, b: e.b }));
+  const lines = new Map(
+    (
+      await tx.execute<{ a: string; b: string; points: XY[] }>(
+        sql`select k.a,k.b,e.points from jsonb_to_recordset(${JSON.stringify(keys)}::jsonb) k(a uuid,b uuid)
+          cross join lateral (select points from map_edge where map_id=${map.id} and a=k.a and b=k.b limit 1) e`,
+      )
+    ).rows.map((x) => [x.a + x.b, x.points]),
+  );
+  const drawn = (e: Edge) => (e.flipped ? [...lines.get(e.b + e.a)!].reverse() : lines.get(e.a + e.b)!);
+  const leg = (n: Node) => ({
+    floorId: n.floor,
+    points: [[n.x, n.y] as XY],
+    transfer: '',
+  });
   const legs = [leg(visible.get(opts.from)!)];
-  for (const [i, e] of path.entries()) {
+  for (const e of path) {
     const next = visible.get(e.b)!;
     const last = legs.at(-1)!;
-    if (next.floor === last.floorId) {
-      const points = geometry[i].points;
-      last.points.push(...(e.reverse ? points.reverse() : points).slice(1));
-    } else {
+    if (next.floor === last.floorId) last.points.push(...drawn(e).slice(1));
+    else {
       last.transfer = next.kind;
       legs.push(leg(next));
     }
@@ -346,7 +364,11 @@ export async function structure(tx: Tx, a: Actor) {
       sql`select id,slug,enabled,node_id as "nodeId" from mall_qr where map_id=${map.id} order by slug`,
     )
   ).rows;
-  const stores = (await tx.execute(sql`select id,name from store where active order by name,id`)).rows;
+  const stores = (
+    await tx.execute(
+      sql`select id,name,active from store s where active or exists(select from occupancy o where o.store_id=s.id and o.ended_at is null) order by name,id`,
+    )
+  ).rows;
   const landmarks = (
     await tx.execute(
       sql`select id,kind,name,active,floor_id as "floorId" from map_node where map_id=${map.id} and kind in ('entrance','facility') order by floor_id,id`,
@@ -365,9 +387,17 @@ const command = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('placeEdit'), id, name, active: z.boolean() }),
   z.strictObject({ kind: z.literal('qr'), nodeId: id, slug }),
   z.strictObject({ kind: z.literal('toggle'), id, enabled: z.boolean() }),
-  z.strictObject({ kind: z.literal('floor'), level: z.number().int().min(-10).max(200), name }),
+  z.strictObject({
+    kind: z.literal('floor'),
+    level: z.number().int().min(-10).max(200),
+    name,
+  }),
   z.strictObject({ kind: z.literal('rename'), id, name }),
-  z.strictObject({ kind: z.literal('unit'), floorId: id, number: z.number().int().min(1).max(99999) }),
+  z.strictObject({
+    kind: z.literal('unit'),
+    floorId: id,
+    number: z.number().int().min(1).max(99999),
+  }),
   z.strictObject({ kind: z.literal('category'), name }),
   z.strictObject({
     kind: z.literal('listing'),
@@ -378,13 +408,19 @@ const command = z.discriminatedUnion('kind', [
     listed: z.boolean(),
     way: z.strictObject({ ar: z.string().max(200), en: z.string().max(200) }),
   }),
-  z.strictObject({ kind: z.literal('move'), storeId: id, unitId: id, swapWith: id.optional() }),
+  z.strictObject({ kind: z.literal('vacate'), storeId: id }),
+  z.strictObject({
+    kind: z.literal('move'),
+    storeId: id,
+    unitId: id,
+    swapWith: id.optional(),
+  }),
 ]);
 export async function editStructure(tx: Tx, a: Actor, key: string, revision: string, body: unknown) {
   manager(a);
   requireAccess(!a.readOnly);
   const input = command.parse(body);
-  if (input.kind === 'listing') requireAccess(a.permissions.includes('stores'));
+  if (input.kind === 'listing' || input.kind === 'vacate') requireAccess(a.permissions.includes('stores'));
   if (input.kind === 'category') requireAccess(a.permissions.includes('categories'));
   const mall = a.mallId;
   return once(tx, a, key, 'structure', [revision, input], async () => {
@@ -462,6 +498,15 @@ export async function editStructure(tx: Tx, a: Actor, key: string, revision: str
           sql`insert into directory_category(mall_id,name) values(${mall},${data(input.name)}) returning id`,
         );
         break;
+      // A store left. Free its unit for the next tenant and keep the history.
+      case 'vacate':
+        target = await changed(
+          sql`update occupancy set ended_at=clock_timestamp() where store_id=${input.storeId} and ended_at is null returning store_id as id`,
+        );
+        await tx.execute(
+          sql`update listing set listed=false,way='{"ar":"","en":""}' where store_id=${target}`,
+        );
+        break;
       case 'listing':
       case 'move': {
         target = input.storeId;
@@ -504,7 +549,10 @@ export async function editStructure(tx: Tx, a: Actor, key: string, revision: str
         break;
       }
     }
-    await audit(tx, a.id, mall, 'structure.' + input.kind, target, { revision, input });
+    await audit(tx, a.id, mall, 'structure.' + input.kind, target, {
+      revision,
+      input,
+    });
     return { id: target, revision: String(map.revision) };
   });
 }

@@ -23,3 +23,11 @@ COPY src/domain/permissions.ts /app/src/domain/
 COPY src/ui/tour/paths.ts src/ui/tour/outlines.ts src/ui/tour/tenants.ts /app/src/ui/tour/
 USER node
 CMD ["node","src/main.ts"]
+
+# Operator commands. pg_dump must be at least as new as the database server.
+FROM postgres:18-bookworm AS tools
+COPY --from=api /usr/local/bin/node /usr/local/bin/node
+COPY --from=api /app /app
+WORKDIR /app/server
+ENTRYPOINT []
+CMD ["node","--version"]
