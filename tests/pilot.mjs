@@ -124,12 +124,20 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
         type: 'price',
         value: 600,
         qty: 10,
-        perVisitor: 1,
+        perVisitor: 4,
         terms: 'one',
       },
     ],
   );
 
+  const product = { name: { ar: 'بيتزا', en: 'Pizza' }, priceMinor: 1000, serves: 1 };
+  await owner.query(
+    `with linked as (insert into catalog_item(mall_id,store_id,kind,state,candidate,approved,units)
+  select mall_id,store_id,'product','approved',$1,$1,6 from catalog_grant returning id,store_id)
+  update catalog_item i set candidate=candidate||jsonb_build_object('productId',l.id),approved=approved||jsonb_build_object('productId',l.id)
+  from linked l where i.store_id=l.store_id and i.kind='offer'`,
+    [product],
+  );
   execFileSync('pg_dump', ['-Fc', '-f', archive, db], { env: pgEnv });
   const startTime = performance.now();
   execFileSync('pg_restore', ['--exit-on-error', '-d', db + 'r', archive], { env: pgEnv });
@@ -193,12 +201,25 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
     });
     return p;
   };
+  const entry = env.APP_ORIGIN + '/?mall=' + id + '&zone=floor-1-gate-a#v-agent';
+  const offline = await page();
+  await offline.route('**/assets/Agent-*.js', (r) => r.abort('internetdisconnected'));
+  await offline.goto(entry);
+  await offline.locator('[data-retry-module]').waitFor();
+  await offline.unroute('**/assets/Agent-*.js');
+  await offline.locator('[data-retry-module]').tap();
+  await offline.locator('.ag-welcome').waitFor();
+  await offline.close();
   const p = await page();
+  await p.addInitScript(() => {
+    const original = Date.now;
+    Date.now = () => original() + 3600000;
+  });
   for (const path of ['live', 'ready']) {
     const health = await p.request.get(env.APP_ORIGIN + '/health/' + path, { timeout: 5000 });
     assert.equal(health.status(), 200);
   }
-  const res = await p.goto(env.APP_ORIGIN + '/?mall=' + id + '&zone=floor-1-gate-a#v-agent');
+  const res = await p.goto(entry);
   assert.ok(res.headers()['content-security-policy']);
   await p.locator('.ag-welcome').waitFor();
   const cookies = (await p.context().cookies()).filter((x) => x.name.startsWith('icon_'));
@@ -207,8 +228,12 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await p.locator('.agent-live form button').tap();
   await p.locator('.ag-result').waitFor();
   assert.match(await p.locator('.ag-result').innerText(), /6\.00 ILS/);
-  await p.locator('nav a[href="#v-catalog"]').tap();
+  await p.locator('.agent-live input.inp').fill('عروض بيتزا لشخصين');
+  await p.locator('.agent-live form button').tap();
+  await p.locator('.ag-result').getByText('12.00 ILS', { exact: true }).first().waitFor();
   await p.locator('.cp-claim').first().tap();
+  await p.locator('.cp-details').getByText('12.00 ILS', { exact: true }).waitFor();
+  await p.locator('.cp-details').getByText('2 × 6.00 ILS', { exact: true }).waitFor();
   await p.locator('.cp-confirm').tap();
   const qr = await p.locator('.cp-qr').screenshot();
   const {
@@ -235,12 +260,22 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   const scan = () =>
     till.locator('input[type=file]').setInputFiles({ name: 'wallet.png', mimeType: 'image/png', buffer: qr });
   await scan();
+  await till.locator('.cp-details').getByText('12.00 ILS', { exact: true }).waitFor();
+  await till.locator('.cp-details').getByText('2 × 6.00 ILS', { exact: true }).waitFor();
   await till.locator('.cp-redeem').tap();
   await till.locator('[data-result=valid]').waitFor();
   await till.locator('.cp-reset').tap();
   await scan();
   await till.locator('[data-result=used]').waitFor();
   assert.equal(await till.locator('.cp-redeem').count(), 0);
+  assert.equal(
+    (
+      await restored.query("select units from catalog_item where kind='product' and store_id=$1", [
+        coupon.store_id,
+      ])
+    ).rows[0].units,
+    4,
+  );
   await p.reload();
   await p.locator('[data-state=used]').waitFor();
   assert.equal(await p.locator('.cp-qr').count(), 0);
@@ -262,7 +297,7 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   assert.equal(await a.locator('.pilot-stores [data-pass=true]').count(), 5);
   await a.locator('.pilot input[type=checkbox]').check();
   assert.equal(await a.locator('.pilot-stores li').count(), 0);
-  await restored.query("update catalog_item set stock='out'");
+  await restored.query("update catalog_item set stock='out', units=case when kind='product' then 0 end");
   await a.locator('.pilot-head button').tap();
   await a.locator('.pilot-stores p').first().waitFor();
   assert.equal(await a.locator('.pilot-stores p').count(), 5);

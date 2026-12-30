@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, type ReactNode, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiFault, errorText, type Identity, type Guest } from './api';
 import { getLang, setLangValue, t } from '../i18n';
@@ -24,10 +24,11 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
   const mall = new URLSearchParams(location.search).get('mall') ?? '';
   const valid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(mall);
   const url = '/visitor/' + mall + '/session';
-  const [visit, set] = useState<Guest>();
+  const [visit, set] = useState<Guest & { deadline: number }>();
   const [error, fail] = useState('');
   const [busy, wait] = useState(valid);
   const [attempt, retry] = useState(0);
+  const [scanKey] = useState(() => (zone === null ? undefined : crypto.randomUUID()));
   const [retryable, canRetry] = useState(false);
   const [ended, end] = useState(false);
   useEffect(() => {
@@ -39,7 +40,11 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
     void loadDirectory().catch(() => undefined);
     if (/^v-(agent|chat)(\?|$)/.test(route())) void import('./Agent').catch(() => undefined);
     const controller = new AbortController();
-    api<Guest>(url, { signal: controller.signal, ...(zone === null ? {} : { body: { zone } }) })
+    const started = performance.now();
+    api<Guest>(url, {
+      signal: controller.signal,
+      ...(zone === null ? {} : { body: { zone }, nonce: scanKey }),
+    })
       .then((data) => {
         if (controller.signal.aborted) return;
         if (zone !== null) {
@@ -47,7 +52,7 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
           clean.searchParams.delete('zone');
           history.replaceState(history.state, '', clean);
         }
-        set(data);
+        set({ ...data, deadline: started + data.expiresAt - data.asOf });
       })
       .catch((e) => {
         if (controller.signal.aborted || e.status === 401) return;
@@ -62,7 +67,7 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
         if (!controller.signal.aborted) wait(false);
       });
     return () => controller.abort();
-  }, [url, valid, zone, attempt]);
+  }, [url, valid, zone, attempt, scanKey]);
   useEffect(() => {
     if (!visit) return;
     const timer = setTimeout(
@@ -70,7 +75,7 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
         set(undefined);
         end(true);
       },
-      Math.max(0, visit.expiresAt - Date.now()),
+      Math.max(0, visit.deadline - performance.now()),
     );
     return () => clearTimeout(timer);
   }, [visit]);
@@ -83,7 +88,9 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
         set(undefined);
         end(true);
       } else {
-        set(await api<Guest>(url, { body: {} }));
+        const started = performance.now();
+        const data = await api<Guest>(url, { body: {} });
+        set({ ...data, deadline: started + data.expiresAt - data.asOf });
         end(false);
       }
     } catch (e) {
@@ -316,4 +323,31 @@ function App() {
     </Suspense>
   );
 }
-createRoot(document.getElementById('root')!).render(<App />);
+// A failed lazy import stays rejected until the document is reloaded.
+class ScreenBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="cp-shell" dir={getLang() === 'ar' ? 'rtl' : 'ltr'}>
+        <p role="alert">
+          {t(
+            'تعذّر عرض الصفحة. تأكّد من الاتصال وحاول مرة ثانية.',
+            'Could not display this screen. Check your connection and try again.',
+          )}
+        </p>
+        <button type="button" className="geo-chip" data-retry-module onClick={() => location.reload()}>
+          {t('إعادة المحاولة', 'Retry')}
+        </button>
+      </main>
+    );
+  }
+}
+createRoot(document.getElementById('root')!).render(
+  <ScreenBoundary>
+    <App />
+  </ScreenBoundary>,
+);

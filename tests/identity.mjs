@@ -333,12 +333,18 @@ try {
     Object.defineProperty(window, 'TextDecoderStream', { value: undefined });
   });
   const sessionPattern = '**/v1/visitor/*/session';
+  const scans = [];
+  interrupted.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/session')) scans.push(r.headers()['idempotency-key']);
+  });
   await interrupted.route(sessionPattern, (r) => r.abort('internetdisconnected'));
   await interrupted.goto(scan);
   await interrupted.getByRole('alert').waitFor();
   await interrupted.unroute(sessionPattern);
   await interrupted.locator('[data-retry-entry]').tap();
   await interrupted.locator('.geo-here').filter({ hasText: 'الأرضي' }).waitFor();
+  assert.equal(scans.length, 2);
+  assert.ok(scans[0] && scans[0] === scans[1]);
   assert.ok(!new URL(interrupted.url()).searchParams.has('zone'));
   await interrupted.locator('nav a[href="#v-agent"]').tap();
   await interrupted.locator('.ag-welcome').waitFor();

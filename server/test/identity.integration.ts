@@ -97,7 +97,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 16);
+  assert.equal(await migrate(owner, name), 17);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -230,10 +230,14 @@ test('guest identity is scoped by mall and a revoked session cannot be replayed'
   const other = '/v1/visitor/' + b + '/session';
   const first = await c.request(url, {});
   assert.ok(first.sessionId && first.visitorId);
-  assert.deepEqual(await c.request(url, {}), first);
+  const sameVisit = (current: typeof first, expected = first) => {
+    assert.ok(current.asOf >= expected.asOf && current.asOf < expected.expiresAt);
+    assert.deepEqual(current, { ...expected, asOf: current.asOf });
+  };
+  sameVisit(await c.request(url, {}));
   await c.request(other, undefined, 401);
   await c.request('/v1/visitor/' + randomUUID() + '/session', {}, 404);
-  assert.deepEqual(await c.request(url), first);
+  sameVisit(await c.request(url));
   await c.request('/v1/session', undefined, 401);
   const original = new Map(c.jar);
   await c.request(url, undefined, 200, {}, 'DELETE');
@@ -243,7 +247,7 @@ test('guest identity is scoped by mall and a revoked session cannot be replayed'
   assert.equal(first.visitorId, second.visitorId);
   assert.notEqual(first.sessionId, second.sessionId);
   assert.notEqual((await c.request(other, {})).visitorId, first.visitorId);
-  assert.deepEqual(await c.request(url), second);
+  sameVisit(await c.request(url), second);
 });
 test('no scope leaks between concurrent requests sharing three pooled connections', async () => {
   const c = client(),
@@ -570,15 +574,34 @@ test('P15 guests sharing Wi-Fi keep independent browsing limits, sign-in stays I
   for (let i = 0; i < 8; i++) await people[i % 3].request('password', {}, 422);
   await people[2].request('password', {}, 429);
 });
+test('P16 QR replay cannot move a visitor back or rebind a key', async () => {
+  const v = client(),
+    url = guest(a) + '/session',
+    h = { 'idempotency-key': randomUUID() };
+  const first = { zone: 'floor-1-gate-a' },
+    last = { zone: 'floor-3-gate-a' };
+  const entry = await v.request(url, first, 200, h);
+  await v.request(url, last);
+  const replay = await v.request(url, first, 200, h);
+  assert.equal(replay.location.slug, last.zone);
+  await v.request(url, last, 409, h);
+  assert.equal((await v.request(url)).location.slug, last.zone);
+  assert.ok(entry.expiresAt - entry.asOf <= 1800000 && entry.expiresAt - entry.asOf > 1700000);
+});
 test('QR validation is atomic, preserves a valid session and isolates mall cookies', async () => {
   const v = client(),
     url = guest(a) + '/session';
   await v.request(guest(a) + '/directory', undefined, 401);
   const scan = await v.request(url, { zone: 'floor-1-gate-a' });
   assert.equal(scan.location.slug, 'floor-1-gate-a');
+  const unchanged = async () => {
+    const current = await v.request(url);
+    assert.ok(current.asOf >= scan.asOf);
+    assert.deepEqual(current, { ...scan, asOf: current.asOf });
+  };
   await v.request(url, { zone: 'unknown' }, 404);
   await v.request(guest(b) + '/session', { zone: 'unknown' }, 404);
-  assert.deepEqual(await v.request(url), scan);
+  await unchanged();
   await v.request(guest(b) + '/session', { zone: 'floor-0-gate-a' });
   const bData = await v.request(guest(b) + '/directory');
   assert.equal(bData.total, 0);
@@ -591,7 +614,7 @@ test('QR validation is atomic, preserves a valid session and isolates mall cooki
   assert.deepEqual(await admin.request(write, toggle, 200, headers), next);
   await admin.request(write, toggle, 409, { 'if-match': headers['if-match'] });
   await v.request(url, { zone: info.qrs[3].slug }, 404);
-  assert.deepEqual(await v.request(url), scan);
+  await unchanged();
   await v.request(url, undefined, 200, {}, 'DELETE');
   await v.request(guest(a) + '/directory', undefined, 401);
   assert.equal((await v.request(guest(b) + '/directory')).total, 0);
@@ -1365,6 +1388,38 @@ test('strict tool and rate checks, fallback pays separately, oversized input nev
     }),
   );
 });
+test('P16 model suggesting coffee cannot replace explicit unrelated shopping intent', async () => {
+  for (const message of [
+    'وين بلاقي شاحن؟',
+    'بدي عطر',
+    'محل تلفونات',
+    'بدي ساعة ذكية',
+    'بدي عصير',
+    'phone charger',
+  ]) {
+    const result = await ask(message, true);
+    assert.equal(result.mode, 'model');
+    assert.equal(result.cards.length, 0, message);
+    assert.equal(result.action, 'browse-directory');
+  }
+});
+test('P16 local conversational Arabic preserves products and price limits', async () => {
+  for (const message of ['في عندكم قهوة؟', 'كم سعر القهوة؟', 'قهوة ب٢٠ شيكل', 'عندكم قهوة؟'])
+    assert.equal((await ask(message)).cards.length, 1, message);
+  assert.equal((await ask('في عندكم قهوة ب١ شيكل؟')).cards.length, 0);
+  assert.equal((await ask('في عندكم قهوة وشاحن؟')).cards.length, 0);
+});
+test('P16 facility results respect explicit floor before distance and limit', async () => {
+  for (const message of ['وين أقرب مصعد بالطابق الخامس؟', 'وين المصعد بالطابق الخامس؟', 'lift floor 5']) {
+    const r = await ask(message);
+    assert.ok(r.cards.length);
+    assert.ok(
+      r.cards.every((c: { floor: string }) => c.floor === 'الخامس'),
+      message,
+    );
+  }
+  assert.equal((await ask('مدخل الطابق الثالث')).cards.length, 0);
+});
 test('platform, allocation, mall, day and session limits fail closed even across new chats', async () => {
   const n = generations.length;
   const blocked = async () => {
@@ -2044,6 +2099,110 @@ test('P9 two cashiers scan one issued promise after suspension, one audit and sa
   } finally {
     await owner.query("update catalog_grant set state='active' where id=$1", [termId]);
   }
+});
+async function linked16(units: number) {
+  const data = { name: { ar: 'ليمون', en: 'Lemon' }, priceMinor: 1000, serves: 1 };
+  const product = (
+    await owner.query(
+      `insert into catalog_item(mall_id,store_id,kind,state,candidate,approved,units)
+ values($1,$2,'product','approved',$3,$3,$4) returning id`,
+      [a, store, data, units],
+    )
+  ).rows[0].id;
+  const offerId = await deal9(10, 4);
+  const link = { productId: product, name: data.name };
+  await owner.query(
+    'update catalog_item set approved=approved||$2::jsonb,candidate=candidate||$2::jsonb where id=$1',
+    [offerId, link],
+  );
+  return { product, offerId };
+}
+test('P16 redemption consumes physical stock and cannot reopen the final unit', async () => {
+  const { product, offerId } = await linked16(1);
+  const w = await wallet9(),
+    other = await wallet9(),
+    ticket = await w.issue(offerId);
+  const ready = async () =>
+    (await other.c.request(guest(a) + '/catalog?storeId=' + store + '&q=Lemon')).items.length;
+  const reserved = await ready();
+  const key = { 'idempotency-key': randomUUID() };
+  for (let i = 0; i < 2; i++)
+    assert.equal((await desk9.request(pos9 + 'redeem', { code: ticket.code }, 200, key)).result, 'valid');
+  const row = (await owner.query('select units,stock from catalog_item where id=$1', [product])).rows[0];
+  assert.deepEqual(row, { units: 0, stock: 'out' });
+  assert.deepEqual(
+    (
+      await owner.query(
+        "select snapshot->'units' as units from catalog_event where item_id=$1 and action='redeem'",
+        [product],
+      )
+    ).rows,
+    [{ units: 0 }],
+  );
+  assert.equal(reserved, 0);
+  assert.equal(await ready(), 0);
+  await other.send({ op: 'claim', offerId }, 409);
+});
+test('P16 group coupon binds quantity and total, release and redeem operate in units', async () => {
+  const { product, offerId } = await linked16(4);
+  const w = await wallet9(),
+    other = await wallet9();
+  const body = { op: 'claim', offerId, quantity: 2 };
+  const k = randomUUID();
+  const rev = await w.send(body, 200, k);
+  assert.equal(rev.quote.priceMinor, 1700);
+  assert.equal(rev.quote.quantity, 2);
+  await w.send({ ...body, quantity: 1 }, 409, k);
+  await w.send({ ...body, quantity: 0 }, 422);
+  await w.send({ ...body, quantity: 5 }, 409);
+  const issued = await w.confirm(rev.proof);
+  const coupon = issued.coupons[0];
+  assert.equal(coupon.quantity, 2);
+  const check = await desk9.request(pos9 + 'check', { code: coupon.code });
+  assert.equal(check.quote.priceMinor, 1700);
+  assert.equal(check.quote.quantity, 2);
+  await other.send({ ...body, quantity: 3 }, 409);
+  const cancel = await w.send({ op: 'cancel', id: coupon.id });
+  await w.confirm(cancel.proof);
+  const reviews = await Promise.all([w, other].map((v) => v.send({ ...body, quantity: 3 })));
+  const outcomes = await Promise.allSettled([w, other].map((v, i) => v.confirm(reviews[i].proof)));
+  const success = outcomes.filter((v) => v.status === 'fulfilled');
+  assert.equal(success.length, 1);
+  assert.match(String(outcomes.find((r) => r.status === 'rejected')?.reason), /409/);
+  const live = success[0].value.coupons.find((c: { state: string }) => c.state === 'ready');
+  assert.equal((await desk9.request(pos9 + 'redeem', { code: live.code })).result, 'valid');
+  assert.equal((await owner.query('select units from catalog_item where id=$1', [product])).rows[0].units, 1);
+  await other.send(body, 409);
+  await owner.query("update catalog_item set pub='ended' where id=any($1::uuid[])", [[product, offerId]]);
+});
+test('P16 shared product holds expire in units across offers without restoring spent campaign quota', async () => {
+  const { product, offerId } = await linked16(3);
+  const second = await deal9(3, 2);
+  const link = { productId: product };
+  await owner.query(
+    'update catalog_item set approved=approved||$2::jsonb,candidate=candidate||$2::jsonb where id=$1',
+    [second, link],
+  );
+  const w = await wallet9(),
+    other = await wallet9();
+  const group = { op: 'claim', offerId: second, quantity: 2 };
+  const { proof } = await w.send(group);
+  const ticket = (await w.confirm(proof)).coupons[0];
+  await w.send({ ...group, quantity: 1 }, 409);
+  await other.send({ ...group, offerId }, 409);
+  await owner.query(
+    "update coupon set issued_at=now()-interval '2 minutes',expires_at=now()-interval '1 minute' where id=$1",
+    [ticket.id],
+  );
+  await other.send(group, 409);
+  await other.send({ ...group, quantity: 1 });
+  const available = await other.send({ ...group, offerId, quantity: 3 });
+  assert.equal(available.quote.priceMinor, 2550);
+  assert.equal(available.quote.unitPriceMinor, 850);
+  assert.equal((await owner.query('select units from catalog_item where id=$1', [product])).rows[0].units, 3);
+  await owner.query("update catalog_item set pub='ended' where id=any($1::uuid[])", [
+    [product, offerId, second],
+  ]);
 });
 test('P9 simultaneous cancellation and redemption have one terminal state, check and review retries are safe', async () => {
   const w = await wallet9(),
@@ -2903,10 +3062,11 @@ test('P13 logout and expiry clear floor anchors, maintenance preserves active vi
     y = await second.request(url, scan),
     z = await third.request(url, scan);
   const state = async (s: string) =>
-    (await owner.query('select qr_id,arrived_node from guest_session where id=$1', [s])).rows[0];
+    (await owner.query('select qr_id,arrived_node,entry_keys from guest_session where id=$1', [s])).rows[0];
   assert.ok((await state(x.sessionId)).qr_id);
   await first.request(url, undefined, 200, {}, 'DELETE');
   assert.equal((await state(x.sessionId)).qr_id, null);
+  assert.deepEqual((await state(x.sessionId)).entry_keys, {});
   await owner.query("update guest_session set expires_at=now()-interval '1 minute' where id=$1", [
     y.sessionId,
   ]);
@@ -2915,6 +3075,8 @@ test('P13 logout and expiry clear floor anchors, maintenance preserves active vi
   );
   await pool.query('select purge_expired_access()');
   assert.equal((await state(y.sessionId)).qr_id, null);
+  assert.deepEqual((await state(y.sessionId)).entry_keys, {});
+  assert.equal(Object.keys((await state(z.sessionId)).entry_keys).length, 1);
   assert.ok((await state(z.sessionId)).qr_id);
   assert.deepEqual(
     (await owner.query("select bucket from login_limit where bucket in ('old13','new13')")).rows,

@@ -6,7 +6,11 @@ import { requireAccess, type Actor } from './access.ts';
 
 const id = z.uuid();
 const command = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('claim'), offerId: id }),
+  z.strictObject({
+    op: z.literal('claim'),
+    offerId: id,
+    quantity: z.int().positive().max(1000000).default(1),
+  }),
   z.strictObject({ op: z.literal('cancel'), id }),
   z.strictObject({ op: z.literal('confirm'), proof: id }),
 ]);
@@ -54,7 +58,7 @@ export async function wallet(
     const {
       rows: [row],
     } = await tx.execute<{ r: Reply }>(
-      sql`select coupon_action(${cmd.op},${target},${key},${ticket?.hash ?? null},${ticket?.sealed ?? null}) r`,
+      sql`select coupon_action(${cmd.op},${target},${key},${ticket?.hash ?? null},${ticket?.sealed ?? null},${cmd.op === 'claim' ? cmd.quantity : 1}) r`,
     );
     action = checked(row.r);
   }

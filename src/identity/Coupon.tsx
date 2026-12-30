@@ -10,6 +10,8 @@ export type Quote = {
   currency: string;
   expiresAt: number;
   priceMinor: number;
+  quantity?: number;
+  unitPriceMinor?: number;
   timezone: string;
 };
 export type Outcome = 'valid' | 'invalid' | 'cancelled' | 'expired' | 'used';
@@ -31,6 +33,14 @@ export function PromiseDetails({ q }: { q: Quote }) {
           {(q.priceMinor / 100).toFixed(2)} {q.currency}
         </bdi>
       </div>
+      {q.quantity !== undefined && q.quantity > 1 && q.unitPriceMinor !== undefined && (
+        <span>
+          {t('الكمية × سعر الوحدة', 'Quantity × unit price')}{' '}
+          <bdi dir="ltr">
+            {q.quantity} × {(q.unitPriceMinor / 100).toFixed(2)} {q.currency}
+          </bdi>
+        </span>
+      )}
       {q.terms && <span dir="auto">{q.terms}</span>}
       <small>
         {t('ينتهي بتوقيت المول', 'Expires, mall time')}{' '}

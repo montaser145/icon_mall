@@ -41,7 +41,7 @@ export type Member = {
   revision: number;
 };
 export type Mall = { id: string; name: string; active: boolean };
-export type Guest = { visitorId: string; mallId: string; mallName: string; expiresAt: number };
+export type Guest = { visitorId: string; mallId: string; mallName: string; asOf: number; expiresAt: number };
 export class ApiFault extends Error {
   status: number;
   constructor(status: number) {

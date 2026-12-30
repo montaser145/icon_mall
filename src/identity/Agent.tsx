@@ -350,7 +350,12 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
               {c.way && <small dir="auto">{c.way}</small>}
               <div className="ag-chips">
                 {c.claimable && (
-                  <a className="geo-chip cp-claim" href={'#v-coupons/' + c.itemId}>
+                  <a
+                    className="geo-chip cp-claim"
+                    href={
+                      '#v-coupons/' + c.itemId + (c.quantity && c.quantity > 1 ? '?qty=' + c.quantity : '')
+                    }
+                  >
                     {t('خذ الكوبون', 'Claim coupon')}
                   </a>
                 )}

@@ -645,7 +645,14 @@ export default function Directory({
         </Suspense>
       ) : wallet ? (
         <Suspense fallback={loading()}>
-          <Wallet key={path} base={base} offer={id} cancel={path.startsWith('v-cancel/')} expired={expired} />
+          <Wallet
+            key={route}
+            quantity={Number(requested.get('qty') ?? 1)}
+            base={base}
+            offer={id}
+            cancel={path.startsWith('v-cancel/')}
+            expired={expired}
+          />
         </Suspense>
       ) : planning ? (
         <JourneyPage j={j} />

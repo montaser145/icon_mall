@@ -64,7 +64,7 @@ const aliases: Record<string, string> = {
 };
 const stop = new Set(
   norm(
-    'شو فيه في ايش اي وين بلاقي اقدر الاقي بدّي بدي ابحث بحث اعطيني اقترح علي اختار لنا لي نفسي من الى عن على عند مول اليوم هسا الان حاليا محلات محل متاجر متجر متوفر من فضلك فيه طابق الطابق بالطابق دور الدور floor باقل بسعر ب عروض عرض خصم خصومات تنزيلات اقل اكثر تحت بسعر شيكل شيكلين ميزانيتي ميزانيه لحد بحدود بس حدود حد اقصى مبلغ اشخاص شخص نفر ناس دليل تصفح المول قريب الاقرب اقرب ارخص احسن افضل طريق كيف اوصل دلني ممكن انصحني يكون سعر سعره اسعار find a an show the shops store stores shop where is are i can please me recommend suggest for of in at mall want any today now near nearest closest directions to offers offer deals deal discount discounts under less than up budget ils nis people person directory browse only best cheap cheapest some looking',
+    'عندكم عندكو عندك عندكن بتبيعوا بكم قديش شو فيه في ايش اي وين بلاقي اقدر الاقي بدّي بدي ابحث بحث اعطيني اقترح علي اختار لنا لي نفسي من الى عن على عند مول اليوم هسا الان حاليا محلات محل متاجر متجر متوفر من فضلك فيه طابق الطابق بالطابق دور الدور floor باقل بسعر ب عروض عرض خصم خصومات تنزيلات اقل اكثر تحت بسعر شيكل شيكلين ميزانيتي ميزانيه لحد بحدود بس حدود حد اقصى مبلغ اشخاص شخص نفر ناس دليل تصفح المول قريب الاقرب اقرب ارخص احسن افضل طريق كيف اوصل دلني ممكن انصحني يكون سعر سعره اسعار find a an show the shops store stores shop where is are i can please me recommend suggest for of in at mall want any today now near nearest closest directions to offers offer deals deal discount discounts under less than up budget ils nis people person directory browse only best cheap cheapest some looking',
   ).split(' '),
 );
 function words(s: string) {
@@ -99,7 +99,7 @@ function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options
   const near = /اقرب|قريب|closest|nearest|\bnear\b/.test(q);
   const amount =
     raw.match(
-      /(?:اقل من|أقل من|تحت|لحد|بحدود|ميزانيتي|ميزانية|ميزانيه|بسعر|under|less than|budget|up to)\s*(\d+(?:\.\d{1,2})?)/i,
+      /(?:^بـ*|\sبـ*|اقل من|أقل من|تحت|لحد|بحدود|ميزانيتي|ميزانية|ميزانيه|بسعر|under|less than|budget|up to)\s*(\d+(?:\.\d{1,2})?)/i,
     )?.[1] ?? raw.match(/(\d+(?:\.\d{1,2})?)\s*(?:شيكل|₪|ils|nis)/i)?.[1];
   const group = /(?:^| )(?:ل?شخصين|لاثنين|two (?:people|persons))($| )/.test(q)
     ? '2'
@@ -144,10 +144,10 @@ function parse(message: string, stores: Pick<Store, 'name'>[], settings: Options
     exact && !explicit
       ? exact.name.ar
       : words(
-          (exclude.length > 1 ? exclude[0] : q).replace(
-            /(?:^| )(?:ل?شخصين|لاثنين|ل?ثلاثه اشخاص|two people|three people|ل?\d+)(?= |$)/g,
-            ' ',
-          ),
+          norm(exclude.length > 1 ? exclude[0] : q)
+            .replace(/(?:^| )كم (?=سعر|حق|بتكلف)/g, ' ')
+            .replace(/(?:^| )ب(?=\d+)/g, ' ')
+            .replace(/(?:^| )(?:ل?شخصين|لاثنين|ل?ثلاثه اشخاص|two people|three people|ل?\d+)(?= |$)/g, ' '),
         )
           .filter((w) => !stop.has(w) && w !== named)
           .join(' ');
@@ -238,13 +238,23 @@ export async function answer(
     stores = await entries(tx, map.id),
     p = await policy(tx);
   const local = parse(text, stores, p.settings);
+  // Allow interpretation of open-ended requests only. A concrete product, even
+  // one missing from the alias dictionary, must still match a catalog attribute.
+  const openEnded =
+    /^(?:(?:something|drink) (?:warm|cold|hot)|(?:warm|cold|hot) drink|هديه(?: راقيه)?|(?:شي|اشي|مشروب) (?:دافي|ساخن|بارد))$/.test(
+      local.query,
+    );
+  const concrete = !!local.query && !openEnded;
   const remote = external && local.tool === 'recommend' ? external : undefined;
   // A parsed model intent may narrow a search. It never grants directory access by fallback.
   const initial = remote
     ? {
         ...remote,
         tool:
-          remote.tool === 'directory' || remote.tool === 'direct' || remote.tool === 'route'
+          (concrete && remote.tool !== 'clarify') ||
+          remote.tool === 'directory' ||
+          remote.tool === 'direct' ||
+          remote.tool === 'route'
             ? ('recommend' as const)
             : remote.tool,
         anchor: local.anchor || remote.anchor,
@@ -299,10 +309,7 @@ export async function answer(
     quantity?: number;
   };
   const literal = words(selection ? call.query : local.query);
-  const known = new Set(Object.values(aliases));
-  const terms = [
-    ...new Set([...words(call.query), ...(remote && !selection ? literal.filter((w) => known.has(w)) : [])]),
-  ];
+  const terms = [...new Set([...words(call.query), ...(remote && !selection && concrete ? literal : [])])];
   const faq =
     call.tool === 'knowledge'
       ? p.settings.faq.find((f) => norm(f.question) === norm(selection ? call.query : text))
@@ -404,6 +411,7 @@ export async function answer(
       .filter(
         (f) =>
           allowed(selection, { place: f.id }) &&
+          (call.floor === null || floors.find((floor) => floor.id === f.floorId)?.level === call.floor) &&
           Number.isFinite(distance(f.id)) &&
           (terms.length ? match(terms, ...names(f.name), f.kind) : true),
       )

@@ -72,6 +72,7 @@ export const caption = (key: string) =>
       reject: t('رفض', 'Rejected'),
       hold: t('تعليق إداري', 'On hold'),
       release: t('رفع التعليق', 'Released'),
+      redeem: t('خصم المخزون عند صرف كوبون', 'Coupon stock deduction'),
       duplicate: t('نسخ', 'Duplicated'),
       in: t('متوفر', 'In stock'),
       out: t('نفد المخزون', 'Out of stock'),

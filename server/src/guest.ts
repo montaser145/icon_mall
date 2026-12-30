@@ -6,11 +6,11 @@ import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { bindGuest, type DB } from './db.ts';
+import { bindGuest, type DB, type Tx } from './db.ts';
 import { requireAccess } from './access.ts';
 import type { Settings } from './identity.ts';
 
-type Visit = { id: string; visitorId: string; expiresAt: string };
+type Visit = { id: string; visitorId: string; expiresAt: string; asOf: string };
 const token = () => randomBytes(32).toString('hex');
 const read = (r: FastifyRequest, name: string) =>
   r.headers.cookie
@@ -100,6 +100,25 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
         const subjectToken = device ?? token();
         const subject = digest(mallId + ':' + subjectToken);
         const issued = token();
+        const locate = async (tx: Tx, id: string) => {
+          if (!create) return anchor(tx, id, undefined);
+          // Serialise scans on this visit. A delayed retry must not undo a subsequent scan.
+          const key = digest('entry:' + id + ':' + String(r.headers['idempotency-key']).trim());
+          const value = digest('zone:' + id + ':' + (zone ?? ''));
+          const {
+            rows: [scan],
+          } = await tx.execute<{ prior: string | null }>(sql`select entry_keys->>${key}::text as prior
+            from guest_session where id=${id} and revoked_at is null and expires_at>clock_timestamp() for update`);
+          requireAccess(scan, 401);
+          if (scan.prior) {
+            requireAccess(scan.prior === value, 409);
+            return anchor(tx, id, undefined);
+          }
+          await tx.execute(
+            sql`update guest_session set entry_keys=entry_keys||jsonb_build_object(${key}::text,${value}::text) where id=${id}`,
+          );
+          return anchor(tx, id, zone);
+        };
         const data = await db.transaction(async (tx) => {
           await bindGuest(tx, mallId, subject);
           const {
@@ -112,14 +131,14 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
             const {
               rows: [active],
             } =
-              await tx.execute<Visit>(sql`select id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"
+              await tx.execute<Visit>(sql`select id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt",floor(extract(epoch from clock_timestamp())*1000)::bigint as "asOf"
             from guest_session where token_digest=${digest(bearer)} and revoked_at is null and expires_at>now()`);
             if (active) {
               if (method === 'DELETE')
                 await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
               return {
                 ...active,
-                location: method === 'DELETE' ? null : await anchor(tx, active.id, zone),
+                location: method === 'DELETE' ? null : await locate(tx, active.id),
                 mallName: mall.name,
                 created: false,
               };
@@ -134,10 +153,10 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
           } =
             await tx.execute<Visit>(sql`insert into guest_session(mall_id,visitor_id,token_digest,expires_at)
           select mall_id,id,${digest(issued)},now()+interval '30 minutes' from guest where subject=${subject}
-          returning id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt"`);
+          returning id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt",floor(extract(epoch from clock_timestamp())*1000)::bigint as "asOf"`);
           return {
             ...session,
-            location: await anchor(tx, session.id, zone),
+            location: await locate(tx, session.id),
             mallName: mall.name,
             created: true,
           };
@@ -171,6 +190,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
                   visitorId: data.visitorId,
                   sessionId: data.id,
                   expiresAt: Number(data.expiresAt),
+                  asOf: Number(data.asOf),
                 },
         };
       },

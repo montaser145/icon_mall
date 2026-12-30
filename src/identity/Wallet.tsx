@@ -9,11 +9,13 @@ type WalletData = { asOf: number; coupons: Ticket[]; quote?: Quote; until?: numb
 export default function Wallet({
   base,
   offer,
+  quantity,
   cancel,
   expired,
 }: {
   base: string;
   offer: string;
+  quantity: number;
   cancel: boolean;
   expired: () => void;
 }) {
@@ -37,7 +39,11 @@ export default function Wallet({
       try {
         const d = await api<WalletData>(url, {
           signal,
-          body: offer ? (cancel ? { op: 'cancel', id: offer } : { op: 'claim', offerId: offer }) : undefined,
+          body: offer
+            ? cancel
+              ? { op: 'cancel', id: offer }
+              : { op: 'claim', offerId: offer, quantity }
+            : undefined,
         });
         if (signal.aborted) return;
         const elapsed = performance.now() - start;
@@ -94,16 +100,16 @@ export default function Wallet({
       window.removeEventListener('online', resume);
       document.removeEventListener('visibilitychange', resume);
     };
-  }, [offer, cancel, expired, reload, url]);
+  }, [offer, quantity, cancel, expired, reload, url]);
   async function confirm() {
     if (confirming.current || !data?.proof) return;
+    const current = location.hash;
     confirming.current = true;
     wait(true);
     warn('');
     try {
       await api(url, { body: { op: 'confirm', proof: data.proof }, nonce: key.current });
-      if (location.hash === '#' + (cancel ? 'v-cancel/' : 'v-coupons/') + offer)
-        location.replace('#v-coupons');
+      if (location.hash === current) location.replace('#v-coupons');
     } catch (e) {
       if (e instanceof ApiFault && e.status === 401) expired();
       else if (e instanceof ApiFault && e.status < 500) {
