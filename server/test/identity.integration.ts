@@ -97,7 +97,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 18);
+  assert.equal(await migrate(owner, name), 19);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -565,7 +565,12 @@ test('P15 pilot checks are scoped to an assured admin and reflect current map an
 test('P15 guests sharing Wi-Fi keep independent browsing limits, sign-in stays IP bound', async () => {
   const ip = '192.0.2.89';
   const people = [client(ip), client(ip), client(ip)];
-  for (const v of people) await v.request(guest(a) + '/session', {});
+  const sessions = await Promise.all(people.map((v) => v.request(guest(a) + '/session', {})));
+  // Authenticated activity shares the guest's own allowance, never the anonymous entry quota.
+  for (let i = 0; i < 41; i++)
+    await Promise.all(
+      people.map((v, index) => v.request(guest(a) + '/session', { activity: sessions[index].sessionId })),
+    );
   const path = guest(a) + '/directory?limit=1';
   for (let i = 0; i < 42; i++) await Promise.all(people.map((v) => v.request(path)));
   for (let i = 42; i < 120; i++) await people[0].request(path);
@@ -1239,6 +1244,9 @@ const provider = engine(
       maxMinor: null,
       floor: null,
       exclude: [],
+      ...(behavior === 'extraFilters'
+        ? { maxMinor: 1, people: 5, floor: 9, offersOnly: true, near: true }
+        : {}),
     };
     const invalid = behavior === 'invalid' || (behavior === 'fallback' && data.model === models[0].model);
     return Response.json({
@@ -1292,7 +1300,7 @@ test('agent settings are tenant scoped and require the correct administrator', a
   await manager.request(save6, { scope: 'platform', mallId: a, allocation: 10000000 }, 403, match(0));
   await buyer.request(guest(b) + '/agent', ask6('coffee'), 401);
   await buyer.request(guest(a) + '/agent', { ...ask6('coffee'), storeId: store }, 422);
-  assert.equal((await ask('coffee', true)).action, 'browse-directory');
+  assert.equal((await ask('something warm', true)).action, 'browse-directory');
   await root.request(save6, { scope: 'platform', mallId: a, allocation: 10000000 }, 200, match(0));
   await caps({});
   await manager.request(save6, conf, 409, match(0));
@@ -1373,12 +1381,12 @@ test('strict tool and rate checks, fallback pays separately, oversized input nev
   assert.equal(unrelated.cards.length, 0);
   assert.equal((await ask('وين بلاقي نظارات؟', true)).cards.length, 0);
   behavior = 'invalid';
-  const bad = await ask('شو في عروض على لابتوب؟', true);
+  const bad = await ask('warm drink', true);
   assert.equal(bad.mode, 'unavailable');
   assert.equal(bad.cards.length, 0);
   behavior = 'oversize';
   const before = generations.length;
-  await ask('coffee', true);
+  await ask('something warm', true);
   assert.equal(generations.length, before);
   behavior = 'ok';
   assert.throws(() =>
@@ -1399,7 +1407,7 @@ test('P16 model suggesting coffee cannot replace explicit unrelated shopping int
     'phone charger',
   ]) {
     const result = await ask(message, true);
-    assert.equal(result.mode, 'model');
+    assert.equal(result.mode, 'local');
     assert.equal(result.cards.length, 0, message);
     assert.equal(result.action, 'browse-directory');
   }
@@ -1424,7 +1432,7 @@ test('P16 facility results respect explicit floor before distance and limit', as
 test('platform, allocation, mall, day and session limits fail closed even across new chats', async () => {
   const n = generations.length;
   const blocked = async () => {
-    assert.equal((await ask('coffee', true)).mode, 'budget');
+    assert.equal((await ask('something warm', true)).mode, 'budget');
     assert.equal(generations.length, n);
   };
   provider.ceiling = 1;
@@ -1446,16 +1454,16 @@ test('concurrent holds serialize, alerts are unique and ambiguous calls cannot c
   await caps({ daily: spent + upper });
   behavior = 'slow';
   const before = generations.length;
-  const pair = await Promise.all([ask('coffee', true), ask('coffee', true)]);
+  const pair = await Promise.all([ask('something warm', true), ask('something warm', true)]);
   assert.deepEqual(pair.map((v) => v.mode).sort(), ['budget', 'model']);
   assert.equal(generations.length, before + 1);
   const { totals } = await manager.request(controls6);
   assert.deepEqual(totals.find((m: { period: string }) => m.period === 'day').alerts, [50, 80, 100]);
   await caps({ daily: spent + 25000 + upper });
   behavior = 'uncertain';
-  assert.equal((await ask('coffee', true)).mode, 'budget');
+  assert.equal((await ask('something warm', true)).mode, 'budget');
   assert.equal((await manager.request(controls6)).totals[0].held, upper);
-  assert.equal((await ask('coffee', true)).mode, 'budget');
+  assert.equal((await ask('something warm', true)).mode, 'budget');
   assert.equal(generations.length, before + 2);
   assert.equal((await pool.query('select * from agent_attempt')).rowCount, 0);
   assert.equal((await pool.query('select * from agent_turn')).rowCount, 0);
@@ -1489,6 +1497,60 @@ async function guest7() {
     (await memory({ op: 'prepare', action, conversation: row.id, revision: row.revision })).review;
   return { c, visit, memory, send, prepare };
 }
+test('P16.4 local specifics, bounded ranges and currency clarification', async () => {
+  await caps({});
+  behavior = 'ok';
+  const { send } = await guest7();
+  const before = generations.length;
+  const r = await send('بدي قهوة بين ١٠ و٢٥ شيكل', undefined, 200, true);
+  assert.equal(r.cards[0]?.priceMinor, 2000);
+  assert.equal((await send('بدي قهوة بين ٢١ و٢٥ شيكل')).cards.length, 0);
+  const foreign = await send('بدي قهوة معي ٢٠ دينار');
+  assert.equal(foreign.action, 'clarify');
+  assert.equal(foreign.memory.active.current.maxMinor, null);
+  assert.equal((await send('لا قصدي ٢٥ شيكل', foreign.memory.active)).cards[0]?.priceMinor, 2000);
+  assert.equal((await send('بدي قهوة بين ٢٥ و١٠ شيكل')).action, 'clarify');
+  assert.equal((await send('بدي قهوة بين عشرة وعشرين شيكل')).cards.length, 1);
+  assert.equal((await send('بدي قهوة من ٢١ إلى ٢٥ شيكل')).cards.length, 0);
+  assert.equal((await send('بدي قهوة', undefined, 200, true)).mode, 'local');
+  assert.equal(generations.length, before);
+});
+test('P16.4 provider may resolve a vague topic but never invent a price, floor or group', async () => {
+  behavior = 'extraFilters';
+  try {
+    const r = await (await guest7()).send('بدي إشي يدفيني', undefined, 200, true);
+    assert.equal(r.mode, 'model');
+    assert.equal(r.memory.active.current.maxMinor, null);
+    assert.equal(r.cards[0]?.priceMinor, 2000);
+  } finally {
+    behavior = 'ok';
+  }
+});
+test('P16.4 repeated privacy clear cannot erase a newer conversation', async () => {
+  const g = await guest7(),
+    path = guest(a) + '/personal';
+  const key = { 'idempotency-key': randomUUID() };
+  const cmd = { op: 'clear', confirmed: true, revision: (await g.c.request(path)).revision };
+  await g.c.request(path, cmd, 200, key);
+  await g.send('بدي قهوة');
+  await g.c.request(path, cmd, 200, key);
+  assert.equal((await g.memory()).memory.threads.length, 1);
+  await g.c.request(path, cmd, 409);
+});
+test('P16.4 real visitor activity renews idle deadline, polling does not', async () => {
+  const g = await guest7(),
+    path = guest(a) + '/session';
+  assert.equal((await g.c.request(path)).expiresAt, g.visit.expiresAt);
+  const again = await g.c.request(path, { zone: 'floor-1-gate-a' });
+  assert.ok(again.expiresAt > g.visit.expiresAt);
+  assert.equal(again.sessionId, g.visit.sessionId);
+  const renewed = await g.c.request(path, { activity: g.visit.sessionId });
+  assert.ok(renewed.expiresAt > again.expiresAt);
+  assert.equal(renewed.location.slug, 'floor-1-gate-a');
+  await g.c.request(path, { activity: randomUUID() }, 401);
+  await g.c.request(path, undefined, 200, {}, 'DELETE');
+  await g.c.request(path, { activity: g.visit.sessionId }, 401);
+});
 test('P7 follows dialect corrections and resets topic limits, exclusions and group size', async () => {
   behavior = 'ok';
   await caps({});
@@ -1592,7 +1654,7 @@ test('P16.3 exact product survives a conflicting model and no store-name substit
   behavior = 'wrongTopic';
   const r = await ask('بدي قهوة بعشرين شيكل', true);
   behavior = 'ok';
-  assert.equal(r.mode, 'model');
+  assert.equal(r.mode, 'local');
   assert.equal(r.cards.length, 1);
   assert.equal(r.memory.active.current.maxMinor, 2000);
   const name = r.cards[0].name;
@@ -1729,9 +1791,17 @@ test('P7 pin does not extend lifetime, cross-session recall is explicit and live
   assert.equal((await owner.query('select * from agent_thread where id=$1', [row.id])).rowCount, 0);
 });
 test('P7 session-only preferences disappear on logout and concurrent edits cannot silently win', async () => {
-  const { c, send, memory, prepare } = await guest7();
+  const { c, send, memory, prepare, visit } = await guest7();
   const row = (await send('coffee under 100')).memory.active;
   await memory({ op: 'confirm', proof: (await prepare('save', row)).proof });
+  await c.request(guest(a) + '/session', { activity: visit.sessionId });
+  const times = await owner.query(
+    `select t.expires_at=g.expires_at and p.expires_at=g.expires_at as matches
+    from guest_session g join agent_thread t on t.session_id=g.id join agent_preference p on p.session_id=g.id
+    where g.id=$1 and t.transient and p.transient`,
+    [visit.sessionId],
+  );
+  assert.equal(times.rows[0]?.matches, true);
   const changes = await Promise.allSettled([send('under 25', row), send('under 40', row)]);
   assert.equal(changes.filter((x) => x.status === 'fulfilled').length, 1);
   assert.match(String(changes.find((x) => x.status === 'rejected')?.reason), /409/);
@@ -2485,6 +2555,26 @@ test('P10 switches are independent, operations scoped, replay safe, overlapping 
   second10 = (await manager.request(admin + 'campaign', { ...fixed10, offerId: secondOffer10, slot: true }))
     .id;
   assert.equal((await manager.request(queue10)).campaigns[0].status, 'active');
+});
+test('P16.4 closed stores are blocked in campaign management and discovery', async () => {
+  await owner.query(
+    "insert into store_service(mall_id,store_id,closed_until) select mall_id,store_id,now()+interval '1 hour' from catalog_item where id=$1",
+    [secondOffer10],
+  );
+  try {
+    const campaign = (await manager.request(queue10)).campaigns.find(
+      (x: { offerId: string }) => x.offerId === secondOffer10,
+    );
+    const r = await (await guest7()).send('ارخص عروض زعفران');
+    assert.ok(!r.cards.some((x: { itemId: string }) => x.itemId === secondOffer10));
+    assert.equal(campaign.blocker, 'closed');
+    assert.equal(campaign.status, 'blocked');
+  } finally {
+    await owner.query(
+      'delete from store_service where mall_id=$1 and store_id=(select store_id from catalog_item where id=$2)',
+      [a, secondOffer10],
+    );
+  }
 });
 test('P10 one sponsored result, fair across concurrent sessions, no counts for refresh/replay or explicit sort', async () => {
   const guests = await Promise.all(Array.from({ length: 6 }, () => guest7()));
@@ -3240,6 +3330,9 @@ test('P16.2 scoped onboarding creates real owners, never duplicates or grants a 
     name: 'New mall',
   });
   assert.ok((await root.request('/v1/platform/malls')).some((r: { id: string }) => r.id === created.id));
+  await importIcon(owner, created.id);
+  assert.equal((await owner.query('select id from mall_floor where mall_id=$1', [created.id])).rowCount, 6);
+  await assert.rejects(importIcon(owner, created.id));
   phones.admin16 = '0598876778';
   assert.equal((await client().login('admin16')).step, 'enroll-mfa');
   await root.request('preview', { mallId: a });
@@ -3294,7 +3387,7 @@ test('P16.2 favorite stores follow this device, hidden across malls, with explic
   await v.request(guest(b) + '/session', {});
   assert.deepEqual((await v.request(guest(b) + '/personal')).favorites, []);
   await v.request(path, { op: 'clear' }, 422);
-  await v.request(path, { op: 'clear', confirmed: true });
+  await v.request(path, { op: 'clear', confirmed: true, revision: (await v.request(path)).revision });
   assert.deepEqual((await v.request(path)).favorites, []);
 });
 test('P16.2 owner hours and relocation requests are scoped and require admin review', async () => {

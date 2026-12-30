@@ -1,6 +1,12 @@
 import { getLang, t } from '../i18n';
 
-type Filters = { maxMinor: number | null; people: number | null; floor: number | null; offersOnly: boolean };
+type Filters = {
+  minMinor?: number;
+  maxMinor: number | null;
+  people: number | null;
+  floor: number | null;
+  offersOnly: boolean;
+};
 type Summary = Filters & { cheapest?: boolean; query: string; near: boolean; tool: string };
 type Thread = { id: string; revision: number; pinned: boolean; topic: string; tool: string; at: number };
 export type Memory = {
@@ -72,6 +78,8 @@ function topic(query: string, tool: string) {
 }
 function describe(f: Filters, currency: string) {
   return [
+    f.minMinor !== undefined &&
+      t('من ', 'From ') + '\u2066' + (f.minMinor / 100).toFixed(2) + ' ' + currency + '\u2069',
     f.maxMinor !== null &&
       t('حتى ', 'Up to ') + '\u2066' + (f.maxMinor / 100).toFixed(2) + ' ' + currency + '\u2069',
     f.people !== null && t('عدد الأشخاص ', 'Party of ') + f.people,

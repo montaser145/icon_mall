@@ -80,6 +80,46 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
     );
     return () => clearTimeout(timer);
   }, [visit]);
+  const sessionId = visit?.sessionId;
+  useEffect(() => {
+    if (!sessionId) return;
+    const controller = new AbortController();
+    let last = -Infinity,
+      pending = false,
+      timer: number | undefined;
+    const touch = async () => {
+      timer = undefined;
+      if (pending || controller.signal.aborted) return;
+      const started = performance.now();
+      last = started;
+      pending = true;
+      try {
+        const data = await api<Guest>(url, { body: { activity: sessionId }, signal: controller.signal });
+        if (!controller.signal.aborted)
+          set((old) =>
+            old?.sessionId === sessionId ? { ...old, deadline: started + data.expiresAt - data.asOf } : old,
+          );
+      } catch (error) {
+        if (!controller.signal.aborted && error instanceof ApiFault && error.status === 401) expired();
+      } finally {
+        pending = false;
+      }
+    };
+    // Only real interaction counts. Passive inventory polling cannot keep a visit alive.
+    const active = (e: Event) => {
+      if (!e.isTrusted || document.hidden) return;
+      clearTimeout(timer);
+      if (performance.now() - last > 60000) void touch();
+      else timer = window.setTimeout(touch, 5000);
+    };
+    const events = ['pointerdown', 'keydown', 'wheel', 'touchend'];
+    for (const name of events) window.addEventListener(name, active, { passive: true });
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      for (const name of events) window.removeEventListener(name, active);
+    };
+  }, [sessionId, url, expired]);
   async function act() {
     wait(true);
     fail('');

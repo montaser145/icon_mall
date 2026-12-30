@@ -994,6 +994,10 @@ try {
   await a.getByText('تم حفظ إعدادات المساعد.').waitFor();
   await ai.check('.agent-live input[type=checkbox]');
   await ask6('Roses under 20');
+  await ai.getByText('12.50 ILS').first().waitFor();
+  assert.equal(modelCalls, 1);
+  await check(ai, 'P16.4 specific product stays local with consent and zero budget');
+  await ask6('something warm');
   await ai.locator('.ag-result a[href="#v-stores"]').waitFor();
   await ai.getByText(/The budget cannot/).waitFor();
   assert.equal(modelCalls, 1);

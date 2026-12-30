@@ -99,3 +99,20 @@ test('P16.3 follow-ups change one constraint without accidentally carrying a dif
     assert.deepEqual(next?.call[k], v, q);
   }
 });
+
+test('P16.4 changing the product beats filter removal, pure edits retain the product', () => {
+  for (const [question, expected] of [
+    ['بدي بيتزا لحالي', 'بيتزا'],
+    ['بدي بيتزا بدون ميزانية', 'بيتزا'],
+    ['بدي لابتوب بأي طابق', 'لابتوب'],
+    ['لحالي', 'قهوه'],
+    ['بأي طابق', 'قهوه'],
+    ['بدون ميزانية', 'قهوه'],
+  ]) {
+    const prev = remember(null, { call: read('بدي قهوة لشخصين بعشرين شيكل'), skip: ['old'] }, []);
+    const current = read(question);
+    const result = continuation(question, current, prev);
+    assert.equal((result?.call ?? current).query, expected, question);
+    if (expected !== 'قهوه') assert.deepEqual(result?.skip ?? [], []);
+  }
+});

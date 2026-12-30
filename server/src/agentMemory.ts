@@ -199,7 +199,13 @@ export async function memory(
             v.active === row.id,
           409,
         );
-        const call = { ...row.state.call, ...pref.filters };
+        const call = {
+          ...row.state.call,
+          minMinor: undefined,
+          invalidRange: undefined,
+          currencyRequested: undefined,
+          ...pref.filters,
+        };
         const selection = { call, skip: [] };
         const data = await answer(tx, v.id, '', q.lang, 'local', undefined, selection);
         await record(tx, v, row, remember(row.state, selection, data.cards));

@@ -224,6 +224,9 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await p.locator('.ag-welcome').waitFor();
   const cookies = (await p.context().cookies()).filter((x) => x.name.startsWith('icon_'));
   assert.ok(cookies.length >= 3 && cookies.every((x) => x.secure && x.httpOnly));
+  const activity = p.waitForResponse(
+    (r) => r.url().endsWith('/session') && r.request().postData()?.includes('activity'),
+  );
   await p.locator('.agent-live input.inp').fill('عروض بيتزا');
   await p.locator('.agent-live form button').tap();
   await p.locator('.ag-result').waitFor();
@@ -237,6 +240,13 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   };
   const matches16 = p.locator('.ag-result article');
   assert.equal(await matches16.count(), 3);
+  assert.equal((await activity).status(), 200);
+  await follow('بدي لابتوب بأي طابق');
+  assert.equal(await matches16.count(), 0);
+  await p.locator('.ag-result a[href="#v-stores"]').waitFor();
+  await follow('عروض بيتزا بين ٥ و٨ شيكل');
+  assert.equal(await matches16.count(), 3);
+  await follow('عروض بيتزا');
   const initial16 = await matches16
     .locator('.cp-claim')
     .evaluateAll((links) => links.map((a) => a.getAttribute('href')));
@@ -352,6 +362,16 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await a.locator('.pilot-stores li').first().waitFor();
   assert.equal(await a.locator('[name=pilotZone] option').count(), 6);
   assert.equal(await a.locator('.pilot-stores [data-pass=true]').count(), 5);
+  await a.locator('[data-live-count]').filter({ hasText: '5 / 5' }).waitFor();
+  await restored.query(`insert into store_service(mall_id,store_id,closed_until)
+    select distinct mall_id,store_id,now()+interval '1 hour' from catalog_item where kind='offer'`);
+  await a.locator('.pilot-head button').tap();
+  await a.locator('[data-live-count]').filter({ hasText: '0 / 5' }).waitFor();
+  assert.equal(await a.locator('.pilot-stores [data-open=false]').count(), 5);
+  assert.equal(await a.locator('.pilot-stores [data-pass=true]').count(), 5);
+  await restored.query('update store_service set closed_until=null');
+  await a.locator('.pilot-head button').tap();
+  await a.locator('[data-live-count]').filter({ hasText: '5 / 5' }).waitFor();
   await a.locator('.pilot input[type=checkbox]').check();
   assert.equal(await a.locator('.pilot-stores li').count(), 0);
   await restored.query("update catalog_item set stock='out', units=case when kind='product' then 0 end");

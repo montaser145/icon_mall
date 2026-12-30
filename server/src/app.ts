@@ -1,7 +1,7 @@
 import { management, manage } from './manage.ts';
 import { reports } from './reports.ts';
 import { operationView, operations, operationCommand } from './operations.ts';
-import { campaignOps, campaignView, campaignCommand } from './campaigns.ts';
+import { storeAvailability, campaignOps, campaignView, campaignCommand } from './campaigns.ts';
 import { register, activity } from './coupons.ts';
 import { controls, updateControls } from './agentSettings.ts';
 import type { Engine } from './agentProvider.ts';
@@ -233,11 +233,17 @@ export async function buildApp(
       );
       const {
         rows: [row],
-      } = await tx.execute<{ snapshot: Record<string, unknown> | null }>(
+      } = await tx.execute<{ snapshot: { shops: { id: string }[] } | null }>(
         sql`select pilot_snapshot() as snapshot`,
       );
       requireAccess(row?.snapshot);
-      return { ...row.snapshot, providerConfigured: !!provider, maintenance: maintenanceReady() };
+      const available = await storeAvailability(tx);
+      return {
+        ...row.snapshot,
+        shops: row.snapshot.shops.map((s) => ({ ...s, openNow: available.get(s.id) ?? false })),
+        providerConfigured: !!provider,
+        maintenance: maintenanceReady(),
+      };
     });
   });
   app.get('/v1/views/reports', { config: { rateLimit: { max: 60, timeWindow: 60000 } } }, (r) =>

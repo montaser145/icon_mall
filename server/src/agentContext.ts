@@ -19,9 +19,10 @@ export type Working = Selection & { results: Ref[]; history: Intent[]; frames?: 
 export function restore(prev: Working, index: number): Selection {
   return { call: prev.history[index], skip: [], ...prev.frames?.[index] };
 }
-export type Filters = Pick<Intent, 'maxMinor' | 'people' | 'floor' | 'offersOnly'>;
+export type Filters = Pick<Intent, 'maxMinor' | 'minMinor' | 'people' | 'floor' | 'offersOnly'>;
 type Summary = Filters & { tool: Intent['tool']; query: string; near: boolean; cheapest: boolean };
-export const filters = ({ maxMinor, people, floor, offersOnly }: Intent): Filters => ({
+export const filters = ({ maxMinor, minMinor, people, floor, offersOnly }: Intent): Filters => ({
+  ...(minMinor === undefined ? {} : { minMinor }),
   maxMinor,
   people,
   floor,
@@ -78,8 +79,10 @@ const ordinals = [
 ];
 export function continuation(text: string, local: Intent, prev: Working | null): Selection | undefined {
   if (local.plan) {
-    if (/نفس الميزاني|same budget/i.test(text) && local.maxMinor === null)
+    if (/نفس الميزاني|same budget/i.test(text) && local.maxMinor === null) {
       local.maxMinor = prev?.call.maxMinor ?? null;
+      local.minMinor = prev?.call.minMinor;
+    }
     return { call: local, skip: [] };
   }
   if (local.tool !== 'recommend' || local.anchor) return;
@@ -155,10 +158,17 @@ export function continuation(text: string, local: Intent, prev: Working | null):
         .join(' ');
   const control =
     other || refers || removeBudget || removeFloor || removeGroup || removeOffer || resetExcludes;
+  // Filter edits must not hide a new explicit subject.
+  if (control && !other && !refers && !resetExcludes && subject && subject !== last.query) return;
   if (!control && subject && subject !== last.query) {
     if (same || correction)
       return {
-        call: { ...local, query: subject, maxMinor: amount ?? (same ? last.maxMinor : null) },
+        call: {
+          ...local,
+          query: subject,
+          minMinor: same && amount === null ? last.minMinor : local.minMinor,
+          maxMinor: amount ?? (same ? last.maxMinor : null),
+        },
         skip: [],
       };
     return;
@@ -181,7 +191,12 @@ export function continuation(text: string, local: Intent, prev: Working | null):
     return;
   const call = { ...last, anchor: '' };
   if (local.limit !== 3 || /3 (?:محلات|خيارات|مطاعم|عروض|options|stores)/.test(q)) call.limit = local.limit;
-  if (removeBudget || amount !== null) call.maxMinor = removeBudget ? null : amount;
+  if (removeBudget || amount !== null) {
+    call.maxMinor = removeBudget ? null : amount;
+    call.minMinor = removeBudget ? undefined : local.minMinor;
+    call.invalidRange = local.invalidRange;
+    call.currencyRequested = local.currencyRequested;
+  }
   if (removeFloor || local.floor !== null) call.floor = removeFloor ? null : local.floor;
   if (removeGroup || local.people) call.people = removeGroup ? null : local.people;
   if (removeOffer || local.offersOnly) call.offersOnly = !removeOffer;

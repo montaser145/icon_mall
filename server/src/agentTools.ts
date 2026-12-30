@@ -151,7 +151,24 @@ function identified<T extends Pick<Store, 'name'>>(stores: T[], q: string) {
     );
 }
 export function parse(message: string, stores: Pick<Store, 'name'>[], settings: Pick<Options, 'faq'>) {
-  const raw = spoken(message),
+  const text = spoken(message);
+  const currency =
+    text.match(
+      /(?:^|[ \d])(دينار|دنانير|د\.ا|jod|دولار|دولارات|usd|يورو|eur|شيكل|ils|nis|₪|\$|€)(?= |$)/,
+    )?.[1] ?? text.match(/[$€₪](?=\d)/)?.[0];
+  const priced =
+    currency && /\d/.test(text) ? text.replace(currency, ' شيكل ').replace(/\s+/g, ' ').trim() : text;
+  const range = priced.match(
+    /(?:^| )(?:بين|between|من|from) (\d+(?:\.\d{1,2})?)\s*(?:شيكل )?(?:و|and|الي|لحد|to)\s*(\d+(?:\.\d{1,2})?)(?= |$)/,
+  );
+  // Remove editing phrases before splitting product exclusions (e.g. بدون ميزانية).
+  const raw = (range ? priced.replace(range[0], ' ') : priced)
+      .replace(
+        /(?:^| )(?:الي لحالي|لحالي|ل?شخص واحد|بدون عدد|just me|no group|ب?اي طابق|كل الطوابق|كل الادوار|مش مهم (?:الطابق|السعر)|مش فارقه السعر|بدون (?:(?:ال)?ميزانيه|حد|سقف)|(?:الغي|شيل) الميزانيه|مش (?:بس عروض|شرط (?:عرض|عروض)|ضروري عرض)|بدون عروض|all floors|not just offers|all products|(?:remove|no|without) (?:the )?budget)(?= |$)/g,
+        ' ',
+      )
+      .replace(/\s+/g, ' ')
+      .trim(),
     full = norm(message);
   const start = raw.match(
     /^(?:(?:انا|أنا)\s+)?(?:عند|واقف عند|i am at|i'm at|from)\s+(.+?)(?:[,،؟?]|\s+(?=وين|بدي|شو|اقرب|أقرب|where|find))/iu,
@@ -164,9 +181,11 @@ export function parse(message: string, stores: Pick<Store, 'name'>[], settings: 
     );
   const near = /اقرب|قريب|closest|nearest|\bnear\b/.test(q);
   const amount =
+    range?.[2] ??
     raw.match(
       /(?:^بـ*|\sبـ*|اقل من|أقل من|تحت|لحد|بحدود|ميزانيتي|ميزانية|ميزانيه|بسعر|under|less than|budget|up to)\s*(\d+(?:\.\d{1,2})?)/i,
-    )?.[1] ?? raw.match(/(\d+(?:\.\d{1,2})?)\s*(?:شيكل|₪|ils|nis)/i)?.[1];
+    )?.[1] ??
+    raw.match(/(\d+(?:\.\d{1,2})?)\s*(?:شيكل|₪|ils|nis)/i)?.[1];
   const group = /(?:^| )(?:ل?شخصين|لاثنين|two (?:people|persons))($| )/.test(q)
     ? '2'
     : /(?:ل?ثلاثه اشخاص|three people)/.test(q)
@@ -255,6 +274,18 @@ export function parse(message: string, stores: Pick<Store, 'name'>[], settings: 
       .filter(Boolean),
     limit: Math.max(1, Math.min(limit, 3)),
   };
+  if (range) {
+    call.minMinor = Math.round(Number(range[1]) * 100);
+    if (call.minMinor > call.maxMinor!) call.invalidRange = true;
+  }
+  if (currency && /\d/.test(text))
+    call.currencyRequested = /^(دينار|دنانير|د\.ا|jod)$/.test(currency)
+      ? 'JOD'
+      : /^(دولار|دولارات|usd|\$)$/.test(currency)
+        ? 'USD'
+        : /^(يورو|eur|€)$/.test(currency)
+          ? 'EUR'
+          : 'ILS';
   const visit = raw.match(
     /(?:رتب(?:لي| لي)?|خطط(?:لي| لي)?|خطة|خطه|بدي)?\s*(?:زيارة|زياره|جولة|جوله|مسار زيارة|(?:plan|organize)(?: my| a)? (?:visit|trip|tour))\s*/i,
   );
@@ -293,6 +324,16 @@ export function parse(message: string, stores: Pick<Store, 'name'>[], settings: 
   }
   return call;
 }
+export function needsInterpretation(call: Intent) {
+  return (
+    call.tool === 'recommend' &&
+    !call.plan &&
+    !call.invalidRange &&
+    /^(?:(?:something|drink) (?:warm|cold|hot)|(?:warm|cold|hot) drink|هديه(?: راقيه| بسيطه| حلوه)?|(?:شي|اشي|مشروب) (?:دافي|ساخن|بارد|يدفيني|يبردني|ينعشني|خفيف|للاكل|للشرب)|(?:جوعان|عطشان))$/.test(
+      call.query,
+    )
+  );
+}
 export async function classify(tx: Tx, text: string) {
   const { settings, enabled } = await policy(tx);
   // Intent recognition needs only published names. Re-read full details
@@ -318,48 +359,17 @@ export async function answer(
   selection?: Selection,
   freshTurn?: string,
   metrics?: { searched: boolean; categories: Set<string>; eligible: Set<string> },
+  progress?: (stage: string) => void,
 ) {
   const map = await edition(tx),
     stores = await entries(tx, map.id),
     p = await policy(tx);
   const local = parse(text, stores, p.settings);
-  // Allow interpretation of open-ended requests only. A concrete product, even
-  // one missing from the alias dictionary, must still match a catalog attribute.
-  const openEnded =
-    /^(?:(?:something|drink) (?:warm|cold|hot)|(?:warm|cold|hot) drink|هديه(?: راقيه| بسيطه| حلوه)?|(?:شي|اشي|مشروب) (?:دافي|ساخن|بارد|يدفيني|يبردني|ينعشني|خفيف|للاكل|للشرب)|(?:جوعان|عطشان))$/.test(
-      local.query,
-    );
-  const concrete = !!local.query && !openEnded;
-  // Use additional model constraints only when it recognized the same concrete subject.
-  // Never let a model turn a request for all offers into an arbitrary product recommendation.
-  const compatible =
-    external &&
-    (!concrete ||
-      (external.tool === 'recommend' &&
-        match(words(local.query), external.query) &&
-        match(words(external.query), local.query)));
-  const remote =
-    compatible && local.tool === 'recommend' && (local.query || !local.offersOnly) ? external : undefined;
-  // Model interpretation is limited to read-only discovery.
-  const initial = remote
-    ? {
-        ...remote,
-        query: concrete ? local.query : remote.query,
-        tool:
-          remote.tool === 'directory' || remote.tool === 'direct' || remote.tool === 'route'
-            ? ('recommend' as const)
-            : remote.tool,
-        anchor: local.anchor || remote.anchor,
-        near: local.near || remote.near,
-        cheapest: local.cheapest,
-        offersOnly: local.offersOnly || remote.offersOnly,
-        people: local.people ?? remote.people,
-        floor: local.floor ?? remote.floor,
-        limit: Math.min(local.limit, remote.limit),
-        maxMinor: local.maxMinor ?? remote.maxMinor,
-        exclude: [...local.exclude, ...remote.exclude],
-      }
-    : local;
+  // The model supplies only a search phrase. All constraints originate in the request.
+  const initial =
+    external?.tool === 'recommend' && external.query && needsInterpretation(local)
+      ? { ...local, query: external.query }
+      : local;
   const call = selection?.call ?? initial;
   const {
     rows: [clock],
@@ -415,6 +425,9 @@ export async function answer(
   ) => ({
     resolved: {
       ...call,
+      ...(call.invalidRange || (call.currencyRequested && call.currencyRequested !== clock.currency)
+        ? { maxMinor: null, minMinor: undefined }
+        : {}),
       query:
         call.tool === 'recommend' && !call.plan
           ? terms.join(' ')
@@ -440,6 +453,17 @@ export async function answer(
       [],
       'browse-directory',
     );
+  if (call.currencyRequested && call.currencyRequested !== clock.currency)
+    return result(
+      t(
+        `الأسعار في المول بعملة ${clock.currency}. كم ميزانيتك بهاي العملة؟`,
+        `Prices are in ${clock.currency}. What is your budget in that currency?`,
+      ),
+      [],
+      'clarify',
+    );
+  if (call.invalidRange)
+    return result(t('حدّد أقل سعر ثم أعلى سعر.', 'Enter the lower price first.'), [], 'clarify');
   const clarify = () =>
     result(
       t('شو المنتج أو المحل اللي بتدور عليه؟', 'Which product or store are you looking for?'),
@@ -546,6 +570,7 @@ export async function answer(
     );
   if (!terms.length && !call.offersOnly) return clarify();
 
+  progress?.('inventory');
   const rows = (await tx.execute<Item>(sql`select * from agent_inventory()`)).rows;
   const seen = new Set<string>();
   const topics = call.plan?.topics ?? [];
@@ -589,6 +614,7 @@ export async function answer(
     )
       continue;
     const cost = d.priceMinor * quantity;
+    if (!call.plan && cost < (call.minMinor ?? 0)) continue;
     if (call.maxMinor !== null && cost > call.maxMinor) continue;
     metrics?.eligible.add(s.id);
     candidates.push({
@@ -609,6 +635,7 @@ export async function answer(
       rank: row.kind === 'offer' ? 0 : 1,
     });
   }
+  progress?.(call.plan ? 'planning' : 'ranking');
   if (call.plan && topics.length) {
     // With three distinct stores at most, a fourth choice can never improve a cheapest feasible plan.
     const options = topics.map((topic) => {
@@ -622,6 +649,7 @@ export async function answer(
     let best: { cards: Card[]; missing: string[]; total: number } = { cards: [], missing: topics, total: 0 };
     function allocate(index: number, cards: Card[], missing: string[], total: number) {
       if (index === topics.length) {
+        if (total < (call.minMinor ?? 0)) return;
         if (cards.length > best.cards.length || (cards.length === best.cards.length && total < best.total))
           best = { cards, missing, total };
         return;

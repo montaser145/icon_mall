@@ -92,7 +92,14 @@ export function spoken(text: string) {
     .replace(/(?:^| )ل(?:ثلاثه|ثلاث|تلاته|تلات)(?: اشخاص)?(?=[ ،,؟?!]|$)/g, ' 3 اشخاص')
     .replace(/(?:^| )ل(?:اثنين|تنين|اتنين)(?=[ ،,؟?!]|$)/g, ' لشخصين')
     .trim();
-  const a = s.split(/ +/);
+  // Spoken bounds can be joined to the conjunction, e.g. «بين عشرة وعشرين».
+  const a = s
+    .replace(/(?:^| )(بين|من) (\S+) (و|الي |لحد )(\S+)/g, (phrase, start, lo, link, hi) => {
+      if (!(values.has(lo) || /^\d+$/.test(lo)) || !values.has(hi)) return phrase;
+      return ` ${start} ${values.get(lo) ?? lo} ${link}${values.get(hi)}`;
+    })
+    .trim()
+    .split(/ +/);
   const out: string[] = [];
   for (let i = 0; i < a.length; i++) {
     const token = a[i],
@@ -114,7 +121,7 @@ export function spoken(text: string) {
     // Keep ordinals and names intact (e.g. «أول واحد»).
     if (
       !prefix &&
-      !/^(ميزانيتي|ميزانيه|من|لحد|بسعر|خليها|خليه|قصدي|احنا|نحنا|حنا|عددنا|لعدد|ب|حدود|تحت|معي|حد|طابق|دور|رقم)$/.test(
+      !/^(ميزانيتي|ميزانيه|بين|من|لحد|بسعر|خليها|خليه|قصدي|احنا|نحنا|حنا|عددنا|لعدد|ب|حدود|تحت|معي|حد|طابق|دور|رقم)$/.test(
         a[i - 1] ?? '',
       ) &&
       !/^(شيكل|₪|اشخاص|اشخاصا|محلات|خيارات|مطاعم|نفر|ونص|انفار|اشخاص|شخص|ناس)$/.test(a[i + 1] ?? '') &&

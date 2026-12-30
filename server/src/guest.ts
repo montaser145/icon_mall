@@ -21,12 +21,12 @@ const read = (r: FastifyRequest, name: string) =>
 const opaque = z.string().regex(/^[0-9a-f]{64}$/);
 
 // Separate issued visitor sessions on shared mall Wi-Fi. This ticket only
-// selects a rate bucket, never grants access. Entry and staff stay IP-limited.
+// selects a rate bucket, never grants access. Anonymous entry and staff stay IP-limited.
 const ticket = (secret: string, mall: string, bearer: string, until: string) =>
   createHmac('sha256', secret).update(`limit:${mall}:${bearer}:${until}`).digest('hex');
 export function rateBucket(r: FastifyRequest, secret: string) {
   const path = r.routeOptions.url;
-  if (!path?.startsWith('/v1/visitor/:mallId/') || path.endsWith('/session')) return r.ip;
+  if (!path?.startsWith('/v1/visitor/:mallId/')) return r.ip;
   const mall = (r.params as { mallId: string }).mallId;
   const bearer = read(r, 'icon_guest_' + mall);
   const proof = read(r, 'icon_limit_' + mall)?.match(/^(\d{13})\.([0-9a-f]{64})$/);
@@ -90,16 +90,23 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
       handler: async (r, reply) => {
         const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
         if (method === 'DELETE') requireAccess(r.headers.origin === config.origin);
-        const zone =
-          method === 'POST' ? z.strictObject({ zone: slug.optional() }).parse(r.body).zone : undefined;
+        const input =
+          method === 'POST'
+            ? z
+                .union([z.strictObject({ zone: slug.optional() }), z.strictObject({ activity: z.uuid() })])
+                .parse(r.body)
+            : {};
+        const zone = 'zone' in input ? input.zone : undefined;
+        const activity = 'activity' in input ? input.activity : undefined;
         const device = opaque.safeParse(read(r, 'icon_device')).data;
         const cookieName = 'icon_guest_' + mallId;
         const bearer = opaque.safeParse(read(r, cookieName)).data;
-        const create = method === 'POST';
+        const create = method === 'POST' && !activity;
         requireAccess(create || (device && bearer), 401);
         const subjectToken = device ?? token();
         const subject = digest(mallId + ':' + subjectToken);
         const issued = token();
+        let renewed = false;
         const locate = async (tx: Tx, id: string) => {
           if (!create) return anchor(tx, id, undefined);
           // Serialise scans on this visit. A delayed retry must not undo a subsequent scan.
@@ -132,8 +139,20 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
               rows: [active],
             } =
               await tx.execute<Visit>(sql`select id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt",floor(extract(epoch from clock_timestamp())*1000)::bigint as "asOf"
-            from guest_session where token_digest=${digest(bearer)} and revoked_at is null and expires_at>now()`);
+            from guest_session where token_digest=${digest(bearer)} and revoked_at is null and expires_at>clock_timestamp() for update`);
             if (active) {
+              if (activity || zone) {
+                requireAccess(!activity || activity === active.id, 401);
+                const {
+                  rows: [extended],
+                } =
+                  await tx.execute<Visit>(sql`update guest_session set expires_at=clock_timestamp()+interval '30 minutes'
+                  where id=${active.id} and expires_at>clock_timestamp() and revoked_at is null
+                  returning floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt",floor(extract(epoch from clock_timestamp())*1000)::bigint as "asOf"`);
+                requireAccess(extended, 401);
+                Object.assign(active, extended);
+                renewed = true;
+              }
               if (method === 'DELETE')
                 await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
               return {
@@ -161,14 +180,15 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
             created: true,
           };
         });
-        if (data.created) {
+        if (data.created || renewed) {
+          const value = renewed ? bearer! : issued;
           if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
-          cookie(reply, cookieName, issued, 1800);
+          cookie(reply, cookieName, value, 1800);
           const until = String(data.expiresAt);
           cookie(
             reply,
             'icon_limit_' + mallId,
-            until + '.' + ticket(config.secret, mallId, issued, until),
+            until + '.' + ticket(config.secret, mallId, value, until),
             1800,
           );
         }

@@ -36,7 +36,12 @@ type Answer = {
   asOf: number;
 };
 type Request = { nonce: string; payload: string; draft: string };
-async function stream(base: string, request: Request, signal: AbortSignal, progress: () => void) {
+async function stream(
+  base: string,
+  request: Request,
+  signal: AbortSignal,
+  progress: (stage: string) => void,
+) {
   return withDeadline(signal, 32000, async (deadline) => {
     const res = await fetch('/v1' + base + '/agent', {
       method: 'POST',
@@ -65,7 +70,7 @@ async function stream(base: string, request: Request, signal: AbortSignal, progr
           const [type, data] = pending.slice(0, i).split('\n');
           pending = pending.slice(i + 2);
           const json = JSON.parse(data.slice(6));
-          if (type === 'event: progress') progress();
+          if (type === 'event: progress') progress(json.stage);
           if (type === 'event: error') throw new ApiFault(json.status);
           if (type === 'event: answer' && json.ok) return json.data as Answer;
         }
@@ -144,8 +149,16 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
       try {
         let response: { memory: Memory; result?: Answer; review?: Review };
         if (initial && work.request) {
-          const result = await stream(base, work.request, signal, () => {
-            if (!signal.aborted) wait(t('بتحقق من بيانات المول…', 'Checking mall data…'));
+          const result = await stream(base, work.request, signal, (stage) => {
+            const steps: Record<string, string> = {
+              checking: t('براجع طلبك…', 'Checking your request…'),
+              interpreting: t('بفهم شو بتدور عليه…', 'Interpreting your request…'),
+              searching: t('ببحث في بيانات المول…', 'Searching mall data…'),
+              inventory: t('بتحقق من الأسعار والتوفر…', 'Checking prices and availability…'),
+              ranking: t('برتب الخيارات المناسبة…', 'Ranking matching options…'),
+              planning: t('برتب محطات زيارتك…', 'Planning your stops…'),
+            };
+            if (!signal.aborted && steps[stage]) wait(steps[stage]);
           });
           response = { memory: result.memory, result };
         } else {

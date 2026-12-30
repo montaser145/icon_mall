@@ -26,8 +26,36 @@ export async function importIcon(pool: pg.Pool, mall: string, examples = false) 
   try {
     await c.query('begin');
     const m = await c.query('select id from mall where id=$1 for update', [mall]);
-    if (!m.rowCount || (await c.query('select 1 from mall_floor where mall_id=$1', [mall])).rowCount)
-      throw Error('Expected a mall without existing floors');
+    if (!m.rowCount) throw Error('Unknown mall');
+    const { rows: existingFloors } = await c.query(
+      'select id,level from mall_floor where mall_id=$1 for update',
+      [mall],
+    );
+    const { rows: editions } = await c.query(
+      'select id,asset,revision from map_version where mall_id=$1 for update',
+      [mall],
+    );
+    // Reuse only the empty directory shell created by enroll_business. Keep its floor ID.
+    if (existingFloors.length || editions.length) {
+      if (
+        existingFloors.length !== 1 ||
+        existingFloors[0].level !== 0 ||
+        editions.length !== 1 ||
+        editions[0].asset !== 'directory-only' ||
+        editions[0].revision !== 1 ||
+        (
+          await c.query(
+            `select from mall_unit where mall_id=$1 union all select from map_node where mall_id=$1 limit 1`,
+            [mall],
+          )
+        ).rowCount
+      )
+        throw Error('Expected an empty mall or a pristine directory');
+      await c.query('update map_version set published_at=null where mall_id=$1 and id=$2', [
+        mall,
+        editions[0].id,
+      ]);
+    }
     const map = await add("insert into map_version(mall_id,asset) values($1,'icon-traced-v1')");
     const categories: string[] = [];
     for (const name of categoryNames)
@@ -35,11 +63,14 @@ export async function importIcon(pool: pg.Pool, mall: string, examples = false) 
     const previous = new Map<string, string>();
     let count = 0;
     for (const [level, f] of maps.entries()) {
-      const floor = await add(
-        'insert into mall_floor(mall_id,level,name) values($1,$2,$3)',
-        level,
-        text(floors[level], level ? 'Floor ' + level : 'Ground'),
-      );
+      const floor =
+        level === 0 && existingFloors.length
+          ? existingFloors[0].id
+          : await add(
+              'insert into mall_floor(mall_id,level,name) values($1,$2,$3)',
+              level,
+              text(floors[level], level ? 'Floor ' + level : 'Ground'),
+            );
       const nodes = new Map<string, string>();
       async function node(key: string, kind: string, name: string, unit: string | null = null) {
         const [x, y] = waypoint(level, key);

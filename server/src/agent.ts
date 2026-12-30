@@ -2,7 +2,7 @@ import { personal } from './personal.ts';
 import { guestSupport } from './operations.ts';
 import { wallet } from './coupons.ts';
 import { journey, directions } from './journey.ts';
-import { Readable } from 'node:stream';
+import { PassThrough } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -10,7 +10,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Fault, requireAccess } from './access.ts';
 import { bindGuest, type DB, type Tx } from './db.ts';
 import { interpret, type Engine, type Intent, type Mode } from './agentProvider.ts';
-import { classify, answer } from './agentTools.ts';
+import { classify, answer, needsInterpretation } from './agentTools.ts';
 
 import { activate, memory, memoryQuery, record, snapshot, thread, type Visit } from './agentMemory.ts';
 import { continuation, remember, redact } from './agentContext.ts';
@@ -63,7 +63,13 @@ export function agentRoutes(
       z.strictObject({}).parse(r.query);
       requireAccess(r.method !== 'POST' || !!r.body, 422);
       const data = await authorized(r, (tx, v) =>
-        personal(tx, v.visitor, v.days, r.method === 'POST' ? r.body : undefined),
+        personal(
+          tx,
+          v.visitor,
+          v.days,
+          r.method === 'POST' ? r.body : undefined,
+          r.method === 'POST' ? nonceOf(r) : undefined,
+        ),
       );
       return { ok: true, requestId: r.id, data };
     },
@@ -199,15 +205,22 @@ export function agentRoutes(
           rev,
           generation,
           selection,
-          useModel: !selection && enabled && body.consent && call.tool === 'recommend' && !!call.query,
+          useModel:
+            !selection &&
+            enabled &&
+            body.consent &&
+            (!call.currencyRequested || call.currencyRequested === v.currency) &&
+            needsInterpretation(call),
         };
       });
-      async function run() {
+      async function run(progress?: (stage: string) => void) {
         let choice: Decision = request.prior ?? { mode: 'local' };
         if (!request.prior && request.useModel && provider) {
+          progress?.('interpreting');
           const safe = redact(body.message);
           choice = await interpret(db, provider, request, safe);
         }
+        progress?.('searching');
         return authorized(r, async (tx, v) => {
           requireAccess(request.session === v.id, 401);
           const row = await thread(tx, v, body.conversation);
@@ -223,6 +236,7 @@ export function agentRoutes(
             request.selection,
             request.prior ? undefined : request.turn,
             request.prior ? undefined : metrics,
+            progress,
           );
           if (!request.prior) {
             if (metrics.searched && !request.selection?.ambiguous) {
@@ -268,21 +282,18 @@ export function agentRoutes(
         });
       }
       if (r.headers.accept !== 'text/event-stream') return run();
-      async function* events() {
-        yield 'event: progress\ndata: {"stage":"checking"}\n\n';
-        try {
-          const result = await run();
-          yield 'event: answer\ndata: ' + JSON.stringify(result) + '\n\n';
-        } catch (e) {
-          yield (
-            'event: error\ndata: ' + JSON.stringify({ status: e instanceof Fault ? e.status : 503 }) + '\n\n'
-          );
-        }
-      }
-      return reply
-        .type('text/event-stream; charset=utf-8')
-        .header('x-accel-buffering', 'no')
-        .send(Readable.from(events()));
+      // Send only execution stages until authorization and the final transaction succeed.
+      const events = new PassThrough();
+      const frame = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+      const progress = (stage: string) => {
+        if (!events.destroyed) events.write(frame('progress', { stage }));
+      };
+      progress('checking');
+      void run(progress).then(
+        (result) => events.end(frame('answer', result)),
+        (e) => events.end(frame('error', { status: e instanceof Fault ? e.status : 503 })),
+      );
+      return reply.type('text/event-stream; charset=utf-8').header('x-accel-buffering', 'no').send(events);
     },
   );
 }

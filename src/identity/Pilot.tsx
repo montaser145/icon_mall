@@ -10,6 +10,7 @@ type Shop = {
   name: string;
   accuracy: string | null;
   visible: boolean;
+  openNow: boolean;
   mapped: boolean;
   connected: boolean;
   merchant: boolean;
@@ -87,9 +88,13 @@ export default function Pilot({ s }: { s: Active }) {
     gaps: (Object.keys(labels) as (keyof typeof labels)[]).filter((k) => !shop[k]),
   }));
   const ready = shops.filter((shop) => !shop.gaps.length).length;
+  const live = shops.filter(
+    (s) =>
+      !s.gaps.length && s.openNow && report.active && report.agent && report.connected && report.maintenance,
+  );
   const matches = shops.filter(
     (shop) =>
-      (!only || shop.gaps.length > 0) && shop.name.toLowerCase().includes(filter.trim().toLowerCase()),
+      (!only || !live.includes(shop)) && shop.name.toLowerCase().includes(filter.trim().toLowerCase()),
   );
   const anchor = report.anchors.find((a) => a.slug === zone) ?? report.anchors[0];
   const url = new URL('/', location.origin);
@@ -117,6 +122,9 @@ export default function Pilot({ s }: { s: Active }) {
         <h2>
           {ready} / {shops.length} {t('محل اجتاز فحوص البيانات', 'stores passed data checks')}
         </h2>
+        <strong data-live-count>
+          {live.length} / {shops.length} {t('جاهز للتوصية الآن', 'Ready for discovery now')}
+        </strong>
         <p>
           {t(
             'اختَر من 5 إلى 10 محلات للتجربة. تحقّق ميدانيًا من الأسعار والدوام والمداخل قبل توزيع الرموز.',
@@ -208,7 +216,7 @@ export default function Pilot({ s }: { s: Active }) {
         </label>
         <label className="row">
           <input type="checkbox" checked={only} onChange={(e) => restrict(e.target.checked)} />
-          {t('المحلات ذات النواقص فقط', 'Show gaps only')}
+          {t('غير الجاهزة الآن فقط', 'Not ready now')}
         </label>
         <p role="status">
           {matches.length} {t('نتيجة', 'results')}
@@ -224,6 +232,11 @@ export default function Pilot({ s }: { s: Active }) {
               ) : (
                 <b data-pass="true">{t('بيانات مكتملة', 'Data complete')}</b>
               )}
+              <small data-open={shop.openNow}>
+                {shop.openNow
+                  ? t('مفتوح حسب الدوام', 'Open per schedule')
+                  : t('مغلق أو الدوام غير محدد', 'Closed or hours unavailable')}
+              </small>
               {shop.accuracy === 'approximate' && <small>{t('الموقع تقريبي', 'Approximate location')}</small>}
             </li>
           ))}

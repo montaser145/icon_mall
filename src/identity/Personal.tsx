@@ -4,7 +4,7 @@ import { api, errorText, ApiFault } from './api';
 import type { Label } from './directoryTypes';
 
 type Favorite = { id: string; name: Label; floorName: Label; unit: number; shapeId: string | null };
-type State = { favorites: Favorite[]; days: number };
+type State = { revision: string; favorites: Favorite[]; days: number };
 export function usePersonal(base: string, enabled: boolean, expired: () => void) {
   const [data, set] = useState<State>(),
     [error, warn] = useState(''),
@@ -38,7 +38,7 @@ export function usePersonal(base: string, enabled: boolean, expired: () => void)
       removeEventListener('focus', refresh);
     };
   }, [url, enabled, version, expired]);
-  async function update(body: object) {
+  async function update(body: { op: string; [key: string]: unknown }) {
     if (working) return false;
     generation.current++;
     busy(true);
@@ -52,7 +52,12 @@ export function usePersonal(base: string, enabled: boolean, expired: () => void)
       else
         warn(
           e instanceof ApiFault && e.status === 409
-            ? t('وصلت إلى 100 محل. احذف محلًا لإضافة آخر.', '100 stores saved. Remove one to add another.')
+            ? body.op === 'clear'
+              ? t(
+                  'تغيّرت بياناتك. حدّث الصفحة وراجع المسح مجددًا.',
+                  'Data changed. Refresh and review before clearing.',
+                )
+              : t('وصلت إلى 100 محل. احذف محلًا لإضافة آخر.', '100 stores saved. Remove one to add another.')
             : errorText(e),
         );
       return false;
@@ -106,7 +111,7 @@ export function Personal({
   model: ReturnType<typeof usePersonal>;
   privacy: boolean;
 }) {
-  const [confirm, ask] = useState(false),
+  const [confirm, ask] = useState(''),
     [cleared, done] = useState(false);
   const { data, working, button, update } = model;
   if (!data) return model.issue ? null : <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>;
@@ -140,16 +145,16 @@ export function Personal({
               data-confirm-clear
               disabled={working}
               onClick={async () => {
-                if (await update({ op: 'clear', confirmed: true })) {
+                if (await update({ op: 'clear', confirmed: true, revision: confirm })) {
                   done(true);
-                  ask(false);
+                  ask('');
                   clearedLocation();
                 }
               }}
             >
               {t('تأكيد المسح', 'Confirm clear')}
             </button>
-            <button className="geo-chip" disabled={working} onClick={() => ask(false)}>
+            <button className="geo-chip" disabled={working} onClick={() => ask('')}>
               {t('إلغاء', 'Cancel')}
             </button>
           </>
@@ -159,7 +164,7 @@ export function Personal({
             data-clear
             onClick={() => {
               done(false);
-              ask(true);
+              ask(data.revision);
             }}
           >
             {t('مسح بياناتي المحددة', 'Clear selected data')}

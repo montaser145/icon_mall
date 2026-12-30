@@ -103,7 +103,8 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT INSERT ON access_log TO ${role};
       GRANT SELECT,INSERT,UPDATE(result) ON command_result TO ${role};
       GRANT SELECT,INSERT ON guest,guest_session TO ${role};
-      GRANT UPDATE(revoked_at) ON guest_session TO ${role};
+      GRANT EXECUTE ON FUNCTION staff_schedule() TO ${role};
+      GRANT UPDATE(revoked_at,expires_at) ON guest_session TO ${role};
     `);
     await db.query('COMMIT');
     return files.length - applied.length;

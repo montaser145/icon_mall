@@ -82,6 +82,15 @@ async function switches(tx: Tx) {
   };
   return { platform: get('platform'), mall: get('mall') };
 }
+export async function storeAvailability(tx: Tx) {
+  const { rows } = await tx.execute<{
+    shop: string;
+    hours: Options['hours'] | null;
+    day: number;
+    minute: number;
+  }>(sql`select * from staff_schedule()`);
+  return new Map(rows.map((r) => [r.shop, !!r.hours && open(r.hours, r.day, r.minute)]));
+}
 export async function campaignView(tx: Tx, a: Actor, input: unknown) {
   const q = z.strictObject({ mallId: id.optional() }).parse(input);
   const m = await scope(tx, a, q.mallId);
@@ -131,6 +140,7 @@ export async function campaignView(tx: Tx, a: Actor, input: unknown) {
   const { rows: queue } = await tx.execute<Campaign & { today: number; total: number }>(
     sql`select c.*,coalesce(h.today,0) today,coalesce(h.total,0) total from campaign c left join campaign_counts() h on h.campaign_id=c.id order by c.created_at desc,c.id`,
   );
+  const available = await storeAvailability(tx);
   const campaigns = queue.map((c) => {
     const o = byId.get(c.offer_id),
       start = Number(c.starts),
@@ -149,7 +159,7 @@ export async function campaignView(tx: Tx, a: Actor, input: unknown) {
                   ? 'hidden'
                   : !o.agent
                     ? 'agent'
-                    : !o.hours || !open(o.hours, m.day, m.minute)
+                    : !available.get(c.store_id)
                       ? 'closed'
                       : null));
     const status =

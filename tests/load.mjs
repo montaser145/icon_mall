@@ -147,7 +147,20 @@ async function send(user, path, body) {
   assert.equal(res.statusCode, 200, path + ' ' + text.slice(0, 150));
   if (res.headers['set-cookie'])
     user.cookie = res.headers['set-cookie'].map((s) => s.split(';')[0]).join('; ');
-  if (stream) assert.match(text, /^event: progress\n.*\n\nevent: answer\n/);
+  if (stream) {
+    const stages = text
+      .split('\n\n')
+      .filter((e) => e.startsWith('event: progress\n'))
+      .map((e) => JSON.parse(e.split('data: ')[1]).stage);
+    assert.deepEqual(stages, [
+      'checking',
+      ...(body.consent ? ['interpreting'] : []),
+      'searching',
+      'inventory',
+      'ranking',
+    ]);
+    assert.equal(text.split('event: answer\n').length, 2);
+  }
   const { data } = JSON.parse(stream ? text.split('event: answer\ndata: ')[1] : text);
   return { data, duration, feedback };
 }
@@ -247,7 +260,7 @@ async function measure(n) {
       consent ? 'fixture' : 'local',
       async (u) => {
         const r = await send(u, 'agent', {
-          message: 'بدي قهوة',
+          message: consent ? 'بدي إشي يدفيني' : 'بدي قهوة',
           lang: 'ar',
           consent,
           conversation: randomUUID(),
