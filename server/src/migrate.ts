@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { migrations } from './migrations.ts';
 import pg from 'pg';
 import { z } from 'zod';
 import { connect } from './db.ts';
@@ -11,14 +10,17 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       .regex(/^[a-z][a-z0-9_]{0,62}$/)
       .parse(runtime),
   );
-  const dir = new URL('../sql/', import.meta.url);
   const db = await pool.connect();
   try {
     await db.query('BEGIN');
     await db.query("SELECT pg_advisory_xact_lock(hashtext('icon:migrations'))");
     const { rows } = await db.query(
-      `SELECT 1 FROM pg_roles WHERE rolname=$1 AND rolname<>current_user
-      AND rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb)`,
+      `SELECT 1 FROM pg_roles WHERE rolname=$1::name AND rolname<>current_user
+      AND rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)
+       AND NOT pg_has_role(rolname,current_user,'MEMBER')
+       AND NOT EXISTS (SELECT FROM pg_roles parent WHERE pg_has_role($1::name,parent.oid,'MEMBER')
+       AND (parent.rolsuper OR parent.rolbypassrls OR parent.rolcreaterole OR parent.rolcreatedb OR parent.rolreplication
+        OR parent.rolname IN ('pg_read_all_data','pg_write_all_data','pg_read_server_files','pg_write_server_files','pg_execute_server_program')))`,
       [runtime],
     );
     if (!rows.length) throw new Error('Create a dedicated restricted login first');
@@ -27,12 +29,10 @@ export async function migrate(pool: pg.Pool, runtime: string) {
     await db.query(
       'CREATE TABLE IF NOT EXISTS icon_migrations (name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz DEFAULT now())',
     );
-    const files = (await readdir(dir)).filter((f) => /^\d+_\w+\.sql$/.test(f)).sort();
+    const files = await migrations();
     const applied = (await db.query('SELECT * FROM icon_migrations ORDER BY name')).rows;
     if (applied.length > files.length) throw new Error('Database ahead of application');
-    for (const [i, file] of files.entries()) {
-      const source = await readFile(new URL(file, dir), 'utf8');
-      const digest = createHash('sha256').update(source).digest('hex');
+    for (const [i, { file, source, digest }] of files.entries()) {
       if (applied[i]) {
         if (applied[i].digest !== digest || applied[i].name !== file)
           throw new Error('Migration history mismatch: ' + file);
@@ -43,7 +43,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
     }
     await db.query(`
       GRANT USAGE ON SCHEMA public TO ${role};
-      GRANT EXECUTE ON FUNCTION identity_choices(),may_manage_team(boolean),delivery_allowed(uuid,boolean) TO ${role};
+      GRANT EXECUTE ON FUNCTION purge_expired_access(),migration_matches(jsonb),admin_step_required(),identity_choices(),may_manage_team(boolean),delivery_allowed(uuid,boolean) TO ${role};
       GRANT SELECT,INSERT,UPDATE,DELETE ON "user","account","session",verification,"twoFactor",login_challenge,login_limit,auth_context TO ${role};
       GRANT EXECUTE ON FUNCTION directory_access(boolean) TO ${role};
       GRANT SELECT ON mall_floor,directory_category,map_version,mall_unit,unit_shape,listing,occupancy,map_node,map_edge,mall_qr TO ${role};

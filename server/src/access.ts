@@ -48,10 +48,12 @@ export async function loadContext(tx: Tx, session: Session) {
     epoch: string;
     platform_owner: boolean;
     mfa: boolean;
+    admin: boolean;
     assured: boolean;
     selection: string | null;
     preview: string | null;
   }>(sql`select u.name,c.epoch,p.platform_owner,u."twoFactorEnabled" as mfa,c.assured,c.selection,
+    admin_step_required() as admin,
     case when c.preview_until>now() then c.preview_mall end as preview
     from principal p join "user" u on u.id=p.id join "session" s on s."userId"=p.id
     join auth_context c on c.session_id=s.id
@@ -65,8 +67,8 @@ export async function loadContext(tx: Tx, session: Session) {
       writable: boolean;
     }
   >(sql`select * from identity_choices()`);
-  requireAccess(row.platform_owner || members.length);
-  const needsMfa = row.platform_owner || row.mfa || members.some((m) => m.role === 'admin');
+  requireAccess(row.platform_owner || row.admin || members.length || (row.mfa && !row.assured));
+  const needsMfa = row.platform_owner || row.mfa || row.admin;
   return {
     ...row,
     user,
@@ -123,7 +125,21 @@ export async function resolve(tx: Tx, c: Context): Promise<Actor> {
 export function contextVersion(c: Context) {
   const m = c.members.find((m) => m.id === c.selection);
   return createHash('sha256')
-    .update(JSON.stringify([c.epoch, c.selection, c.preview, c.step, m?.revision, m?.writable]))
+    .update(
+      JSON.stringify([
+        c.epoch,
+        c.selection,
+        c.preview,
+        c.step,
+        c.platform_owner,
+        m?.mall_id,
+        m?.store_id,
+        m?.role,
+        m?.permissions,
+        m?.revision,
+        m?.writable,
+      ]),
+    )
     .digest('hex');
 }
 export async function view(tx: Tx, c: Context) {

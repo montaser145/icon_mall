@@ -139,6 +139,17 @@ export async function operationCommand(
           ? !!a.storeId
           : a.permissions.includes('settings'),
     );
+    // Re-authorize the exact ticket even for a previously committed request.
+    // A shop may have retained billing access while losing support access or vice versa.
+    if (op === 'shop/followUp')
+      requireAccess(
+        (
+          await tx.execute(
+            sql`select 1 from help_ticket where id=${data.id} and sender=${a.scope} and store_id=${a.storeId} and mall_id=${a.mallId}`,
+          )
+        ).rowCount,
+        404,
+      );
   } else if ('kind' in data)
     requireAccess(a.storeId && a.permissions.includes(data.kind === 'support' ? 'm.settings' : 'm.billing'));
   else requireAccess(a.permissions.includes('settings'));

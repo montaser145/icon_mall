@@ -47,7 +47,13 @@ async function checked(res: Response) {
   requireAccess(res.ok, res.status >= 500 ? 503 : res.status === 429 ? 429 : 401);
   return res.json();
 }
-export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, provider?: Engine) {
+export async function buildApp(
+  pool: pg.Pool,
+  config: Settings,
+  send?: Sender,
+  provider?: Engine,
+  maintenanceReady: () => boolean = () => true,
+) {
   await checkRuntime(pool);
   const db = database(pool);
   const auth = identity(pool, config, send).api;
@@ -62,7 +68,11 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
     reply
       .header('cache-control', 'no-store')
       .header('x-request-id', r.id)
-      .header('x-content-type-options', 'nosniff');
+      .header('x-content-type-options', 'nosniff')
+      .header('cross-origin-resource-policy', 'same-origin')
+      .header('referrer-policy', 'no-referrer')
+      .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    requireAccess(r.headers['sec-fetch-site'] !== 'cross-site');
     if (r.method === 'POST') {
       requireAccess(r.headers.origin === config.origin);
       requireAccess(r.headers['content-type']?.split(';')[0].trim() === 'application/json', 415);
@@ -157,7 +167,12 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
   }
   app.get('/health/live', async () => ({ ok: true }));
   app.get('/health/ready', async () => {
-    await pool.query('select 1 from principal limit 0');
+    requireAccess(maintenanceReady(), 503);
+    try {
+      await checkRuntime(pool);
+    } catch {
+      throw new Fault(503);
+    }
     return { ok: true };
   });
   app.get('/v1/identity/options', async (r) => result(r, { sms: !!send }));

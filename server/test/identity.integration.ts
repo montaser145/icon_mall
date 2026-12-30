@@ -98,7 +98,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 13);
+  assert.equal(await migrate(owner, name), 14);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -2664,6 +2664,220 @@ test('P12 only confirmed visits count and reordering or finishing never duplicat
   assert.equal(after.done - before.done, 1);
 });
 
+test('P13 live readiness and startup agree after a change to RLS, grants or migration history', async () => {
+  const ready = async (status: number) => {
+    const response = await app.inject({ url: '/health/ready' });
+    assert.equal(response.statusCode, status);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    if (status === 503) {
+      assert.deepEqual(Object.keys(response.json()).sort(), ['code', 'ok', 'requestId']);
+      assert.equal((await app.inject({ url: '/health/live' })).statusCode, 200);
+      await assert.rejects(checkRuntime(pool));
+    }
+  };
+  await ready(200);
+  const changes = [
+    [
+      'grant references(id) on public.help_ticket to ' + name,
+      'revoke references(id) on public.help_ticket from ' + name,
+    ],
+    [
+      'alter table public.guest_session no force row level security',
+      'alter table public.guest_session force row level security',
+    ],
+    [
+      'grant truncate on public.billing_posting to ' + name,
+      'revoke truncate on public.billing_posting from ' + name,
+    ],
+    [
+      'grant update(cost) on public.agent_attempt to ' + name,
+      'revoke update(cost) on public.agent_attempt from ' + name,
+    ],
+    [
+      'revoke execute on function scoped_report(date,date,int,boolean) from ' + name,
+      'grant execute on function scoped_report(date,date,int,boolean) to ' + name,
+    ],
+    ['grant pg_read_all_data to ' + name, 'revoke pg_read_all_data from ' + name],
+    [
+      "insert into icon_migrations(name,digest) values('999_extra.sql','invalid')",
+      "delete from icon_migrations where name='999_extra.sql'",
+    ],
+  ];
+  for (const [change, undo] of changes) {
+    await owner.query(change);
+    try {
+      await ready(503);
+    } finally {
+      await owner.query(undo);
+    }
+    await ready(200);
+  }
+});
+test('P13 a membership permission change rotates the context even without a revision bump', async () => {
+  const c = client();
+  await account('restricted13', 'owner', a, store);
+  await c.login('restricted13');
+  await owner.query("update membership set permissions=array['m.settings'] where id=$1", [
+    member.restricted13,
+  ]);
+  await c.request('/v1/scope', undefined, 409);
+  assert.deepEqual((await c.request('/v1/session')).permissions, ['m.settings']);
+  for (const view of [reports12, queue10, catalog, controls6, audit11, '/v1/staff'])
+    await c.request(view, undefined, 403);
+});
+test('P13 existing shop sessions lose all data grants when an admin role requires MFA', async () => {
+  const c = client();
+  await account('dual13', 'owner', a, store);
+  await c.login('dual13');
+  const sid = (await owner.query('select id from "session" where "userId"=$1', [ids.dual13])).rows[0].id;
+  await provision(owner, {
+    kind: 'membership',
+    accountId: ids.dual13,
+    role: 'admin',
+    mallId: b,
+    storeId: null,
+  });
+  assert.equal((await c.request('/v1/session')).step, 'enroll-mfa');
+  await c.request(reports12, undefined, 403);
+  const db = await pool.connect();
+  try {
+    await db.query('begin');
+    await db.query(
+      "select set_config('icon.actor',$1,true),set_config('icon.sid',$2,true),set_config('icon.mall',$3,true),set_config('icon.store',$4,true)",
+      [ids.dual13, sid, a, store],
+    );
+    for (const table of [
+      'identity_choices()',
+      'catalog_item',
+      'billing_invoice',
+      'help_ticket',
+      'store',
+      'mall',
+    ])
+      assert.equal((await db.query('select * from ' + table)).rowCount, 0, table);
+  } finally {
+    await db.query('rollback');
+    db.release();
+  }
+});
+test('P13 100 malls share three pooled connections with independent visitor sessions', async () => {
+  const malls = (
+    await owner.query(
+      `insert into mall(name,saas_end) select 'Isolated '||i,now()+interval '1 day' from generate_series(1,100)i returning id,name`,
+    )
+  ).rows;
+  const guests = malls.map(() => client());
+  const visitors = new Set<string>();
+  for (let start = 0; start < malls.length; start += 50)
+    await Promise.all(
+      malls.slice(start, start + 50).map(async (m, i) => {
+        const c = guests[start + i],
+          url = guest(m.id) + '/session';
+        const visit = await c.request(url, {});
+        assert.equal(visit.mallName, m.name);
+        const same = await c.request(url);
+        assert.equal(same.visitorId, visit.visitorId);
+        visitors.add(visit.visitorId);
+        const other = malls[(start + i + 1) % malls.length].id;
+        await c.request(guest(other) + '/session', undefined, 401);
+      }),
+    );
+  assert.equal(visitors.size, 100);
+  for (const table of [
+    'mall',
+    'guest',
+    'guest_session',
+    'journey',
+    'catalog_item',
+    'notification',
+    'agent_turn',
+    'coupon',
+    'billing_invoice',
+  ])
+    assert.equal((await pool.query('select * from ' + table)).rowCount, 0, table);
+});
+test('P13 all staff data views remain closed in preview, even against a different selected mall', async () => {
+  await root.request('preview', { mallId: a });
+  try {
+    for (const path of [
+      reports12 + '?mallId=' + b,
+      queue10 + '?mallId=' + b,
+      controls6 + '?mallId=' + b,
+      '/v1/platform/malls',
+      '/v1/profile',
+      audit11,
+      box11,
+      cases11,
+      catalog,
+      '/v1/staff',
+    ])
+      await root.request(path, undefined, 403);
+    await root.request(platform + 'placement', { mallId: b, enabled: true }, 403, match(1));
+  } finally {
+    await root.request('endPreview', {});
+  }
+});
+
+test('P13 logout and expiry clear floor anchors, maintenance preserves active visits and counters', async () => {
+  const first = client(),
+    second = client(),
+    third = client(),
+    url = guest(a) + '/session';
+  const scan = { zone: 'floor-0-gate-a' };
+  const x = await first.request(url, scan),
+    y = await second.request(url, scan),
+    z = await third.request(url, scan);
+  const state = async (s: string) =>
+    (await owner.query('select qr_id,arrived_node from guest_session where id=$1', [s])).rows[0];
+  assert.ok((await state(x.sessionId)).qr_id);
+  await first.request(url, undefined, 200, {}, 'DELETE');
+  assert.equal((await state(x.sessionId)).qr_id, null);
+  await owner.query("update guest_session set expires_at=now()-interval '1 minute' where id=$1", [
+    y.sessionId,
+  ]);
+  await owner.query(
+    "insert into login_limit values('old13',1,now()-interval '1 second'),('new13',1,now()+interval '1 day')",
+  );
+  await pool.query('select purge_expired_access()');
+  assert.equal((await state(y.sessionId)).qr_id, null);
+  assert.ok((await state(z.sessionId)).qr_id);
+  assert.deepEqual(
+    (await owner.query("select bucket from login_limit where bucket in ('old13','new13')")).rows,
+    [{ bucket: 'new13' }],
+  );
+  await second.request(url, undefined, 401);
+  assert.equal((await third.request(url)).sessionId, z.sessionId);
+});
+test('P13 sensitive API responses are same-origin, no-store and carry only safe errors', async () => {
+  for (const url of ['/v1/session', '/v1/identity/options', '/v1/not-found']) {
+    const r = await app.inject({ url });
+    assert.equal(r.headers['cross-origin-resource-policy'], 'same-origin');
+    assert.equal(r.headers['referrer-policy'], 'no-referrer');
+    assert.equal(r.headers['cache-control'], 'no-store');
+    assert.equal(r.headers['x-content-type-options'], 'nosniff');
+    assert.ok(r.headers['x-request-id']);
+  }
+  const r = await app.inject({ url: '/v1/session', headers: { 'sec-fetch-site': 'cross-site' } });
+  assert.equal(r.statusCode, 403);
+  assert.deepEqual(r.json(), { ok: false, code: 'forbidden', requestId: r.headers['x-request-id'] });
+});
+
+test('P13 support retries honor the current ticket grant even with retained billing rights', async () => {
+  const c = client();
+  await account('follow13', 'owner', a, store);
+  await c.login('follow13');
+  const { id } = await c.request(open11, { ...sample11, kind: 'support' });
+  const headers = { ...match(1), 'idempotency-key': randomUUID() };
+  const action = commands + 'shop/followUp';
+  const reply = await c.request(action, response11(id), 200, headers);
+  assert.deepEqual(await c.request(action, response11(id), 200, headers), reply);
+  await owner.query("update membership set permissions=array['m.billing'],revision=revision+1 where id=$1", [
+    member.follow13,
+  ]);
+  await c.request('/v1/session');
+  await c.request(action, response11(id), 404, headers);
+  assert.equal((await owner.query('select * from help_reply where ticket_id=$1', [id])).rowCount, 1);
+});
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));
   await owner.query("update icon_migrations set digest='changed' where name='002_scope.sql'");
