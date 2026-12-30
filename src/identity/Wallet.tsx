@@ -53,23 +53,38 @@ export default function Wallet({
             Math.max(0, d.until! - d.asOf - elapsed),
           );
         } else {
-          const delay = Math.min(
-            10000,
-            ...d.coupons.filter((c) => c.state === 'ready').map((c) => c.expiresAt - d.asOf - elapsed),
-          );
+          const ready = d.coupons.filter((c) => c.state === 'ready');
+          const ends = Math.min(...ready.map((c) => c.expiresAt - d.asOf - elapsed));
+          // Quick while a code is shown, so it closes soon after the cashier used it.
           timer = window.setTimeout(
             () => {
-              if (delay < 10000) set(undefined);
+              const now = d.asOf + performance.now() - start;
+              set({
+                ...d,
+                coupons: d.coupons.map((c) =>
+                  c.state === 'ready' && c.expiresAt <= now ? { ...c, state: 'expired', code: undefined } : c,
+                ),
+              });
               void update();
             },
-            Math.max(100, delay + 10),
+            Math.max(100, Math.min(ready.length ? 10000 : 60000, ends + 10)),
           );
         }
       } catch (e) {
         if (signal.aborted) return;
-        set(undefined);
-        if (e instanceof ApiFault && e.status === 401) expired();
-        else
+        if (e instanceof ApiFault && e.status === 401) return expired();
+        if (offer) set(undefined);
+        else {
+          // The code must stay readable at the till without a network. The cashier's check decides.
+          warn(
+            t(
+              'لا يوجد اتصال الآن. الرمز ما زال ظاهرًا، والكاشير يتحقق منه.',
+              'No connection. Your code stays here and the cashier checks it.',
+            ),
+          );
+          timer = window.setTimeout(() => void update(), 10000);
+        }
+        if (offer)
           warn(
             e instanceof ApiFault && [409, 410].includes(e.status)
               ? t(

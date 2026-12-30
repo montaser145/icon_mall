@@ -327,6 +327,14 @@ export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<
                   {i.approved?.end && i.approved.end <= page.asOf && (
                     <span>{t('انتهت مدة العرض', 'Offer expired')}</span>
                   )}
+                  {i.priceChanged && (
+                    <b>
+                      {t(
+                        'مخفي عن الزوار: تغيّر سعر المنتج. عدّل العرض وأعد إرساله.',
+                        'Hidden from visitors: the product price changed. Edit and resubmit this offer.',
+                      )}
+                    </b>
+                  )}
                   {i.approved?.start && i.approved.start > page.asOf && (
                     <span>{t('مجدول', 'Scheduled')}</span>
                   )}

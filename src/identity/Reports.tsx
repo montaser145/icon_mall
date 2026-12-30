@@ -20,6 +20,7 @@ type Demand = {
   totals: Stats;
   searches?: number;
   misses?: number;
+  wanted?: { word: string; n: number }[];
   categories: { name: Label; demand: number; misses: number | null }[];
   stores: { name: Label; stats: Stats }[];
   offers: ({ name: Label } & Pick<Stats, 'views' | 'sponsored' | 'issued' | 'redeemed'>)[];
@@ -40,6 +41,7 @@ type Usage = Meter & {
   questions: number;
   pending: number;
   unfinished: number;
+  partial: boolean;
   perVisitor: number | null;
   perConversation: number | null;
   perQuestion: number | null;
@@ -153,6 +155,23 @@ function DemandPanel({ d, since }: { d: Demand; since: string }) {
           </div>
         ))}
       </section>
+      {!!d.wanted?.length && (
+        <section className="cat-panel" data-wanted>
+          <h2>{t('مطلوب وغير متوفر في المول', 'Asked for, not sold here')}</h2>
+          <small>
+            {t(
+              'منتجات بحث عنها الزوار ولا يعرضها أي محل حاليًا. لا يُحفظ نص السؤال.',
+              'Products visitors looked for that no store offers now. Questions are not stored.',
+            )}
+          </small>
+          {d.wanted.map((w) => (
+            <div className="rp-row" key={w.word}>
+              <span dir="auto">{w.word}</span>
+              <b>{num(w.n)}</b>
+            </div>
+          ))}
+        </section>
+      )}
       {d.stores.length > 0 && (
         <section className="cat-panel">
           <h2>{t('أداء المحلات', 'Store performance')}</h2>
@@ -228,6 +247,14 @@ function UsagePanel({ u, limits, tz }: { u: Usage; limits: Limits; tz: string })
           )}
         </small>
         <h3>{t('متوسط التكلفة', 'Average cost')}</h3>
+        {u.partial && (
+          <p role="note">
+            {t(
+              'المتوسط تقريبي: بعض الأسئلة لم تكتمل أو لم تُسوَّ تكلفتها بعد.',
+              'Approximate: some questions are unfinished or not settled yet.',
+            )}
+          </p>
+        )}
         <Figures
           rows={[
             [t('لكل زائر', 'Per visitor'), usd(u.perVisitor)],
@@ -236,12 +263,7 @@ function UsagePanel({ u, limits, tz }: { u: Usage; limits: Limits; tz: string })
             [t('للمحاولة', 'Per attempt'), usd(u.perAttempt)],
           ]}
         />
-        <small>
-          {t(
-            'تعني الشرطة أن العيّنة فارغة أو أن الحساب غير مكتمل.',
-            'A dash means an empty sample or incomplete attribution.',
-          )}
-        </small>
+        <small>{t('تعني الشرطة أن العيّنة فارغة.', 'A dash means an empty sample.')}</small>
       </section>
       <section className="cat-panel">
         <h2>{t('تفاصيل التوكنز', 'Token breakdown')}</h2>
@@ -371,7 +393,7 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
   const [usage, switchTab] = useState(platform);
   const [error, fail] = useState(''),
     [invalid, warn] = useState(false);
-  const [result, set] = useState<{ key: string; data: Report | { locked: true } }>();
+  const [result, set] = useState<{ path: string; data: Report | { locked: true } }>();
   const path = '/views/reports?' + period + (platform ? '&mallId=' + mall : '');
   const key = path + '#' + version;
   useEffect(() => {
@@ -381,12 +403,13 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
       api<Report | { locked: true }>(path, { signal: c.signal, context: s.context })
         .then((data) => {
           if (c.signal.aborted) return;
-          set({ key, data });
+          set({ path, data });
           fail('');
         })
         .catch((e) => {
           if (c.signal.aborted) return;
-          set(undefined);
+          // Keep the figures on the screen, with their time, when only the connection is gone.
+          if (e instanceof ApiFault && e.status < 500) set(undefined);
           fail(errorText(e));
           if (e instanceof ApiFault && [401, 403, 409].includes(e.status)) sync();
         });
@@ -401,7 +424,7 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
       document.removeEventListener('visibilitychange', resume);
     };
   }, [key, path, s.context, sync]);
-  const report = result?.key === key ? result.data : undefined;
+  const report = result?.path === path ? result.data : undefined;
   return (
     <>
       <div className="rp-row">
@@ -484,10 +507,9 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
           )}
         </>
       )}
-      {error ? (
-        <p role="alert">{error}</p>
-      ) : !report ? (
-        <p role="status">{t('جارٍ تحميل التقرير…', 'Loading report…')}</p>
+      {error && <p role="alert">{error}</p>}
+      {!report ? (
+        !error && <p role="status">{t('جارٍ تحميل التقرير…', 'Loading report…')}</p>
       ) : report.locked ? (
         <p className="cat-panel" role="status">
           {t(
@@ -515,10 +537,10 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
             </div>
           )}
           {usage && report.usage && report.limits ? (
-            <UsagePanel key={key} u={report.usage} limits={report.limits} tz={report.timezone} />
+            <UsagePanel key={path} u={report.usage} limits={report.limits} tz={report.timezone} />
           ) : (
             report.demand && (
-              <DemandPanel key={key} d={report.demand} since={time(report.since, report.timezone)} />
+              <DemandPanel key={path} d={report.demand} since={time(report.since, report.timezone)} />
             )
           )}
         </>
