@@ -37,6 +37,9 @@ export default function Structure({
   const [store, choose] = useState(data.stores[0]?.id ?? '');
   const [next, move] = useState('');
   const [level, floor] = useState(data.floors[0]?.id ?? '');
+  const [landmark, selectLandmark] = useState('');
+  const point = data.landmarks.find((p) => p.id === landmark);
+  const anchors = data.places.filter((p) => p.floorId === level);
   const [code, qr] = useState(data.qrs[0]?.id ?? '');
   const row = data.directory.find((x) => x.id === store);
   const unit = data.units.find((x) => x.id === next);
@@ -80,6 +83,12 @@ export default function Structure({
       const field = (key: string) => String(form.get(key) ?? '');
       const name = { ar: field('ar'), en: field('en') };
       switch (kind) {
+        case 'place':
+          send({ kind, type: field('type'), floorId: level, name, anchor: field('anchor') || undefined });
+          break;
+        case 'placeEdit':
+          send({ kind, id: landmark, active: form.has('active'), name });
+          break;
         case 'qr':
           send({ kind, nodeId: field('node'), slug: field('slug') });
           break;
@@ -345,6 +354,74 @@ export default function Structure({
               {save}
             </form>
           </details>
+        </section>
+        <section className="card col">
+          <h2>{t('المداخل والمرافق', 'Entrances and facilities')}</h2>
+          <label className="f">
+            {t('الموقع', 'Place')}
+            <select
+              className="inp"
+              name="landmark"
+              value={landmark}
+              onChange={(e) => selectLandmark(e.target.value)}
+            >
+              <option value="">{t('إضافة موقع', 'New location')}</option>
+              {data.landmarks.map((x) => (
+                <option value={x.id} key={x.id}>
+                  {floorName(x.floorId)} · {n(x.name)}
+                  {!x.active ? ' ×' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <form
+            key={landmark + level + data.map.revision}
+            data-place
+            className="col"
+            onSubmit={submit(point ? 'placeEdit' : 'place')}
+          >
+            {point ? (
+              <label>
+                <input type="checkbox" name="active" defaultChecked={point.active} />
+                {t('نشط · التعطيل يوقف رموز الموقع', 'Active · disabling also stops QR codes')}
+              </label>
+            ) : (
+              <>
+                <label className="f">
+                  {t('الطابق', 'Floor')}
+                  <select className="inp" value={level} onChange={(e) => floor(e.target.value)}>
+                    {data.floors.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {n(f.name)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <select name="type" className="inp" aria-label={t('نوع الموقع', 'Place type')}>
+                  <option value="entrance">{t('مدخل', 'Entrance')}</option>
+                  <option value="facility">{t('مرفق', 'Facility')}</option>
+                </select>
+                {anchors.length > 0 ? (
+                  <label className="f">
+                    {t('استخدم نفس موقع النقطة على الخريطة', 'Use the same map position as')}
+                    <select className="inp" name="anchor" required>
+                      {anchors.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {n(a.name)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <small>
+                    {t('أول نقطة في الطابق، دون مسار مرسوم.', 'First floor point, no mapped route yet.')}
+                  </small>
+                )}
+              </>
+            )}
+            <Names value={point?.name} />
+            {save}
+          </form>
         </section>
       </fieldset>
     </div>

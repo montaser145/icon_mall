@@ -12,23 +12,33 @@ function minor(raw: string) {
 }
 async function thumbnail(file: File) {
   if (file.size > 12000000 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw Error();
-  const bitmap = await createImageBitmap(file);
+  const bitmap =
+    typeof createImageBitmap === 'function' ? await createImageBitmap(file).catch(() => null) : null;
+  const url = bitmap ? '' : URL.createObjectURL(file);
+  const source = bitmap ?? new Image();
+
   try {
+    if (source instanceof HTMLImageElement) {
+      source.src = url;
+      await source.decode();
+    }
+    if (!source.width || !source.height || source.width * source.height > 64000000) throw Error();
     const canvas = document.createElement('canvas'),
-      scale = Math.min(1, 480 / Math.max(bitmap.width, bitmap.height));
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      scale = Math.min(1, 480 / Math.max(source.width, source.height));
+    canvas.width = Math.max(1, Math.round(source.width * scale));
+    canvas.height = Math.max(1, Math.round(source.height * scale));
     const ctx = canvas.getContext('2d')!;
     ctx.fillStyle = '#fff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
     for (const quality of [0.82, 0.62, 0.42, 0.25]) {
       const url = canvas.toDataURL('image/jpeg', quality);
       if (url.length <= 100000) return url;
     }
     throw Error();
   } finally {
-    bitmap.close();
+    bitmap?.close();
+    if (url) URL.revokeObjectURL(url);
   }
 }
 export type Editing = { kind: Kind; row?: Item };
@@ -249,28 +259,38 @@ export default function CatalogEditor({
             </label>
           </>
         )}
-        <label>
-          {t('صورة (اختياري)', 'Photo (optional)')}
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            disabled={busy}
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (!file) return;
-              working(true);
-              fail('');
-              try {
-                preview(await thumbnail(file));
-              } catch {
-                fail(t('تعذرت قراءة الصورة. اختر صورة أصغر.', 'Cannot read image. Choose a smaller photo.'));
-              } finally {
-                working(false);
-              }
-            }}
-          />
-        </label>
+        {(['gallery', 'camera'] as const).map((kind) => (
+          <label key={kind}>
+            {kind === 'camera'
+              ? t('التقاط صورة', 'Take photo')
+              : image
+                ? t('استبدال الصورة', 'Replace photo')
+                : t('صورة (اختياري)', 'Photo (optional)')}
+            <input
+              type="file"
+              data-photo={kind}
+              capture={kind === 'camera' ? 'environment' : undefined}
+              accept="image/jpeg,image/png,image/webp"
+              disabled={busy}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                working(true);
+                fail('');
+                try {
+                  preview(await thumbnail(file));
+                } catch {
+                  fail(
+                    t('تعذرت قراءة الصورة. اختر صورة أصغر.', 'Cannot read image. Choose a smaller photo.'),
+                  );
+                } finally {
+                  working(false);
+                }
+              }}
+            />
+          </label>
+        ))}
       </div>
       {image && (
         <div className="cat-actions">

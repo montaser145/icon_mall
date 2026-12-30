@@ -97,7 +97,7 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 17);
+  assert.equal(await migrate(owner, name), 18);
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });
@@ -1219,6 +1219,7 @@ let behavior = 'ok';
 const provider = engine(
   { OPENAI_API_KEY: 'fixture', ICON_AI_CEILING_NANO: '100000000', ICON_AI_MODELS: JSON.stringify(models) },
   async (url, options) => {
+    if (String(url).includes('/v1/models/')) return Response.json({ id: String(url).split('/').pop() });
     const data = JSON.parse(String(options?.body));
     assert.ok(!JSON.stringify(data).includes(productId ?? 'secret-not-set'));
     if (String(url).endsWith('/input_tokens'))
@@ -2161,6 +2162,12 @@ test('P16 group coupon binds quantity and total, release and redeem operate in u
   const check = await desk9.request(pos9 + 'check', { code: coupon.code });
   assert.equal(check.quote.priceMinor, 1700);
   assert.equal(check.quote.quantity, 2);
+  assert.deepEqual(check.inventory, { physical: 4, held: 2, available: 2 });
+  const keeper = client();
+  await account('stock16', 'owner', a, store);
+  await keeper.login('stock16');
+  await keeper.request(commands + 'shop/stock', { id: product, units: 1, stock: 'in' }, 409, match(1));
+  await keeper.request(commands + 'shop/stock', { id: product, stock: 'out' }, 409, match(1));
   await other.send({ ...body, quantity: 3 }, 409);
   const cancel = await w.send({ op: 'cancel', id: coupon.id });
   await w.confirm(cancel.proof);
@@ -3114,6 +3121,171 @@ test('P13 support retries honor the current ticket grant even with retained bill
   await c.request('/v1/session');
   await c.request(action, response11(id), 404, headers);
   assert.equal((await owner.query('select * from help_reply where ticket_id=$1', [id])).rowCount, 1);
+});
+
+const manage16 = '/v1/commands/manage',
+  view16 = '/v1/views/manage';
+test('P16.2 scoped onboarding creates real owners, never duplicates or grants a caller-selected role', async () => {
+  const data = {
+    op: 'store',
+    name: 'New outlet',
+    account: 'Outlet owner',
+    phone: '0598876777',
+    password: pw,
+  };
+  const h = { 'idempotency-key': randomUUID() };
+  await shop.request(manage16, data, 403);
+  await manager.request(manage16, { ...data, role: 'super' }, 422);
+  const result = await manager.request(manage16, data, 200, h);
+  assert.deepEqual(await manager.request(manage16, data, 200, h), result);
+  await manager.request(manage16, data, 409);
+  assert.equal((await owner.query("select id from store where name='New outlet'")).rowCount, 1);
+  phones.created16 = data.phone;
+  const user = client();
+  const s = await user.login('created16');
+  assert.equal(s.role, 'owner');
+  assert.equal(s.storeId, result.id);
+  assert.equal(s.mallId, a);
+  await user.request(view16 + '?mallId=' + b, undefined, 403);
+  await manager.request(manage16, { ...data, op: 'mall' }, 403);
+  const created = await root.request(manage16, {
+    ...data,
+    op: 'mall',
+    phone: '0598876778',
+    name: 'New mall',
+  });
+  assert.ok((await root.request('/v1/platform/malls')).some((r: { id: string }) => r.id === created.id));
+  phones.admin16 = '0598876778';
+  assert.equal((await client().login('admin16')).step, 'enroll-mfa');
+  await root.request('preview', { mallId: a });
+  try {
+    await root.request(manage16, data, 403);
+  } finally {
+    await root.request('endPreview', {});
+  }
+});
+test('P16.2 entrance linked to a map point, QR deactivation and visitor isolation', async () => {
+  const map = await manager.request(structureUrl);
+  const anchor = map.places[0];
+  const body = {
+    kind: 'place',
+    type: 'entrance',
+    anchor: anchor.id,
+    floorId: anchor.floorId,
+    name: { ar: 'مدخل المكتبة', en: 'Library gate' },
+  };
+  const run = (b: object, r: number, status = 200) =>
+    manager.request(commands + 'admin/structure', b, status, match(r));
+  await run({ ...body, floorId: randomUUID() }, map.map.revision, 404);
+  const placed = await run(body, map.map.revision);
+  const qr = await run({ kind: 'qr', nodeId: placed.id, slug: 'gate-library' }, placed.revision);
+  const v = client(),
+    url = guest(a) + '/session',
+    scan = { zone: 'gate-library' };
+  assert.equal((await v.request(url, scan)).location.nodeId, placed.id);
+  const change = await run({ kind: 'placeEdit', id: placed.id, name: body.name, active: false }, qr.revision);
+  await v.request(url, scan, 404);
+  await run({ kind: 'toggle', id: qr.id, enabled: true }, change.revision, 404);
+});
+test('P16.2 favorite stores follow this device, hidden across malls, with explicit privacy reset', async () => {
+  const v = client(),
+    other = client(),
+    path = guest(a) + '/personal';
+  await v.request(guest(a) + '/session', {});
+  await other.request(guest(a) + '/session', {});
+  const entry = (await v.request(guest(a) + '/directory')).directory[0];
+  const body = { op: 'favorite', storeId: entry.id, save: true };
+  await v.request(path, { ...body, storeId: randomUUID() }, 404);
+  await v.request(path, body);
+  await v.request(path, body);
+  assert.deepEqual(
+    (await v.request(path)).favorites.map((s: { id: string }) => s.id),
+    [entry.id],
+  );
+  assert.deepEqual((await other.request(path)).favorites, []);
+  await v.request(guest(a) + '/session', undefined, 200, {}, 'DELETE');
+  await v.request(guest(a) + '/session', {});
+  assert.equal((await v.request(path)).favorites.length, 1);
+  await v.request(guest(b) + '/session', {});
+  assert.deepEqual((await v.request(guest(b) + '/personal')).favorites, []);
+  await v.request(path, { op: 'clear' }, 422);
+  await v.request(path, { op: 'clear', confirmed: true });
+  assert.deepEqual((await v.request(path)).favorites, []);
+});
+test('P16.2 owner hours and relocation requests are scoped and require admin review', async () => {
+  const user = client();
+  await account('moving16', 'owner', a, store);
+  await user.login('moving16');
+  const info = await user.request(view16);
+  const hours = { opens: 0, closes: 1440, days: [0, 1, 2, 3, 4, 5, 6] };
+  const data = { op: 'schedule', hours, minutes: 30, revision: info.revision };
+  await user.request(manage16, { ...data, storeId: two }, 422);
+  await user.request(manage16, data);
+  await user.request(manage16, data, 409);
+  let saved = await user.request(view16);
+  assert.ok(saved.closedUntil > Date.now());
+  const v = client();
+  await v.request(guest(a) + '/session', {});
+  const offerId = await deal9();
+  await v.request(guest(a) + '/coupons', { op: 'claim', offerId }, 409);
+  await user.request(manage16, { ...data, minutes: 0, revision: saved.revision });
+  await v.request(guest(a) + '/coupons', { op: 'claim', offerId });
+  const structure = await manager.request(structureUrl);
+  const floorId = structure.floors[0].id;
+  const unit = await manager.request(
+    commands + 'admin/structure',
+    { kind: 'unit', floorId, number: 9856 },
+    200,
+    match(structure.map.revision),
+  );
+  saved = await user.request(view16);
+  assert.ok(saved.units.some((u: { id: string }) => u.id === unit.id));
+  await user.request(manage16, { op: 'move', unit: unit.id, note: 'move', revision: saved.revision });
+  const item = (await manager.request(view16)).requests.find((r: { storeId: string }) => r.storeId === store);
+  const decision = { op: 'decision', storeId: store, revision: item.revision, approve: true, reason: '' };
+  await user.request(manage16, decision, 403);
+  await manager.request(manage16, decision);
+  await manager.request(manage16, decision, 409);
+  assert.equal((await user.request(view16)).status, 'approved');
+  assert.equal(
+    (await owner.query('select unit_id from occupancy where store_id=$1 and ended_at is null', [store]))
+      .rows[0].unit_id,
+    unit.id,
+  );
+});
+test('P16.2 verified platform-only provider probe and one-time reconciliation against frozen rates', async () => {
+  await manager.request(manage16, { op: 'probe' }, 403);
+  const probe = await root.request(manage16, { op: 'probe' });
+  assert.ok(probe.models.length && probe.models.every((m: { ok: boolean }) => m.ok));
+  const {
+    rows: [r],
+  } = await owner.query(
+    'select * from agent_attempt where mall_id=$1 and completed_at is null and cardinality(buckets)=4 limit 1',
+    [a],
+  );
+  assert.ok(r);
+  await owner.query("update agent_attempt set started_at=now()-interval '1 hour' where id=$1", [r.id]);
+  const d = await root.request(view16 + '?mallId=' + a);
+  assert.ok(d.pending.some((m: { id: string }) => m.id === r.id));
+  const body = {
+    op: 'settle',
+    mallId: a,
+    id: r.id,
+    input: 10,
+    output: 5,
+    reference: 'Provider receipt 0012',
+  };
+  await manager.request(manage16, body, 403);
+  await root.request(manage16, { ...body, mallId: b }, 409);
+  await root.request(manage16, { ...body, input: 99999 }, 409);
+  const h = { 'idempotency-key': randomUUID() };
+  await root.request(manage16, body, 200, h);
+  await root.request(manage16, body, 200, h);
+  await root.request(manage16, body, 409);
+  assert.equal(
+    Number((await owner.query('select cost from agent_attempt where id=$1', [r.id])).rows[0].cost),
+    10 * Number(r.input_rate) + 5 * Number(r.output_rate),
+  );
 });
 test('migration runner refuses changed history or a privileged runtime login', async () => {
   await assert.rejects(migrate(owner, adminUrl.username));

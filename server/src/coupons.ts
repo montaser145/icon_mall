@@ -115,7 +115,12 @@ export async function register(
   const {
     rows: [row],
   } = await tx.execute<{ r: Reply }>(sql`select coupon_register(${op},${hash},${key},${mark}) r`);
-  return checked(row.r);
+  const result = checked(row.r);
+  if (result.result === 'valid' && result.attemptId) {
+    const [row] = (await tx.execute(sql`select stock_snapshot(null,${result.attemptId}) as inventory`)).rows;
+    if (row.inventory) result.inventory = row.inventory;
+  }
+  return result;
 }
 export async function activity(tx: Tx, a: Actor) {
   requireAccess(a.storeId && a.permissions.includes('m.coupons'));

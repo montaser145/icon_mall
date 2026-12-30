@@ -15,6 +15,7 @@ const paths: Record<string, string> = {
   store: 'M4 11v10h16V11M2 8l3-5h14l3 5c0 5-7 5-7 0 0 5-6 5-6 0 0 5-7 5-7 0zM9 21v-6h6v6',
   billing: 'M3 5h18v14H3zM3 10h18M6 15h4',
   moderation: 'M7 4H4v17h16V4h-3M8 2h8v5H8zM8 14l3 3 5-6',
+  manage: 'M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z',
   campaigns: 'M3 9h4l13-5v16l-13-5H3zM8 15l2 6H6l-2-6M7 9v6',
   ai: 'M11 3c0 6-3 9-9 9 6 0 9 3 9 9 0-6 3-9 9-9-6 0-9-3-9-9zM19 2v5m-2.5-2.5h5',
   health: 'M2 12h5l3-9 4 18 3-9h5',

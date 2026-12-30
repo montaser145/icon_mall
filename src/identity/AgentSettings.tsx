@@ -47,7 +47,7 @@ function readNano(s: string) {
   if (amount > 1e15) throw Error();
   return amount;
 }
-function HoursEditor({ h, set }: { h: Hours; set: (v: Hours) => void }) {
+export function HoursEditor({ h, set }: { h: Hours; set: (v: Hours) => void }) {
   const time = (n: number) =>
     String(Math.floor((n % 1440) / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
   const days = t('الأحد الإثنين الثلاثاء الأربعاء الخميس الجمعة السبت', 'Sun Mon Tue Wed Thu Fri Sat').split(

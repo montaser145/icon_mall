@@ -228,3 +228,12 @@
  .geo header:has(.geo-help) .row b {font-size:15px}
  .geo header:has(.geo-help) .cp-link {padding-inline:7px}
 }
+.personal-hero{border-radius:22px;padding:clamp(18px,5vw,36px);background:var(--wine);color:white}
+.personal-hero h1{margin:0 0 18px;font-size:clamp(22px,5vw,34px);color:white}
+.personal-hero .geo-chip{margin:4px 0 0 6px;background:var(--yellow);color:var(--wine)}
+.geo .fav{min-width:44px;gap:5px;margin:3px}
+.geo .fav span{font-size:22px}
+.geo .fav[aria-pressed=true]{background:var(--wine);color:white}
+.geo footer{flex-wrap:wrap}
+.geo nav a{min-width:0}
+@media(max-width:500px){.geo nav a{font-size:clamp(12px,3.8vw,15px);padding-inline:0;flex:1 1 auto}.geo nav a:nth-child(-n+2){flex:1 1 auto}.geo nav{gap:1px}}

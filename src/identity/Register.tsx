@@ -3,7 +3,13 @@ import { api, ApiFault, digits, errorText, type Active } from './api';
 import { description, PromiseDetails, type Outcome, type Quote } from './Coupon';
 import { t } from '../i18n';
 
-type Result = { result: Outcome; quote?: Quote; replayed?: boolean; attemptId: string };
+type Result = {
+  inventory?: { physical: number | null; held: number; available: number | null };
+  result: Outcome;
+  quote?: Quote;
+  replayed?: boolean;
+  attemptId: string;
+};
 const normalize = (x: string) => digits(x).toUpperCase().replace(/[ -]/g, '');
 const valid = (x: string) => /^[A-Z0-9]{12}$/.test(x);
 async function decode(source: CanvasImageSource, width: number, height: number) {
@@ -193,6 +199,20 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
                     : t('تم الصرف بنجاح', 'Redeemed successfully')
                   : description(result.result)}
             </strong>
+            {result.inventory && (
+              <div className="cp-details" data-inventory>
+                <span>
+                  {t('المخزون الفعلي', 'On hand')} · {result.inventory.physical ?? t('غير محدد', 'Untracked')}
+                </span>
+                <span>
+                  {t('محجوز', 'Reserved')} · {result.inventory.held}
+                </span>
+                <strong>
+                  {t('المتاح للحجز', 'Available to reserve')} ·{' '}
+                  {result.inventory.available ?? t('غير محدد', 'Untracked')}
+                </strong>
+              </div>
+            )}
             {checked && (
               <>
                 <PromiseDetails q={checked} />

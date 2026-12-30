@@ -29,6 +29,7 @@ export type Results = Meta & {
 export type Structure = Meta & {
   map: MapInfo;
   units: { id: string; number: number; floorId: string; shapeId: string | null; storeId: string | null }[];
+  landmarks: (Named & { kind: string; floorId: string; active: boolean })[];
   qrs: { id: string; nodeId: string; slug: string; enabled: boolean }[];
   stores: { id: string; name: string }[];
 };

@@ -6,7 +6,7 @@ import type { Engine } from './agentProvider.ts';
 
 const nano = z.int().min(0).max(1e15);
 const text = z.string().trim().min(1).max(250);
-const hours = z
+export const hours = z
   .strictObject({
     opens: z.int().min(0).max(1439),
     closes: z.int().min(1).max(1440),
@@ -66,6 +66,15 @@ export async function policy(tx: Tx) {
   }>(
     sql`select settings,enabled,monthly::float8,daily::float8,per_session::float8 as "perSession",revision::text from agent_policy where mall_id=scope_id('mall')`,
   );
+  if (p) {
+    const times = await tx.execute<{ id: string; hours: Options['hours'] | null; until_ms: number | null }>(
+      sql`select * from store_times()`,
+    );
+    for (const row of times.rows) {
+      const h = row.until_ms != null ? { ...defaults.hours, days: [] } : row.hours;
+      if (h) p.settings.exceptions.unshift({ storeId: row.id, hours: h });
+    }
+  }
   return p ?? { settings: defaults, enabled: false, monthly: 0, daily: 0, perSession: 0, revision: '0' };
 }
 export async function controls(tx: Tx, a: Actor, input: unknown, engine?: Engine) {

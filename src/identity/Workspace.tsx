@@ -293,6 +293,7 @@ function Team({ all, s, run }: Props & { all: Member[] }) {
     </div>
   );
 }
+const Manage = lazy(() => import('./Manage'));
 export function Workspace(props: Props) {
   const { route, s, toggle, run, accept, busy, error, logout, go, sync } = props;
   const portal = portalOf(s);
@@ -322,6 +323,21 @@ export function Workspace(props: Props) {
     (['staff', 'structure', 'subs', 'moderation', 'ai'] as const).every((p) => s.permissions.includes(p))
   )
     items.push({ k: 'pilot', label: t('التجربة الميدانية', 'Field pilot') });
+  if (
+    !s.preview &&
+    (s.role === 'super' ||
+      s.permissions.includes('m.store') ||
+      (s.permissions.includes('stores') &&
+        (s.permissions.includes('staff') || s.permissions.includes('structure'))))
+  )
+    items.push({
+      k: 'manage',
+      label: s.storeId
+        ? t('إدارة محلي', 'My store')
+        : s.role === 'super'
+          ? t('إدارة المنصة', 'Platform setup')
+          : t('إدارة المحلات', 'Store management'),
+    });
   if (s.permissions.includes('structure')) items.push({ k: 'structure', label: t('الخريطة', 'Map') });
   if (s.memberships.length > 1) items.push({ k: 'switch', label: t('تبديل الجهة', 'Switch') });
   if (!s.preview)
@@ -414,6 +430,11 @@ export function Workspace(props: Props) {
                     portal={portal}
                     sync={sync}
                   />
+                </Suspense>
+              )}
+              {page === 'manage' && (
+                <Suspense fallback={<p role="status">…</p>}>
+                  <Manage key={s.context} s={s} sync={sync} />
                 </Suspense>
               )}
               {page === 'pilot' && (

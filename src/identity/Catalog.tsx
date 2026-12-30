@@ -89,7 +89,14 @@ function Controls({
         >
           <label>
             {t('عدد القطع في المخزون', 'Units on hand')}
-            <input name="units" type="number" required min={0} max={1000000} defaultValue={i.units ?? ''} />
+            <input
+              name="units"
+              type="number"
+              required
+              min={i.inventory?.held ?? 0}
+              max={1000000}
+              defaultValue={i.units ?? ''}
+            />
           </label>
           <button type="submit" className="btn">
             {t('حفظ الكمية', 'Update quantity')}
@@ -110,6 +117,7 @@ function Controls({
       {i.kind === 'product' && (
         <button
           className="btn"
+          disabled={!!i.inventory?.held}
           onClick={() => send('shop/stock', { id: i.id, stock: i.stock === 'in' ? 'out' : 'in' }, i)}
         >
           {i.stock === 'in' ? t('تسجيل النفاد', 'Mark sold out') : t('إعادة للمخزون', 'Restock')}
@@ -318,6 +326,12 @@ export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<
                   <span>{caption(i.state)}</span>
                   {i.held && <b>{caption('hold')}</b>}
                   {i.kind === 'product' && <span>{caption(i.stock)}</span>}
+                  {i.inventory && (
+                    <small data-inventory>
+                      {t('محجوز', 'Reserved')} {i.inventory.held} · {t('متاح', 'Available')}{' '}
+                      {i.inventory.available ?? t('غير محدد', 'Untracked')}
+                    </small>
+                  )}
                   {i.units != null && (
                     <span>
                       {t('القطع', 'Units')} · {i.units}

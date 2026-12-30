@@ -82,6 +82,7 @@ const scopedTables = [
   'store',
   'guest',
   'guest_session',
+  'store_service',
   'membership',
   'access_log',
   'command_result',
@@ -132,6 +133,9 @@ export async function checkRuntime(pool: pg.Pool) {
  AND has_function_privilege('public.pilot_snapshot()','EXECUTE')
  AND has_function_privilege('public.directory_entries(uuid,boolean)','EXECUTE')
  AND has_function_privilege('public.identity_choices()','EXECUTE')
+ AND has_function_privilege('public.enroll_business(boolean,text,text,text,text,uuid)','EXECUTE')
+ AND has_function_privilege('public.stock_snapshot(uuid,uuid)','EXECUTE')
+ AND NOT has_function_privilege('public.inventory_before_closure()','EXECUTE')
  AND has_column_privilege('public.guest_session','entry_keys','UPDATE')
  AND has_function_privilege('public.coupon_action(text,uuid,text,text,text,integer)','EXECUTE')
  AND has_function_privilege('public.coupon_register(text,text,text,text)','EXECUTE')

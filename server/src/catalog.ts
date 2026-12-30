@@ -159,7 +159,7 @@ export async function catalogStaff(tx: Tx, a: Actor, query: unknown, secret: str
   const cursor = pagination(secret, ['staff', a.session, a.scope], q);
   const { rows } = await tx.execute<{
     id: string;
-  }>(sql`select i.id,i.kind,i.revision::text,i.store_id as "storeId",s.name as "storeName",case when i.state='draft' and scope_id('store') is null then i.approved else i.candidate end as candidate,i.approved,i.state,i.stock,i.units,i.pub,i.held,
+  }>(sql`select i.id,i.kind,i.revision::text,i.store_id as "storeId",s.name as "storeName",case when i.state='draft' and scope_id('store') is null then i.approved else i.candidate end as candidate,i.approved,i.state,i.stock,i.units,case when i.kind='product' and scope_id('store') is not null then stock_snapshot(i.id,null) end as inventory,i.pub,i.held,
  (select p.approved->'name' from catalog_item p where p.id=i.draft_product_id and p.mall_id=i.mall_id and (scope_id('store') is not null or i.state<>'draft')) as "productName",
  (select p.approved->'name' from catalog_item p where p.id=i.product_id and p.mall_id=i.mall_id) as "approvedProductName",
  (select jsonb_agg(h order by h.revision desc) from (select action,reason,revision,floor(extract(epoch from at)*1000) as at from catalog_event e
@@ -324,6 +324,11 @@ export async function catalogCommand(
       action = body.on ? 'hold' : 'release';
       change = sql`held=${body.on}`;
     } else if ('stock' in body) {
+      // The product lock above serializes quantity edits with coupon claims and redemptions.
+      const [{ held }] = (
+        await tx.execute<{ held: number }>(sql`select (stock_snapshot(${old.id},null)->>'held')::int as held`)
+      ).rows;
+      requireAccess(held === 0 || (body.units !== undefined && body.units >= held), 409);
       action = body.stock;
       change = sql`stock=${body.stock},units=${body.units ?? (body.stock === 'out' ? 0 : null)}`;
     } else if ('pub' in body) {

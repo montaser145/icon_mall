@@ -1,3 +1,4 @@
+import { personal } from './personal.ts';
 import { guestSupport } from './operations.ts';
 import { wallet } from './coupons.ts';
 import { journey, directions } from './journey.ts';
@@ -55,6 +56,18 @@ export function agentRoutes(
       return work(tx, visit);
     });
   }
+  app.route({
+    method: ['GET', 'POST'],
+    url: '/v1/visitor/:mallId/personal',
+    handler: async (r) => {
+      z.strictObject({}).parse(r.query);
+      requireAccess(r.method !== 'POST' || !!r.body, 422);
+      const data = await authorized(r, (tx, v) =>
+        personal(tx, v.visitor, v.days, r.method === 'POST' ? r.body : undefined),
+      );
+      return { ok: true, requestId: r.id, data };
+    },
+  });
   for (const op of ['complaint', 'support', 'inbox', 'read']) {
     const post = op === 'complaint' || op === 'read';
     app.route({

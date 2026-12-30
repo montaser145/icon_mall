@@ -1,3 +1,4 @@
+import { management, manage } from './manage.ts';
 import { reports } from './reports.ts';
 import { operationView, operations, operationCommand } from './operations.ts';
 import { campaignOps, campaignView, campaignCommand } from './campaigns.ts';
@@ -181,6 +182,12 @@ export async function buildApp(
     return { ok: true };
   });
   app.get('/v1/identity/options', async (r) => result(r, { sms: !!send }));
+  app.get('/v1/views/manage', (r) =>
+    scoped(r, async (tx, c) => management(tx, await resolve(tx, c), r.query, provider)),
+  );
+  app.post('/v1/commands/manage', { config: { rateLimit: { max: 30, timeWindow: 60000 } } }, (r) =>
+    scoped(r, async (tx, c) => manage(tx, await resolve(tx, c), key(r), r.body, config.secret, provider)),
+  );
   app.get('/v1/platform/malls', (r) =>
     scoped(r, async (tx, c) => {
       requireAccess(c.platform_owner && !c.step && !c.preview);

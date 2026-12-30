@@ -50,6 +50,7 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
         if (zone !== null) {
           const clean = new URL(location.href);
           clean.searchParams.delete('zone');
+          if (!clean.hash) clean.hash = '#v-stores';
           history.replaceState(history.state, '', clean);
         }
         set({ ...data, deadline: started + data.expiresAt - data.asOf });
@@ -109,7 +110,7 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
           error={error}
           expired={expired}
           finish={act}
-          route={page}
+          route={page || (zone !== null ? 'v-stores' : 'v-home')}
         />
       </Suspense>
     );
@@ -122,6 +123,12 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
         </button>
       </div>
       <h1>{t('زيارة المول', 'Mall visit')}</h1>
+      <small>
+        {t(
+          'يستخدم الموقع ملف تعريف لربط الزيارة والمفضلة والكوبونات بهذا المتصفح. يمكنك إدارة بياناتك من الرئيسية.',
+          'A cookie links visits, favorites and coupons to this browser. Manage data from Home.',
+        )}
+      </small>
       {error && <p role="alert">{error}</p>}
       {!busy && retryable && (
         <button type="button" className="btn main" data-retry-entry onClick={() => retry((i) => i + 1)}>
@@ -133,7 +140,7 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
       ) : busy ? (
         <p role="status">{t('جارٍ التحقق من الموقع…', 'Checking location…')}</p>
       ) : zone !== null && error ? (
-        <a className="btn" href={'?mall=' + mall + '#v-home'}>
+        <a className="btn" href={'?mall=' + mall + '#v-stores'}>
           {t('متابعة دون الرمز', 'Continue without the code')}
         </a>
       ) : (

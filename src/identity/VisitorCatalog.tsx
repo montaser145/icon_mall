@@ -66,12 +66,14 @@ export default function VisitorCatalog({
     update();
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('focus', resume);
+    window.addEventListener('online', resume);
     window.addEventListener('pageshow', resume);
     return () => {
       controller?.abort();
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('focus', resume);
+      window.removeEventListener('online', resume);
       window.removeEventListener('pageshow', resume);
     };
   }, [url, version, expired]);

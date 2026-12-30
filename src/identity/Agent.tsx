@@ -131,9 +131,11 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
     let c: AbortController | undefined,
       timer: number,
       ready = false,
+      loading = false,
       revision: number | undefined,
       conversation: string | undefined;
     const load = async (initial: boolean) => {
+      loading = true;
       c?.abort();
       clearTimeout(timer);
       c = new AbortController();
@@ -194,17 +196,26 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
         if (e instanceof ApiFault && e.status === 401) expired();
         else fail(errorText(e));
       } finally {
-        if (!signal.aborted) wait('');
+        if (!signal.aborted) {
+          loading = false;
+          wait('');
+        }
       }
     };
     const resume = () => {
-      if (!document.hidden && ready) void load(false);
+      if (!document.hidden && ready && !loading) void load(false);
     };
     void load(true);
+    // Re-read state only. Never resubmit a potentially paid question on reconnect.
+    const reconnect = () => {
+      if (!document.hidden && !loading && !c?.signal.aborted) void load(false);
+    };
+    window.addEventListener('online', reconnect);
     document.addEventListener('visibilitychange', resume);
     return () => {
       c?.abort();
       clearTimeout(timer);
+      window.removeEventListener('online', reconnect);
       document.removeEventListener('visibilitychange', resume);
     };
   }, [base, expired, work, lang]);

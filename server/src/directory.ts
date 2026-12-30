@@ -334,9 +334,22 @@ export async function structure(tx: Tx, a: Actor) {
     )
   ).rows;
   const stores = (await tx.execute(sql`select id,name from store where active order by name,id`)).rows;
-  return { ...info, map, units, qrs, stores, directory: await entries(tx, map.id, true) };
+  const landmarks = (
+    await tx.execute(
+      sql`select id,kind,name,active,floor_id as "floorId" from map_node where map_id=${map.id} and kind in ('entrance','facility') order by floor_id,id`,
+    )
+  ).rows;
+  return { ...info, map, units, qrs, stores, landmarks, directory: await entries(tx, map.id, true) };
 }
 const command = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('place'),
+    floorId: id,
+    anchor: id.optional(),
+    type: z.enum(['entrance', 'facility']),
+    name,
+  }),
+  z.strictObject({ kind: z.literal('placeEdit'), id, name, active: z.boolean() }),
   z.strictObject({ kind: z.literal('qr'), nodeId: id, slug }),
   z.strictObject({ kind: z.literal('toggle'), id, enabled: z.boolean() }),
   z.strictObject({ kind: z.literal('floor'), level: z.number().int().min(-10).max(200), name }),
@@ -378,13 +391,42 @@ export async function editStructure(tx: Tx, a: Actor, key: string, revision: str
       return row.id;
     };
     switch (input.kind) {
+      case 'place': {
+        // Co-locate with a verified waypoint. Do not invent a path through store walls.
+        await changed(sql`select id from mall_floor where id=${input.floorId}`);
+        if (input.anchor) {
+          target = await changed(sql`insert into map_node(mall_id,map_id,floor_id,kind,name,x,y)
+          select mall_id,map_id,floor_id,${input.type},${data(input.name)},x,y from map_node
+          where id=${input.anchor} and map_id=${map.id} and floor_id=${input.floorId} and kind<>'unit' and active returning id`);
+          await tx.execute(sql`insert into map_edge(mall_id,map_id,a,b,length,accessible,points)
+          select mall_id,map_id,id,${target},1,true,jsonb_build_array(jsonb_build_array(x,y),jsonb_build_array(x,y)) from map_node
+          where id=${input.anchor} and map_id=${map.id}`);
+        } else {
+          target = await changed(
+            sql`insert into map_node(mall_id,map_id,floor_id,kind,name,x,y)
+          select ${mall},${map.id},${input.floorId},${input.type},${data(input.name)},0,0
+          where not exists(select from map_node where map_id=${map.id} and floor_id=${input.floorId} and active) returning id`,
+            409,
+          );
+        }
+        break;
+      }
+      case 'placeEdit':
+        target = await changed(
+          sql`update map_node set name=${data(input.name)},active=${input.active} where id=${input.id} and map_id=${map.id} and kind in ('entrance','facility') returning id`,
+        );
+        if (!input.active)
+          await tx.execute(
+            sql`update mall_qr set enabled=false where node_id=${target} and map_id=${map.id}`,
+          );
+        break;
       case 'qr':
         target = await changed(sql`insert into mall_qr(mall_id,map_id,node_id,slug)
  select mall_id,map_id,id,${input.slug} from map_node where id=${input.nodeId} and map_id=${map.id} and active and kind<>'unit' returning id`);
         break;
       case 'toggle':
         target = await changed(
-          sql`update mall_qr set enabled=${input.enabled} where id=${input.id} and map_id=${map.id} returning id`,
+          sql`update mall_qr set enabled=${input.enabled} where id=${input.id} and map_id=${map.id} and (not ${input.enabled} or exists(select from map_node n where n.map_id=mall_qr.map_id and n.id=mall_qr.node_id and n.active)) returning id`,
         );
         break;
       case 'floor':

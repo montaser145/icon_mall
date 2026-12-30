@@ -129,6 +129,7 @@ try {
       ICON_AI_MODELS: JSON.stringify([{ model: 'fixture-model', input: 100, output: 300 }]),
     },
     async (url) => {
+      if (String(url).endsWith('/models/fixture-model')) return Response.json({ id: 'fixture-model' });
       if (String(url).endsWith('/input_tokens')) return Response.json({ input_tokens: 100 });
       modelCalls++;
       return Response.json({
@@ -321,6 +322,15 @@ try {
   await g.goto(origin + '/?mall=' + mallId + '#v-home');
   await g.getByText('ابدأ الزيارة').click();
   await g.getByText('جلستك كزائر فعّالة.').waitFor();
+  await g.locator('[data-visitor-home]').waitFor();
+  await check(g, 'Visitor home');
+  await g.context().setOffline(true);
+  await g.locator('[data-offline]').waitFor();
+  await g.context().setOffline(false);
+  await g.locator('[data-offline]').waitFor({ state: 'hidden' });
+  await g.locator('a[href="#v-privacy"]').tap();
+  await g.locator('[data-privacy]').waitFor();
+  await check(g, 'Offline recovery and privacy');
   await g.reload();
   await g.getByText('إنهاء الزيارة').click();
   await g.getByText('انتهت زيارتك.').waitFor();
@@ -581,6 +591,13 @@ try {
   await merchant.fill('[name=ar]', 'باقة ورد');
   await merchant.fill('[name=en]', 'Roses');
   await merchant.fill('[name=price]', '١٢٫٥٠');
+  const picture = await merchant.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1]);
+  const pick16 = { name: 'product.png', mimeType: 'image/png', buffer: Buffer.from(picture, 'base64') };
+  await merchant.locator('[data-photo=camera]').setInputFiles(pick16);
+  await merchant.locator('.cat-actions img').waitFor();
+  await merchant.getByText('إزالة الصورة', { exact: true }).click();
+  await merchant.locator('[data-photo=gallery]').setInputFiles(pick16);
+  await merchant.locator('.cat-actions img').waitFor();
   await check(merchant, '320 touch product editor and Arabic price');
   await tap(merchant, 'أرسل للموافقة');
   const product = merchant.locator('article[data-kind=product]');
@@ -1283,6 +1300,7 @@ try {
   await tap(merchant, 'EN');
   await exact(merchant, 'Closed').waitFor();
   await check(merchant, 'P11 320 English closed support deep link survives reload');
+  await tap(merchant, 'ع');
   const visitor11 = await page(320);
   current = visitor11;
   await visitor11.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-agent');
@@ -1344,6 +1362,126 @@ try {
   await s.getByText('1500.00 USD').first().waitFor();
   assert.equal(await s.locator('.bill-invoice').count(), 1);
   await check(s, 'platform annual USD invoice isolated from store payments');
+  // P16.2 mobile workspaces. Keep activation, catalog publishing and invitations separate.
+  const enter16 = async (screen) => {
+    current = screen;
+    await screen.setViewportSize({ width: 320, height: 800 });
+    await screen.locator('[data-key=manage]').click();
+    await screen.locator('.mg-grid').waitFor();
+  };
+  const create16 = async (screen, name, number) => {
+    const form = screen.locator('[data-create]');
+    await form.locator('[name=name]').fill(name);
+    await form.locator('[name=account]').fill('Member 16');
+    await form.locator('[name=phone]').fill(number);
+    await form.locator('[name=password]').fill(pw);
+    await form.locator('button[type=submit]').click();
+    await screen.locator('.mg [role=status]').filter({ hasText: 'تم الحفظ' }).waitFor();
+    await screen.locator('.mg-grid').waitFor();
+  };
+  // Simulate a disconnected provider with four outstanding budget holds.
+  const creator16 = await owner.connect();
+  let pending16;
+  try {
+    await creator16.query('begin');
+    await creator16.query(
+      "select set_config('icon.mall',$1,true),set_config('icon.subject','test-pending16',true)",
+      [mallId],
+    );
+    await creator16.query("insert into guest(mall_id,subject) values($1,'test-pending16')", [mallId]);
+    pending16 = await creator16.query(
+      `with session as (insert into guest_session(mall_id,visitor_id,token_digest,expires_at)
+      select $1,id,'pending16',now()+interval '1 hour' from guest where subject='test-pending16' returning id),
+    turn as (insert into agent_turn(mall_id,session_id,nonce,digest,conversation)
+      select $1,id,'pending16','pending16',gen_random_uuid() from session returning id,session_id),
+    holds as (insert into agent_meter(bucket,mall_id,held)
+      select 'pending16:'||n,case when n>1 then $1::uuid end,40000 from generate_series(1,4) n returning bucket)
+    insert into agent_attempt(mall_id,session_id,turn_id,attempt,model,input_rate,output_rate,input_max,output_max,reserved,buckets,caps,started_at)
+      select $1,session_id,id,1,'mobile-pending',100,300,100,100,40000,array(select bucket from holds),array_fill(100000,array[4]),now()-interval '1 hour' from turn returning id`,
+      [mallId],
+    );
+    await creator16.query('commit');
+  } catch (e) {
+    await creator16.query('rollback');
+    throw e;
+  } finally {
+    creator16.release();
+  }
+  await enter16(s);
+  await s.locator('[data-probe]').click();
+  await s.locator('[data-model=true]').waitFor();
+  await check(s, 'P16.2 320 platform model access without generation');
+  const selector16 = s.locator('.mg-grid select');
+  if ((await selector16.inputValue()) !== mallId) await selector16.selectOption(mallId);
+  const settlement16 = s.locator('details').filter({ hasText: 'mobile-pending' });
+  await settlement16.locator('summary').tap();
+  await settlement16.locator('[name=input]').fill('30');
+  await settlement16.locator('[name=output]').fill('10');
+  await settlement16.locator('[name=reference]').fill('test-statement-16');
+  await settlement16.locator('input[type=checkbox]').check();
+  await check(s, 'P16.2 320 platform settlement with provider reference');
+  await settlement16.locator('button').tap();
+  await s.locator('.mg [role=status]').filter({ hasText: 'تم الحفظ' }).waitFor();
+  await s.locator('.mg-grid').waitFor();
+  assert.equal(await settlement16.count(), 0);
+  assert.equal(
+    (await owner.query('select cost::int from agent_attempt where id=$1', [pending16.rows[0].id])).rows[0]
+      .cost,
+    6000,
+  );
+  assert.equal(
+    (await owner.query("select from agent_meter where bucket like 'pending16:%' and held=0 and spent=6000"))
+      .rowCount,
+    4,
+  );
+  await create16(s, 'Mobile mall 16', phone(81));
+  assert.equal((await owner.query("select from mall where name='Mobile mall 16'")).rowCount, 1);
+  await enter16(a);
+  await create16(a, 'Mobile store 16', phone(82));
+  assert.equal(
+    (await owner.query("select from store where name='Mobile store 16' and mall_id=$1", [mallId])).rowCount,
+    1,
+  );
+  await check(a, 'P16.2 320 mall administrator registers store and owner');
+  await a.locator('[data-key=structure]').click();
+  const form16 = a.locator('[data-place]');
+  await form16.locator('select[name=type]').selectOption('facility');
+  await form16.locator('[name=ar]').fill('مكتب المعلومات');
+  await form16.locator('[name=en]').fill('Info desk');
+  await form16.locator('button[type=submit]').click();
+  await a
+    .locator('[name=landmark] option')
+    .filter({ hasText: 'مكتب المعلومات' })
+    .waitFor({ state: 'attached' });
+  await check(a, 'P16.2 320 facility on a published floor');
+  await enter16(merchant);
+  const schedule = merchant.locator('[data-schedule]');
+  await schedule.locator('[name=custom]').check();
+  await schedule.locator('[name=minutes]').selectOption('30');
+  await check(merchant, 'P16.2 320 merchant working days and closure');
+  await schedule.locator('button').last().click();
+  await schedule
+    .locator('[name=minutes] option')
+    .filter({ hasText: 'إلغاء الإغلاق' })
+    .waitFor({ state: 'attached' });
+  await schedule.locator('[name=minutes]').selectOption('0');
+  await schedule.locator('button').last().click();
+  await schedule
+    .locator('[name=minutes] option')
+    .filter({ hasText: 'حسب الدوام' })
+    .waitFor({ state: 'attached' });
+  const request16 = merchant.locator('[data-relocate]');
+  await request16.locator('textarea').fill('Mobile request 16');
+  await request16.locator('button').click();
+  await merchant.getByText('بانتظار الإدارة', { exact: true }).waitFor();
+  await enter16(a);
+  const decision = a.locator('[data-decision]').filter({ hasText: 'Mobile request 16' });
+  await decision.locator('input').fill('No available space');
+  await decision.locator('[value=reject]').click();
+  await a.locator('.mg [role=status]').filter({ hasText: 'تم الحفظ' }).waitFor();
+  await merchant.locator('.mg .row button').first().click();
+  await merchant.getByText(/No available space/).waitFor();
+  await check(merchant, 'P16.2 relocation decision reaches merchant');
   const offline = await page(375);
   await offline.route('**/v1/**', (r) => r.abort());
   await offline.goto(origin + '/?demo=1#platform-home');

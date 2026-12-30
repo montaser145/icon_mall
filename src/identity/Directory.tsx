@@ -1,3 +1,4 @@
+import { Personal, usePersonal } from './Personal';
 import { useUnread } from './Unread';
 import { StaffIcon } from '../ui/StaffIcon';
 import { useJourney, JourneyPage, VisitLink, AddStop, type Journey } from './Journey';
@@ -458,7 +459,23 @@ export default function Directory({
   const wallet = path === 'v-coupons' || path.startsWith('v-coupons/') || path.startsWith('v-cancel/');
   const support = path === 'v-support' || path.startsWith('v-support/') || path === 'v-inbox';
   const unread = useUnread(base);
-  const planning = support || path === 'v-visit' || wallet;
+  const home = !path || path === 'v-home' || path === 'v-privacy';
+  const personal = usePersonal(base, home || path === 'v-stores', expired);
+  const [offline, disconnected] = useState(!navigator.onLine);
+  useEffect(() => {
+    const lost = () => disconnected(true);
+    const online = () => {
+      disconnected(false);
+      refresh((i) => i + 1);
+    };
+    window.addEventListener('offline', lost);
+    window.addEventListener('online', online);
+    return () => {
+      window.removeEventListener('offline', lost);
+      window.removeEventListener('online', online);
+    };
+  }, []);
+  const planning = home || support || path === 'v-visit' || wallet;
   const assisting = path === 'v-agent' || path === 'v-chat';
   const shopping = path === 'v-catalog' || path.startsWith('v-catalog/');
   const touring = path === 'v-map' || path.startsWith('v-map/');
@@ -614,6 +631,9 @@ export default function Directory({
         </button>
       </header>
       <nav>
+        <a href="#v-home" aria-current={home ? 'page' : undefined}>
+          {t('الرئيسية', 'Home')}
+        </a>
         <a href="#v-agent" aria-current={assisting ? 'page' : undefined}>
           {t('المساعد', 'Assistant')}
         </a>
@@ -632,6 +652,26 @@ export default function Directory({
           {t('الخريطة', 'Map')}
         </a>
       </nav>
+      {offline && (
+        <p role="status" className="card" data-offline>
+          {t(
+            'انقطع الاتصال. قد تكون البيانات قديمة. لم نُعد إرسال أي عملية تلقائيًا.',
+            'Offline. Data may be stale. No actions have been resubmitted.',
+          )}
+        </p>
+      )}
+      {(home || path === 'v-stores') && personal.issue}
+      {home && (
+        <Personal
+          key={path}
+          clearedLocation={() => {
+            setManual('');
+            refresh((i) => i + 1);
+          }}
+          model={personal}
+          privacy={path === 'v-privacy'}
+        />
+      )}
       {support ? (
         <Suspense fallback={loading()}>
           <Operations
@@ -654,7 +694,7 @@ export default function Directory({
             expired={expired}
           />
         </Suspense>
-      ) : planning ? (
+      ) : planning && !home ? (
         <JourneyPage j={j} />
       ) : (
         <VisitLink j={j} />
@@ -806,6 +846,7 @@ export default function Directory({
                       {name(s.floorId)} · {t('وحدة', 'Unit')} {s.unit}
                     </p>
                     {n(s.way) && <small>{n(s.way)}</small>}
+                    {personal.button(s.id, s.name)}
                     <AddStop j={j} add={[{ source: 'directory', storeId: s.id }]} />
                     {s.hasCatalog && (
                       <a className="geo-chip" href={'#v-catalog/' + s.id}>
@@ -837,6 +878,7 @@ export default function Directory({
         <button className="geo-chip" disabled={busy} onClick={finish}>
           {j.active ? t('خروج من الجلسة', 'Sign out of session') : t('إنهاء الزيارة', 'End visit')}
         </button>
+        {!home && <a href="#v-privacy">{t('الخصوصية', 'Privacy')}</a>}
         <a href="#login">{t('دخول الموظفين', 'Staff login')}</a>
       </footer>
     </main>

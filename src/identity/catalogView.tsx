@@ -34,6 +34,7 @@ export type Item = {
   held: boolean;
   stock: 'in' | 'out';
   units: number | null;
+  inventory?: { held: number; available: number | null } | null;
   productName?: Label;
   approvedProductName?: Label;
   pub: string;
