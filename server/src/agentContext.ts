@@ -4,16 +4,20 @@ export function redact(text: string) {
   return text.replace(/[\w.+-]+@[\w.-]+/g, '…').replace(/(?:[+٠-٩۰-۹\d][- .]*){7,}/g, '…');
 }
 type Ref = { storeId?: string; itemId?: string; place?: string };
+// `aside` is a remark such as "thanks" or "which one?". It never changes what the visitor is looking for.
 export type Selection = {
   placementTurn?: string;
   call: Intent;
   skip: string[];
-  focus?: Ref;
+  focus?: Ref | Ref[];
   ambiguous?: boolean;
+  aside?: 'chat';
 };
-export type Working = Selection & { results: Ref[]; history: Intent[] };
+type Task = { call: Intent; skip: string[]; results: Ref[] };
+// `task` is the last product search. A side question ("where is the lift?") replaces the current call, not the task.
+export type Working = Selection & { results: Ref[]; history: Intent[]; task?: Task };
 export type Filters = Pick<Intent, 'maxMinor' | 'people' | 'floor' | 'offersOnly'>;
-type Summary = Filters & { tool: Intent['tool']; query: string; near: boolean };
+type Summary = Filters & { tool: Intent['tool']; query: string; near: boolean; minMinor: number | null };
 export const filters = ({ maxMinor, people, floor, offersOnly }: Intent): Filters => ({
   maxMinor,
   people,
@@ -23,14 +27,21 @@ export const filters = ({ maxMinor, people, floor, offersOnly }: Intent): Filter
 export const meaningful = (f: Filters) =>
   f.maxMinor !== null || f.people !== null || f.floor !== null || f.offersOnly;
 export function summary(call: Intent): Summary {
-  return { ...filters(call), tool: call.tool, query: call.query, near: call.near };
+  return {
+    ...filters(call),
+    minMinor: call.minMinor ?? null,
+    tool: call.tool,
+    query: call.query,
+    near: call.near,
+  };
 }
 export function references(cards: Ref[]) {
   return cards.map(({ storeId, itemId, place }) => ({ storeId, itemId, place }));
 }
 export function remember(prev: Working | null, selection: Selection, cards: Ref[]): Working {
-  if (selection.ambiguous && prev) return prev;
-  const { call } = selection;
+  const { aside, ...rest } = selection;
+  if ((rest.ambiguous || aside) && prev) return prev;
+  const { call } = rest;
   // Keep search terms and stable references in working memory, never transcripts, quotes or route anchors.
   const safe = {
     ...call,
@@ -38,36 +49,42 @@ export function remember(prev: Working | null, selection: Selection, cards: Ref[
     exclude: call.exclude.map(redact).slice(0, 12),
     query: redact(call.query),
   };
+  // Looking closer at one result does not replace the numbered list it came from.
+  const results = rest.focus && prev ? prev.results : references(cards);
   return {
-    ...selection,
+    ...rest,
     call: safe,
-    results: references(cards),
+    results,
+    task: safe.tool === 'recommend' ? { call: safe, skip: rest.skip, results } : prev?.task,
     history: [...(prev?.history ?? []), safe].slice(-12),
   };
 }
+const same = (a: Ref, b: Ref) => a.storeId === b.storeId && a.itemId === b.itemId && a.place === b.place;
 export function allowed(s: Selection | undefined, row: Ref) {
-  const f = s?.focus;
-  return (
-    !s?.skip.includes(row.storeId ?? row.place ?? '') &&
-    (!f || (row.storeId === f.storeId && row.itemId === f.itemId && row.place === f.place))
-  );
+  if (!s) return true;
+  const focus = s.focus ? [s.focus].flat() : [];
+  if (focus.length) return focus.some((f) => same(f, row));
+  return !s.skip.includes(row.storeId ?? row.place ?? '');
+}
+// The part of the memory a model may see: search words and limits, without identifiers or messages.
+export function about(state: Working) {
+  const call = state.call.tool === 'recommend' ? state.call : state.task?.call;
+  if (!call) return;
+  const { query, maxMinor, minMinor, people, floor, offersOnly, near, exclude } = call;
+  return { query, maxMinor, minMinor: minMinor ?? null, people, floor, offersOnly, near, exclude };
 }
 
+const place = (words: string) => new RegExp(`(?:^| )(?:${words})(?= |$)`);
 const ordinals = [
-  /(?:^| )(?:الاول[هي]?|اول واحد|first|1st)(?: |$)/,
-  /(?:^| )(?:الثاني[ه]?|التاني[ه]?|ثاني واحد|second|2nd)(?: |$)/,
-  /(?:^| )(?:الثالث[ه]?|التالت[ه]?|ثالث واحد|third|3rd)(?: |$)/,
+  place('(?:و|ب|ل)?ا?ل?ل?اول(?:ي|ه)?|اول واحد|first|1st'),
+  place('(?:[وب]?ال|لل)[ثت]اني[ه]?|[ثت]اني واحد|second|2nd'),
+  place('(?:[وب]?ال|لل)[ثت]ال[ثت][ه]?|[ثت]ال[ثت] واحد|third|3rd'),
 ];
-export function continuation(text: string, local: Intent, prev: Working | null): Selection | undefined {
-  if (local.plan) {
-    if (/نفس الميزاني|same budget/i.test(text) && local.maxMinor === null)
-      local.maxMinor = prev?.call.maxMinor ?? null;
-    return { call: local, skip: [] };
-  }
-  if (!prev || local.tool !== 'recommend' || local.anchor) return;
-  const last = prev.call;
-
-  const q = text
+// Words that carry no product. Without them "بدي تحت الخمسين، غالي" only changes the budget.
+const filler =
+  /^(?:لا|قصدي|اقصد|خليها|خليه|خليهم|خلينا|عدل|بدل|فقط|بس|لاحد|خيارات|بنفس|نفس|طب|طيب|كمان|برضو|برضه|اللي|يكون|تكون|اشي|شي|غالي|غاليه|غاليين|كثير|كتير|شوي|مره|رخيص|رخيصه|احنا|نحنا|نحن|معي|معنا|اه|اوكي|اوك|يلا|هيك|ورجيني|ورجينا|رتبهم|رتبها|رتب|فيهم|منهم|زادت|نقصت|القي|الاقي|فرجيني|اعرض|خذني|خدني|وديني|روح|actually|instead|meant|make|it|no|same|two|just|and|ok|okay|show|we|are|me|expensive|too)$/;
+export function clean(text: string) {
+  return text
     .normalize('NFKD')
     .replace(/[\p{M}ـ]/gu, '')
     .replace(/ة/g, 'ه')
@@ -77,67 +94,101 @@ export function continuation(text: string, local: Intent, prev: Working | null):
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
-  if (/^(?:ارجع للطلب السابق|ارجع للبحث السابق|الطلب السابق|go back|previous search|undo)$/.test(q)) {
-    const previous = prev.history.at(-2);
-    return previous ? { call: previous, skip: [] } : { call: last, skip: [], ambiguous: true };
+}
+export const chat = (text: string) =>
+  /^(?:(?:شكرا|يسلمو|يسلموا|مشكور|مشكوره|تمام|ممتاز|حلو|اوك|اوكي|ماشي|طيب|مرحبا|اهلا|هلا|السلام عليكم|صباح الخير|مسا الخير|مساء الخير|يعطيك العافيه|كثير|كتير|الك|لك|thanks|thank you|ok|okay|great|hi|hello|hey|very much)(?: |$))+$/.test(
+    clean(text),
+  );
+export function continuation(text: string, local: Intent, prev: Working | null): Selection | undefined {
+  if (local.plan && !local.plan.maybe) {
+    const before = prev?.call.tool === 'recommend' ? prev.call : prev?.task?.call;
+    const maxMinor =
+      local.maxMinor ?? (/نفس الميزاني|same budget/i.test(text) ? (before?.maxMinor ?? null) : null);
+    return { call: { ...local, maxMinor }, skip: [] };
   }
-  if (!['directory', 'direct', 'route', 'recommend', 'facilities'].includes(last.tool)) return;
+  if (!prev || local.tool !== 'recommend' || local.anchor) return;
+  const q = clean(text);
+  if (
+    /^(?:ارجع للطلب السابق|ارجع للبحث السابق|الطلب السابق|ارجع|رجعني|go back|previous search|undo)$/.test(q)
+  ) {
+    const previous = prev.history.at(-2);
+    return previous ? { call: previous, skip: [] } : { call: prev.call, skip: [], ambiguous: true };
+  }
   // A fresh broad request should not silently inherit a previous product.
   if (/^(?:شو (?:في|فيه) عروض اليوم|عروض اليوم|today s offers|today.?s offers|offers today)$/.test(q)) return;
-  const index = /طابق|دور|floor/.test(q) ? -1 : ordinals.findIndex((re) => re.test(q));
+  const indexes = /طابق|دور|floor/.test(q) ? [] : ordinals.flatMap((re, i) => (re.test(q) ? [i] : []));
+  const comparing = /قارن|مقارنه|compare/.test(q);
+  const single = /^(?:غيره|غيرها|another|another one)$/.test(q);
   const other =
-    /^(?:غيرهم|غيرها|غيره|بدائل|خيارات (?:اخرى|اخري|ثانيه|تانيه)|شو كمان|more|others?|other options|something else|show more)$/.test(
+    single ||
+    /^(?:غيرهم|بدائل|خيارات (?:اخرى|اخري|ثانيه|تانيه)|شو كمان|في غيرهم|شو في غيرهم|more|others?|other options|something else|show more)$/.test(
       q,
     );
   const pronoun =
-    /^(?:(?:كم|شو|وين|كيف|بدي|قديش) )*(?:مكانه|سعره|سعرها|موقعه|محله|هدا|هذا|اوصل له|طريقه|خذني له|هو|هي|where is it|how much is it|show route|its price)$/.test(
+    /^(?:(?:كم|شو|وين|كيف|بدي|قديش|في|عليه|ارجع) )*(?:مكانه|سعره|سعرها|موقعه|محله|هدا|هذا|هاد|هاي|اوصل له|اوصله|طريقه|خذني له|خذني عليه|هو|هي|عليه|(?:خصم|عرض|تنزيل) عليه|يبعد(?: عني)?|بعيد(?: عني)?|بعده|where is it|how much is it|show route|its price|how far is it|is it on offer)$/.test(
       q,
     );
-  const removeBudget = /بدون ميزانيه|الغي الميزانيه|شيل الميزانيه|(?:remove|no|without) (?:the )?budget/.test(
-    q,
-  );
+  const removeBudget =
+    /بدون ميزانيه|الغي الميزانيه|شيل الميزانيه|(?:مش|مو) مهم (?:السعر|الميزانيه)|(?:السعر|الميزانيه) (?:مش|مو) مهم|اي سعر|any price|(?:remove|no|without) (?:the )?budget/.test(
+      q,
+    );
   const removeFloor = /كل الطوابق|اي طابق|all floors/.test(q);
   const removeGroup = /لحالي|بدون عدد|just me|no group/.test(q);
-  const removeOffer = /مش بس عروض|بدون عروض|not just offers|all products/.test(q);
+  const removeOffer = /مش بس عروض|بدون عروض|مش شرط عروض|not just offers|all products/.test(q);
   const resetExcludes = /الغي الاستثناءات|clear exclusions/.test(q);
-  const same = /بنفس الميزانيه|نفس الميزانيه|same budget/.test(q);
+  const sameBudget = /بنفس الميزانيه|نفس الميزانيه|same budget/.test(q);
   const correction = /^(?:لا |قصدي|اقصد|خليها|خليه|عدل|بدل|actually|instead|i meant|make it|no )/.test(q);
-  const cheapest = /ارخص|cheapest/.test(q);
+  const cheapest =
+    /ارخص|رخيص|اوفر|اقل (?:ال)?(?:سعر|اسعار)|cheap|(?:^| )غالي(?:ه|ين)?(?: |$)|too expensive/.test(q);
+  // A message that is only a number and words about money: "طب ل 70", "ميزانيتي صارت 50", "زيد الميزانية ل 60".
+  const aboutMoney =
+    /^(?:[بل]|لحد|بحدود|الي|صار|صارت|زيد|زيدها|زود|ارفع|ارفعها|نزل|نزلها|كبر|الميزانيه|ميزانيه|ميزانيتي|السعر|شيكل|شواكل|budget|to|is|now|up|raise|the|my)$/;
+  const rest = q
+    .replace(/ (?:بدل|instead of) \d+$/, '')
+    .split(' ')
+    .filter((w) => !filler.test(w) && !aboutMoney.test(w));
   const implicitAmount =
-    correction &&
-    q.match(
-      /^(?:لا |قصدي |اقصد |خليها |خليه |actually |instead |i meant |make it |no |الميزانيه |ميزانيتي |ب )+(\d+(?:[.٫]\d{1,2})?)(?: بدل \d+| instead)?$/,
-    );
+    rest.length === 1 &&
+    /^\d{1,7}(?:[.٫]\d{1,2})?$/.test(rest[0]) &&
+    (Number(rest[0]) >= 10 || /ميزاني|شيكل|سعر|budget/.test(q))
+      ? Number(rest[0].replace('٫', '.'))
+      : null;
+  const group = q.match(/^(?:احنا|نحنا|نحن|رح نكون|we are|for) (\d{1,2})$/)?.[1];
+  const people = local.people ?? (group ? Number(group) : null);
   const amount =
     local.maxMinor ??
-    (implicitAmount
-      ? Math.min(999999999, Math.round(Number(implicitAmount[1].replace('٫', '.')) * 100))
-      : null);
-  const subject = implicitAmount
-    ? ''
-    : local.query
-        .replace(/^(.+?) (?:مش|not|بدل) .+$/, '$1')
-        .split(' ')
-        .filter(
-          (w) =>
-            !/^(لا|قصدي|اقصد|خليها|خليه|عدل|بدل|فقط|لشخصين|شخصين|لاثنين|لاحد|خيارات|لثلاثه|اربعه|ثلاثه|بنفس|نفس|actually|instead|meant|make|it|no|same|two|just|and|طب|طيب|كمان|اللي|يكون|خلينا|اشي|شي|something)$/.test(
-              w,
-            ),
-        )
-        .join(' ');
+    (implicitAmount !== null ? Math.min(999999999, Math.round(implicitAmount * 100)) : null);
+  const ranged = local.minMinor ?? null;
+  const subject =
+    implicitAmount !== null
+      ? ''
+      : local.query
+          .split(' ')
+          .filter((w) => w && !filler.test(w))
+          .join(' ');
+  const final = /(?:^| )(?:الاخير[ه]?|اخر واحد|the last(?: one)?)(?= |$)/.test(q);
+  const refers = indexes.length > 0 || pronoun || comparing || final;
   const control =
-    other ||
-    pronoun ||
-    index >= 0 ||
-    removeBudget ||
-    removeFloor ||
-    removeGroup ||
-    removeOffer ||
-    resetExcludes;
+    other || refers || removeBudget || removeFloor || removeGroup || removeOffer || resetExcludes;
+  // "Make it 50" after "where is the lift?" is about the product search, not about the lift.
+  const money =
+    amount !== null || ranged !== null || people !== null || removeBudget || removeGroup || removeOffer;
+  const back = prev.call.tool !== 'recommend' && !!prev.task;
+  const base = back && (money || cheapest || sameBudget || local.offersOnly) ? prev.task! : prev;
+  const last = base.call;
+  if (!['directory', 'direct', 'route', 'recommend', 'facilities'].includes(last.tool)) {
+    // After an answer about opening hours, a numbered result still means the last list.
+    if (!(refers && prev.task)) return;
+  }
   if (!control && subject && subject !== last.query) {
-    if (same || correction)
+    if (sameBudget || correction)
       return {
-        call: { ...local, query: subject, maxMinor: amount ?? (same ? last.maxMinor : null) },
+        call: {
+          ...local,
+          query: subject,
+          maxMinor: amount ?? (sameBudget ? last.maxMinor : null),
+          minMinor: ranged ?? (sameBudget ? (last.minMinor ?? null) : null),
+        },
         skip: [],
       };
     return;
@@ -145,24 +196,54 @@ export function continuation(text: string, local: Intent, prev: Working | null):
   if (!control && subject && !correction) return;
   if (
     !control &&
-    amount === null &&
+    !money &&
     !local.near &&
     local.floor === null &&
     !local.offersOnly &&
-    !local.people &&
     !cheapest &&
     !local.exclude.length &&
     local.limit === 3 &&
-    !same
+    !sameBudget
   )
     return;
-  if (last.tool !== 'recommend' && !(pronoun || index >= 0 || other || removeFloor || local.floor !== null))
-    return;
+  if (last.tool !== 'recommend' && !(refers || other || removeFloor || local.floor !== null)) return;
+  if (refers) {
+    // The list on screen first. If it has no such number, the list of the task before the side question.
+    const lists = [prev, ...(back ? [prev.task!] : [])];
+    for (const list of lists) {
+      const wanted = final ? [list.results.length - 1] : comparing && !indexes.length ? [0, 1, 2] : indexes;
+      const focused = list === prev && prev.focus ? [prev.focus].flat() : [];
+      const targets = pronoun
+        ? focused.length
+          ? focused
+          : list.results.length === 1
+            ? list.results
+            : []
+        : wanted.flatMap((i) => list.results[i] ?? []);
+      const enough = pronoun
+        ? targets.length === 1
+        : comparing
+          ? targets.length > 1
+          : targets.length === wanted.length;
+      if (!enough || targets.some((r) => !(r.itemId || r.storeId || r.place))) continue;
+      const call = { ...list.call, anchor: '' };
+      if (/^(?:غير |بدون |ما بدي |except |exclude |not )/.test(q))
+        return {
+          call,
+          skip: [...new Set([...list.skip, ...targets.map((r) => (r.storeId ?? r.place)!)])].slice(-100),
+        };
+      return { call, skip: list.skip, focus: targets.length === 1 ? targets[0] : targets };
+    }
+    return { call: prev.call, skip: prev.skip, ambiguous: true };
+  }
   const call = { ...last, anchor: '' };
   if (local.limit !== 3 || /3 (?:محلات|خيارات|مطاعم|options|stores)/.test(q)) call.limit = local.limit;
-  if (removeBudget || amount !== null) call.maxMinor = removeBudget ? null : amount;
+  if (removeBudget || amount !== null || ranged !== null) {
+    call.maxMinor = removeBudget ? null : amount;
+    call.minMinor = removeBudget ? null : ranged;
+  }
   if (removeFloor || local.floor !== null) call.floor = removeFloor ? null : local.floor;
-  if (removeGroup || local.people) call.people = removeGroup ? null : local.people;
+  if (removeGroup || people !== null) call.people = removeGroup ? null : people;
   if (removeOffer || local.offersOnly) call.offersOnly = !removeOffer;
   if (local.near || cheapest) {
     call.near = !cheapest;
@@ -171,14 +252,11 @@ export function continuation(text: string, local: Intent, prev: Working | null):
   if (resetExcludes) call.exclude = [];
   else if (!control && local.exclude.length)
     call.exclude = [...new Set([...last.exclude, ...local.exclude])].slice(-12);
-  const skip = resetExcludes ? [] : [...prev.skip];
-  let focus: Ref | undefined;
-  if (index >= 0 || pronoun) {
-    const target = index >= 0 ? prev.results[index] : prev.results.length === 1 ? prev.results[0] : undefined;
-    if (!target || !(target.itemId || target.storeId || target.place)) return { call, skip, ambiguous: true };
-    if (/^(?:غير |بدون |ما بدي |except |exclude |not )/.test(q)) skip.push((target.storeId ?? target.place)!);
-    else focus = target;
+  const skip = resetExcludes ? [] : [...base.skip];
+  if (other) {
+    // "Another one" leaves out the one being looked at. "Others" leaves out all that were shown.
+    const seen = single && prev.focus ? [prev.focus].flat() : base.results;
+    skip.push(...seen.flatMap((r) => r.storeId ?? r.place ?? []));
   }
-  if (other) skip.push(...prev.results.flatMap((r) => r.storeId ?? r.place ?? []));
-  return { call, skip: [...new Set(skip)].slice(-100), focus };
+  return { call, skip: [...new Set(skip)].slice(-100) };
 }

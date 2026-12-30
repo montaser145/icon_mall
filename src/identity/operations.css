@@ -63,3 +63,8 @@
 .ops article small {
   line-height: 1.6;
 }
+/* A tap leaves the button hovered. The darker red is too close to its text. */
+.geo .ops .btn.main:hover:not(:disabled):not(.off) {
+  background: var(--red);
+  border-color: var(--red);
+}

@@ -58,13 +58,17 @@ async function check(p, title) {
   );
   assert.deepEqual(errors, []);
   if (process.env.IDENTITY_SNAPSHOTS)
-    await p.screenshot({ path: process.env.IDENTITY_SNAPSHOTS + '/' + (checks + 1) + '.png' });
+    await p.screenshot({
+      path: process.env.IDENTITY_SNAPSHOTS + '/' + (checks + 1) + '.png',
+    });
   if (!(await p.evaluate(() => !!window.axe)))
     await p.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
   const failures = await p.evaluate(async () =>
     (
-      await window.axe.run({ runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })
-    ).violations.map((x) => [x.id, x.nodes.map((n) => n.target)]),
+      await window.axe.run({
+        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] },
+      })
+    ).violations.map((x) => [x.id, x.nodes.map((n) => [n.target, n.html, n.any[0]?.message])]),
   );
   assert.deepEqual(failures, [], title);
   console.log('ok', ++checks, title);
@@ -93,7 +97,11 @@ try {
   const mallId = await provision(owner, { kind: 'mall', name: 'أيقون مول' });
   await importIcon(owner, mallId, true);
   const other = await provision(owner, { kind: 'mall', name: 'Mall B' });
-  const storeId = await provision(owner, { kind: 'store', name: 'متجر الورد', mallId });
+  const storeId = await provision(owner, {
+    kind: 'store',
+    name: 'متجر الورد',
+    mallId,
+  });
   await owner.query("update mall set saas_end=now()+interval '1 month'");
   const roles = ['owner', 'cashier', 'employee', 'admin', 'super', 'finance', 'moderator'];
   for (const [i, role] of roles.entries()) {
@@ -121,7 +129,8 @@ try {
         role: 'moderator',
       });
   }
-  let modelCalls = 0;
+  let modelCalls = 0,
+    modelDelay = 0;
   const provider = engine(
     {
       OPENAI_API_KEY: 'test-only',
@@ -129,8 +138,9 @@ try {
       ICON_AI_MODELS: JSON.stringify([{ model: 'fixture-model', input: 100, output: 300 }]),
     },
     async (url) => {
-      if (String(url).endsWith('/input_tokens')) return Response.json({ input_tokens: 100 });
+      assert.ok(String(url).endsWith('/v1/responses'));
       modelCalls++;
+      if (modelDelay) await new Promise((r) => setTimeout(r, modelDelay));
       return Response.json({
         status: 'completed',
         usage: { input_tokens: 100, output_tokens: 50 },
@@ -183,6 +193,16 @@ try {
   await p.locator('input[name=name]').waitFor();
   assert.equal(await p.inputValue('input[name=name]'), 'ورد');
   await check(p, 'profile persisted across reload');
+  await p.fill('input[name=name]', 'تعديل لم يُحفظ');
+  await p.route('**/v1/session', (r) => r.abort());
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor();
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await p.unroute('**/v1/session');
+  await p.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await p.locator('[role=alert]').first().waitFor({ state: 'detached' });
+  assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
+  await check(p, 'a dropped connection keeps unsaved edits');
   await p.click('[data-key=staff]');
   await p.locator('summary').filter({ hasText: 'Staff 2' }).click();
   const edit = p.locator('.person[open]');
@@ -211,6 +231,13 @@ try {
   await active.check();
   await edit.locator('button').click();
   await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  await edit.locator('[value="m.offers"]').check();
+  await edit.locator('button').click();
+  await edit.getByText('تم تحديث الصلاحيات').waitFor();
+  const { rows: restored } = await owner.query(
+    `select m.permissions from membership m join "user" u on u.id=m.user_id where u.name='Staff 2'`,
+  );
+  assert.deepEqual(restored, [{ permissions: null }], 'full access follows the role default');
   await owner.query(
     `with people as (
     insert into "user"(name,email,"phoneNumber")
@@ -351,13 +378,15 @@ try {
     return r.abort('internetdisconnected');
   });
   await interrupted.locator('.agent-live form button').tap();
-  await interrupted.locator('.agent-live [role=alert] button').tap();
-  await interrupted.locator('.ag-welcome').waitFor();
+  const again = interrupted.locator('.agent-live [role=alert] button');
+  await again.waitFor();
   assert.equal(await draft.inputValue(), 'وين بيتزا؟');
   assert.equal(sends, 1);
   await interrupted.unroute(agentPattern);
-  await interrupted.locator('.agent-live form button').tap();
+  // One tap sends the same question again, and then the box is free for the next one.
+  await again.tap();
   await interrupted.locator('.ag-result').waitFor();
+  assert.equal(await draft.inputValue(), '');
   await check(interrupted, 'P15 retry retains QR and assistant streams without newer browser APIs');
   await interrupted.context().close();
   const live = await page(360);
@@ -377,6 +406,27 @@ try {
   await live.locator('canvas[data-route]').waitFor();
   await live.locator('.geo-leg').filter({ hasText: 'المصعد' }).waitFor();
   await check(live, 'route from QR through the lift');
+  await live.route('**/directory?**', (r) => r.abort());
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await live.getByRole('alert').waitFor();
+  assert.ok(await live.locator('.geo-leg').isVisible());
+  await live.unroute('**/directory?**');
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await live.getByRole('alert').waitFor({ state: 'detached' });
+  await check(live, 'a dropped connection keeps the active route');
+  await a.click('[data-key=structure]');
+  await a.getByText('إضافة فئة', { exact: true }).click();
+  const category = a.locator('details[open] form');
+  await category.locator('[name=ar]').fill('كتب');
+  await category.locator('[name=en]').fill('Books');
+  await category.locator('button').click();
+  await a.locator('.structure [role=status]').waitFor();
+  const reread = live.waitForResponse((r) => r.url().includes('/directory?') && r.ok());
+  await live.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await reread;
+  await live.waitForTimeout(400);
+  assert.ok(await live.locator('.geo-leg').isVisible());
+  await check(live, 'management edits elsewhere keep the active route');
   await live.getByText('التالي', { exact: true }).tap();
   await live.locator('.geo-leg').filter({ hasText: 'الوجهة' }).waitFor();
   await live.getByRole('button', { name: '2D' }).tap();
@@ -500,13 +550,63 @@ try {
   await denied.reload();
   await denied.getByText('هذا المحل غير متاح على الخريطة.').waitFor();
   await check(denied, 'hidden shop disappears from deep links');
+  await a.getByText('المحل غادر المول؟').click();
+  await a.getByText('إخلاء الوحدة').click();
+  await a.getByText('إضافة إلى الدليل', { exact: true }).waitFor();
+  await check(a, 'free the unit of a departed store');
+  await owner.query("update guest_session set expires_at=now()+interval '8 minutes'");
+  await denied.goto(origin + '/?mall=' + mallId + '#v-stores');
+  await denied.reload();
+  await denied.locator('article').first().waitFor();
+  const renewed = denied.waitForResponse(
+    (r) => r.url().endsWith('/session') && r.request().method() === 'POST',
+  );
+  await denied.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.ok((await (await renewed).json()).data.expiresAt - Date.now() > 29 * 60000);
+  await check(denied, 'a visit in use is extended');
+  await owner.query('update mall set active=false where id=$1', [mallId]);
+  const paused = await page(390);
+  await paused.goto(origin + '/#shop-account');
+  await login(paused, 2);
+  await paused.locator('[name=old]').waitFor();
+  assert.ok(await paused.getByRole('button', { name: 'احفظ التغييرات' }).isDisabled());
+  await paused.fill('[name=old]', pw);
+  await paused.fill('[name=next]', secret());
+  await paused.fill('[name=confirm]', await paused.inputValue('[name=next]'));
+  await paused.getByRole('button', { name: 'غيّر كلمة السر' }).click();
+  await paused.locator('#lp').waitFor();
+  await check(paused, 'password can be replaced while the mall is suspended');
+  await owner.query('update mall set active=true where id=$1', [mallId]);
   await Promise.all([p, e, cashier, m, live, denied, g].map((screen) => screen.context().close()));
   // P5. Restore the hidden listing. The subscribed features now come from the real billing UI.
   await owner.query('update listing set listed=true where mall_id=$1 and store_id=$2', [mallId, storeId]);
+  await owner.query(
+    `insert into occupancy(mall_id,store_id,unit_id) select mall_id,store_id,unit_id from occupancy
+    where store_id=$1 order by started_at desc limit 1`,
+    [storeId],
+  );
   const tap = async (screen, name) => screen.getByRole('button', { name, exact: true }).tap();
   const exact = (screen, name) => screen.getByText(name, { exact: true });
   current = a;
+  // Start from a page that knows the mall is running, whatever its last periodic check saw.
+  await a.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await a.getByText('المول موقوف. القراءة فقط.').waitFor({ state: 'detached' });
+  await a.waitForTimeout(500);
+  // The open page learned that the mall was stopped. It is running again before the next session check.
+  await owner.query('update mall set active=false where id=$1', [mallId]);
+  // An earlier check may still be on its way. Wait for the one that saw the stop.
+  const told = a.waitForResponse(
+    async (r) => r.url().endsWith('/v1/session') && (await r.json()).data?.readOnly === true,
+  );
+  const redrawn = a.waitForResponse((r) => r.url().endsWith('/views/admin-structure'));
+  await a.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await told;
+  await a.getByText('المول موقوف. القراءة فقط.').waitFor();
+  assert.ok((await redrawn).ok());
+  await owner.query('update mall set active=true where id=$1', [mallId]);
   await a.locator('[data-key=billing]').tap();
+  await a.locator('[name=billingStore]').waitFor({ timeout: 1500 });
+  await check(a, 'a page recovers by itself when the mall comes back');
   await a.selectOption('[name=billingStore]', storeId);
   await exact(a, 'إنشاء باقة').tap();
   await a.fill('.billing [name=ar]', 'الباقة الشهرية');
@@ -567,14 +667,35 @@ try {
   await exact(a, '-50.00 ILS').waitFor();
   await check(a, 'separate negative reversal and unchanged original receipt');
   await exact(a, 'تسجيل دفعة').tap();
+  // The payment is saved but its answer is lost. Pressing again must not take the money twice.
+  const before = (await owner.query('select count(*)::int as n from billing_posting')).rows[0].n;
+  await a.route(
+    '**/commands/admin/pay',
+    async (r) => {
+      await r.fetch();
+      await r.abort();
+    },
+    { times: 1 },
+  );
+  const lost = a.waitForEvent('requestfailed');
+  await tap(a, 'تأكيد القبض وإصدار سند');
+  await lost;
+  await a.waitForTimeout(800);
   await tap(a, 'تأكيد القبض وإصدار سند');
   await exact(a, 'مدفوعة').waitFor();
-  await check(a, 'full cash settlement');
+  assert.equal((await owner.query('select count(*)::int as n from billing_posting')).rows[0].n, before + 1);
+  await check(a, 'full cash settlement, once, although the first answer was lost');
   await merchant.locator('[data-key=catalog]').tap();
   await tap(merchant, 'إضافة منتج');
   await merchant.fill('[name=ar]', 'باقة ورد');
   await merchant.fill('[name=en]', 'Roses');
   await merchant.fill('[name=price]', '١٢٫٥٠');
+  await merchant.setInputFiles('input[type=file]', {
+    name: 'roses.png',
+    mimeType: 'image/png',
+    buffer: await merchant.screenshot(),
+  });
+  await merchant.locator('img[src^="data:image/jpeg"]').waitFor();
   await check(merchant, '320 touch product editor and Arabic price');
   await tap(merchant, 'أرسل للموافقة');
   const product = merchant.locator('article[data-kind=product]');
@@ -603,7 +724,19 @@ try {
   await a.getByText('لا توجد عناصر بهذه الحالة.').waitFor();
   await visitor.reload();
   await visitor.getByText('12.50 ₪').waitFor();
+  const picture = visitor.locator('article img');
+  assert.match(await picture.getAttribute('src'), /^\/v1\/media\//);
+  await picture.scrollIntoViewIfNeeded();
+  await visitor.waitForFunction(() => document.querySelector('article img')?.naturalWidth > 0);
   await check(visitor, 'approved price persisted after reload');
+  await visitor.route('**/catalog?**', (r) => r.abort());
+  await visitor.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await visitor.getByRole('alert').waitFor();
+  assert.ok(await visitor.getByText('12.50 ₪').isVisible());
+  await visitor.unroute('**/catalog?**');
+  await visitor.getByRole('button', { name: 'إعادة المحاولة' }).tap();
+  await visitor.getByRole('alert').waitFor({ state: 'detached' });
+  await check(visitor, 'a dropped connection keeps the products on screen');
   await tap(merchant, 'تحديث القائمة');
   await product.getByText('معتمد').waitFor();
   await tap(merchant, 'إنشاء عرض');
@@ -657,6 +790,16 @@ try {
   assert.equal(await getCode(), liveCode);
   const qr = await wallet9.locator('.cp-qr').screenshot();
   await check(wallet9, '320 private wallet restores the same scannable code after reload');
+  // At the till without a network.
+  await wallet9.route('**/coupons', (r) => r.abort());
+  await wallet9.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await wallet9.locator('.cp-shell [role=alert]').waitFor();
+  assert.equal(await getCode(), liveCode);
+  assert.equal(await wallet9.locator('.cp-qr').count(), 1);
+  await wallet9.unroute('**/coupons');
+  await wallet9.evaluate(() => window.dispatchEvent(new Event('online')));
+  await wallet9.locator('.cp-shell [role=alert]').waitFor({ state: 'detached' });
+  await check(wallet9, '320 the code stays readable at the till without a network');
   const till = await page(320),
     tillB = await page(390);
   await Promise.all(
@@ -752,6 +895,7 @@ try {
   const keys = [];
   await till.route('**/v1/commands/shop/redeem', async (route) => {
     keys.push(route.request().headers()['idempotency-key']);
+    if (keys.length === 2) return route.fulfill({ status: 429, json: { ok: false, code: 'limit' } });
     if (keys.length === 1) {
       const response = await route.fetch();
       assert.equal(response.status(), 200);
@@ -761,12 +905,28 @@ try {
   await till.locator('.cp-redeem').tap();
   await till.getByText('تحقّق من نتيجة الصرف').waitFor();
   assert.equal(await countRedeemed(), 2);
+  // A refusal to answer is not an answer. The cashier must still be asked to reconcile.
+  await till.locator('.cp-redeem').tap();
+  await till.waitForTimeout(500);
+  await till.getByText('تحقّق من نتيجة الصرف').waitFor();
+  assert.equal(await till.locator('.cp-reset').count(), 0);
   await till.locator('.cp-redeem').tap();
   await till.getByText('تم تأكيد الصرف السابق').waitFor();
-  assert.equal(keys.length, 2);
-  assert.ok(keys[0] && keys[0] === keys[1]);
+  assert.equal(keys.length, 3);
+  assert.ok(keys[0] && new Set(keys).size === 1);
   assert.equal(await countRedeemed(), 2);
   await check(till, '320 lost response recovery with the original key, no duplicate redemption');
+  // The phone restarted in the middle of a sale. The code itself tells whose sale it was.
+  const sold = (await retryWallet.locator('.cp-code').count())
+    ? (await retryWallet.locator('.cp-code').innerText()).replaceAll(' ', '')
+    : liveCode;
+  await till.unroute('**/v1/commands/shop/redeem');
+  await till.reload();
+  await till.locator('#cp-input').fill(sold);
+  await till.locator('.cp-check').tap();
+  await till.locator('[data-result=used]').waitFor();
+  await till.locator('.cp-used').waitFor();
+  await check(till, '320 after a restart the register says when and by whom it was used');
   await retryWallet.context().close();
   await Promise.all([till, tillB, wallet9].map((p) => p.context().close()));
 
@@ -930,6 +1090,49 @@ try {
   await ai.getByText('ورد أحمر', { exact: true }).waitFor();
   assert.equal(modelCalls, 1);
   await check(ai, 'consented model tool streamed to mobile with verified pricing');
+  const peek = async () => {
+    await ai.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  await ai.route('**/memory?*', (r) => r.abort());
+  await peek();
+  await ai.locator('.agent-live [role=alert]').waitFor();
+  await ai.getByText('12.50 ILS').waitFor({ timeout: 1000 });
+  await ai.unroute('**/memory?*');
+  await peek();
+  await ai.locator('.agent-live [role=alert]').waitFor({ state: 'detached' });
+  assert.equal(modelCalls, 1);
+  await check(ai, 'an answer survives a dropped connection and is not paid again');
+  modelDelay = 900;
+  await ask6('بدي هدية فخمة');
+  await ai.locator('.agent-live p[role=status]').waitFor();
+  await ai.waitForTimeout(200);
+  await peek();
+  await ai.getByText('12.50 ILS').waitFor();
+  assert.equal(await ai.locator('.agent-live [role=alert]').count(), 0);
+  modelDelay = 0;
+  assert.equal(modelCalls, 2);
+  await check(ai, 'leaving the page for a moment does not lose the question');
+  // The answer is paid for and lost on the way. The question stays on screen, and asking again costs nothing.
+  await ai.route(
+    '**/agent',
+    async (r) => {
+      await r.fetch();
+      await r.abort();
+    },
+    { times: 1 },
+  );
+  await ask6('بدي هدية مميزة');
+  await ai.locator('.agent-live [role=alert]').waitFor();
+  await ai.getByText('بدي هدية مميزة').waitFor();
+  await tap(ai, 'إعادة المحاولة');
+  await ai.getByText('12.50 ILS').waitFor();
+  assert.equal(modelCalls, 3);
+  await ask6('وين المصعد؟');
+  await ai.locator('.ag-result a[href*="place="]').first().waitFor();
+  await ask6('خليها ٢٠ شيكل');
+  await ai.getByText('12.50 ILS').waitFor();
+  await ai.locator('.ag-current').getByText(/20.00/).waitFor();
+  await check(ai, 'a lost answer is retried without paying twice, and a side question keeps the task');
   await ai.locator('.ag-result a[href^="#v-map"]').tap();
   await ai.locator('.geo-stage').waitFor();
   assert.ok(ai.url().includes(storeId));
@@ -973,7 +1176,7 @@ try {
   await ask6('Roses under 20');
   await ai.locator('.ag-result a[href="#v-stores"]').waitFor();
   await ai.getByText(/The budget cannot/).waitFor();
-  assert.equal(modelCalls, 1);
+  assert.equal(modelCalls, 3);
   await check(ai, 'zero cap skips both provider endpoints and keeps directory available');
   current = ai;
   ai.setDefaultTimeout(16000);
@@ -991,7 +1194,22 @@ try {
   await ai.locator('.visit-confirm').waitFor();
   assert.match(await ai.locator('.visit-total').innerText(), /40.00/);
   await check(ai, '320 review exact price and budget before starting');
-  await confirm8();
+  // The confirmation is saved and its answer is lost. The reviewed plan stays, and confirming again is safe.
+  await ai.route(
+    '**/journey',
+    async (r) => {
+      if (r.request().method() !== 'POST') return r.abort();
+      await r.fetch();
+      await r.abort();
+    },
+    { times: 2 },
+  );
+  await ai.locator('.visit-confirm').tap();
+  await ai.locator('.journey [role=alert]').waitFor();
+  await ai.evaluate(() => window.dispatchEvent(new Event('online')));
+  await ai.locator('.journey h1').filter({ hasText: 'زيارتي النشطة' }).waitFor();
+  assert.equal((await owner.query('select 1 from journey')).rowCount, 1);
+  await check(ai, '320 a lost confirmation is recovered without a second plan');
   await ai.reload();
   await ai.locator('.visit-route').waitFor();
   const suspended8 = await owner.query(
@@ -1019,12 +1237,27 @@ try {
   await ai.locator('canvas[data-route]').waitFor();
   await ai.locator('.geo-leg').filter({ hasText: 'المصعد' }).waitFor();
   await check(ai, '320 automatic 3D route from a verified QR to the first stop');
+  // Walking through a mall means losing the network. The route must stay on screen.
+  await ai.route('**/v1/**', (r) => r.abort());
+  await ai.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await ai.waitForTimeout(700);
+  assert.equal(await ai.locator('canvas[data-route]').count(), 1);
+  await ai.unroute('**/v1/**');
+  // Someone in the mall office edits another store meanwhile.
+  await owner.query('update map_version set revision=revision+1 where mall_id=$1', [mallId]);
+  await ai.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await ai.waitForTimeout(900);
+  assert.equal(await ai.locator('canvas[data-route]').count(), 1);
+  await check(ai, '320 the 3D route survives a lost connection and an edit elsewhere on the map');
   await tap(ai, 'التالي');
   await tap(ai, '2D');
   await ai.locator('polyline').waitFor();
   await check(ai, '320 switch to the flat route without losing the active leg');
   const staleMap = ai.url();
   await ai.locator('.visit-arrive').tap();
+  await ai.locator('.visit-undo').tap();
+  await ai.locator('.visit-route').waitFor();
+  await ai.locator('.visit-stop').first().locator('.visit-arrive').tap();
   await ai.locator('.visit-stop .visit-money input').fill('١١٫٧٥');
   await tap(ai, 'تأكيد المصروف');
   await ai.locator('.visit-total').getByText(/28.25/).waitFor();
@@ -1142,8 +1375,21 @@ try {
   await tap(a, 'استبعاد من التوصيات');
   await exact(a, 'إعادة للتوصيات').waitFor();
   await check(a, 'P10 390 reasoned exclusion blocks recommendations');
+  current = merchant;
+  await tap(merchant, 'تحديث');
+  await merchant.getByText('استبعدت إدارة المول محلك من التوصيات').waitFor();
+  await merchant.getByText('تعديل الدوام').waitFor();
+  await check(merchant, 'P10 320 the merchant is told about the exclusion and its reason');
+  current = a;
   await tap(a, 'إعادة للتوصيات');
   await exact(a, 'استبعاد من التوصيات').waitFor();
+  current = merchant;
+  await tap(merchant, 'تحديث');
+  await tap(merchant, 'إنهاء الحملة');
+  await exact(merchant, 'تأكيد إنهاء الحملة').waitFor();
+  await check(merchant, 'P10 320 ending an approved campaign asks once more');
+  await tap(merchant, 'تأكيد إنهاء الحملة');
+  await exact(merchant, 'مسحوبة').waitFor();
   // End P10
   // P12: same report server, independent permissions and mobile layouts.
   current = merchant;
@@ -1194,6 +1440,20 @@ try {
   await tap(a, '30 يومًا');
   await exact(a, 'الطلب حسب الفئة').waitFor();
   await check(a, 'P12 390 Arabic mall demand');
+  await owner.query("insert into report_word(mall_id,event_id,word) values($1,gen_random_uuid(),'لابتوب')", [
+    mallId,
+  ]);
+  await tap(a, 'تحديث');
+  await a.locator('[data-wanted]').getByText('لابتوب').waitFor();
+  await check(a, 'P12 390 the mall sees which product is missing');
+  // The figures stay when the connection drops.
+  await a.route('**/views/reports**', (r) => r.abort());
+  await tap(a, 'تحديث');
+  await a.locator('.rp [role=alert]').waitFor();
+  await exact(a, 'الطلب حسب الفئة').waitFor();
+  await a.unroute('**/views/reports**');
+  await tap(a, 'تحديث');
+  await a.locator('.rp [role=alert]').waitFor({ state: 'detached' });
   await tap(a, 'استهلاك المساعد');
   await a.locator('.rp-cost').waitFor();
   assert.equal(await a.locator('.rp-chart>div').count(), 30);
@@ -1203,9 +1463,18 @@ try {
     await owner.query('select count(*)::int as total from agent_turn where mall_id=$1', [mallId])
   ).rows[0];
   assert.equal(await metric12(a, 'أسئلة'), counts12.total);
-  assert.equal(await metric12(a, 'توكنز الإدخال'), 100);
-  assert.equal(await metric12(a, 'توكنز الإخراج'), 50);
-  assert.equal(await a.locator('.rp-cost strong').innerText(), '$0.000025');
+  // Earlier checks paid for more than one answer, so compare with the ledger itself.
+  const paid12 = (
+    await owner.query(
+      `select sum(input_tokens)::int as input,sum(output_tokens)::int as output,sum(cost)::float8 as cost
+      from agent_attempt where mall_id=$1`,
+      [mallId],
+    )
+  ).rows[0];
+  const bill12 = '$' + String(paid12.cost / 1e9);
+  assert.equal(await metric12(a, 'توكنز الإدخال'), paid12.input);
+  assert.equal(await metric12(a, 'توكنز الإخراج'), paid12.output);
+  assert.equal(await a.locator('.rp-cost strong').innerText(), bill12);
   await check(a, 'P12 390 tokens and daily totals');
   current = s;
   await s.locator('[data-key=usage]').tap();
@@ -1217,7 +1486,7 @@ try {
   await tap(s, 'EN');
   await exact(s, 'Token breakdown').waitFor();
   assert.equal(await metric12(s, 'Unique visitors'), visitors12);
-  assert.equal(await s.locator('.rp-cost strong').innerText(), '$0.000025');
+  assert.equal(await s.locator('.rp-cost strong').innerText(), bill12);
   await s.locator('.rp summary').filter({ hasText: 'fixture-model' }).first().tap();
   await exact(s, 'Per 1M input').waitFor();
   await check(s, 'P12 375 English platform, no cross-mall results');
@@ -1247,6 +1516,17 @@ try {
   const newCase = a.locator('.ops article').filter({ hasText: 'طلب دعم جديد' }).first();
   await newCase.getByText('فتح', { exact: true }).tap();
   await exact(a, 'نص خاص بموظف المحل').waitFor();
+  // A dropped connection must not wipe the reply being written.
+  await a.fill('.ops [name=text]', 'رد طويل قيد الكتابة');
+  await a.route('**/views/support**', (r) => r.abort());
+  await tap(a, 'تحديث');
+  await a.locator('.ops [role=alert]').waitFor();
+  assert.equal(await a.locator('.ops [name=text]').inputValue(), 'رد طويل قيد الكتابة');
+  await a.unroute('**/views/support**');
+  await tap(a, 'تحديث');
+  await a.locator('.ops [role=alert]').waitFor({ state: 'detached' });
+  assert.equal(await a.locator('.ops [name=text]').inputValue(), 'رد طويل قيد الكتابة');
+  await a.fill('.ops [name=text]', '');
   await tap(a, 'تصعيد للمنصة');
   await check(a, 'P11 390 scoped inbox link, separate escalation');
   await submitCase(a, 'مراجعة نظام التشغيل', 'رسالة مخصصة للمنصة');
@@ -1294,6 +1574,14 @@ try {
     ),
   );
   await check(visitor11, 'P11 320 anonymous guest complaint without local storage');
+  await visitor11.fill('.ops [name=text]', 'الباب لا يفتح');
+  await tap(visitor11, 'إرسال الرد');
+  await exact(visitor11, 'الباب لا يفتح').waitFor();
+  assert.equal(await visitor11.locator('.ops [name=text]').inputValue(), '');
+  // Let the button finish fading back from its disabled colour.
+  await visitor11.locator('.ops form button.main:enabled').waitFor();
+  await visitor11.waitForTimeout(400);
+  await check(visitor11, 'P11 320 the visitor adds to an open complaint');
   current = a;
   await a.locator('[data-key=support]').tap();
   await exact(a, 'صيانة المصعد').tap();
@@ -1314,9 +1602,11 @@ try {
   // End P11
 
   current = visitor;
-  await owner.query("update catalog_grant set ends_at=now()+interval '4 seconds' where store_id=$1", [
+  // The test edits the database behind the server, so let its 5 second memory of the next change lapse.
+  await owner.query("update catalog_grant set ends_at=now()+interval '12 seconds' where store_id=$1", [
     storeId,
   ]);
+  await visitor.waitForTimeout(5200);
   await visitor.locator('a[href="#v-stores"]').tap();
   await visitor.locator('.geo-filters input').fill('Flowers');
   const promo = freeListing.locator('a[href^="#v-catalog"]');

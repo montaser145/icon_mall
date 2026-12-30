@@ -1,6 +1,6 @@
 // Release rehearsal: local TEST_ADMIN_URL, pg_dump, pg_restore, caddy and CHROME_PATH.
 // The two databases, users, certificate store and archive are disposable.
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,7 @@ import { webkit } from 'playwright-core';
 import { launch } from './lib.mjs';
 import { connect, checkRuntime } from '../server/src/db.ts';
 import { migrate } from '../server/src/migrate.ts';
+import { backup, restore } from '../server/src/backup.ts';
 import { provision } from '../server/src/provision.ts';
 import { importIcon } from '../server/src/importIcon.ts';
 
@@ -20,13 +21,6 @@ const { createOTP } = require('@better-auth/utils/otp'),
   { base32 } = require('@better-auth/utils/base32');
 const url = new URL(process.env.TEST_ADMIN_URL ?? '');
 assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname) && !url.search);
-const pgEnv = {
-  PATH: process.env.PATH,
-  PGHOST: url.hostname,
-  PGPORT: url.port || '5432',
-  PGUSER: decodeURIComponent(url.username),
-  PGPASSWORD: decodeURIComponent(url.password),
-};
 const admin = connect(url.href),
   db = 'pilot' + randomBytes(8).toString('hex'),
   mgr = 'op' + db,
@@ -130,9 +124,10 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
     ],
   );
 
-  execFileSync('pg_dump', ['-Fc', '-f', archive, db], { env: pgEnv });
+  // As on a managed database: the owner of the tables, without superuser rights.
+  await backup(address(mgr, db), archive);
   const startTime = performance.now();
-  execFileSync('pg_restore', ['--exit-on-error', '-d', db + 'r', archive], { env: pgEnv });
+  await restore(address(mgr, db + 'r'), archive);
   await checkRuntime(pool);
   await assert.rejects(checkRuntime(restored));
   assert.equal(await migrate(restored, role), 0);
@@ -142,7 +137,7 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
     APP_ORIGIN: 'https://localhost:4443',
     BETTER_AUTH_SECRET: randomBytes(32).toString('hex'),
     DATABASE_URL: address(role, db + 'r'),
-    ICON_PROXY: 'loopback-caddy',
+    TRUSTED_PROXIES: '127.0.0.1',
   };
   const api = start(process.execPath, ['server/src/main.ts'], env);
   const started = once(api.stdout, 'data');

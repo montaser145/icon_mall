@@ -25,6 +25,8 @@ export async function migrate(pool: pg.Pool, runtime: string) {
     );
     if (!rows.length) throw new Error('Create a dedicated restricted login first');
     await db.query('SET LOCAL search_path = public');
+    // Building an index on a grown table can outlast the request timeout. Waiting for a lock must not.
+    await db.query("SET LOCAL statement_timeout = 0; SET LOCAL lock_timeout = '10s'");
     await db.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
     await db.query(
       'CREATE TABLE IF NOT EXISTS icon_migrations (name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz DEFAULT now())',
@@ -56,8 +58,10 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT UPDATE(qr_id) ON guest_session TO ${role};
       REVOKE EXECUTE ON FUNCTION published_catalog() FROM ${role};
       GRANT EXECUTE ON FUNCTION coupon_guest(),coupon_action(text,uuid,text,text,text),
-       coupon_register(text,text,text,text),coupon_summary(),purge_coupon_reviews() TO ${role};
+       coupon_register(text,text,text,text),coupon_summary(),purge_coupon_reviews(),shelf_catalog() TO ${role};
       GRANT SELECT ON coupon TO ${role};
+      GRANT EXECUTE ON FUNCTION catalog_photo(uuid,uuid,text),catalog_fold(text) TO ${role};
+      GRANT INSERT ON catalog_image TO ${role};
       GRANT EXECUTE ON FUNCTION catalog_access(text,boolean),catalog_next_change(),visitor_catalog() TO ${role};
       GRANT EXECUTE ON FUNCTION billing_access(text,boolean),billing_platform() TO ${role};
       GRANT UPDATE(annual_minor,billing_revision,saas_end,trial_enabled) ON mall TO ${role};
@@ -65,13 +69,14 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT SELECT,INSERT,UPDATE(state,reason,ends_at,revision) ON catalog_grant TO ${role};
       GRANT SELECT,INSERT,UPDATE(void_reason,void_at,void_by,revision) ON billing_invoice TO ${role};
       GRANT SELECT,INSERT ON billing_posting TO ${role};
-      GRANT EXECUTE ON FUNCTION agent_month_summary(),scoped_report(date,date,int,boolean),capture_views(uuid[]),capture_search(uuid,uuid[],uuid[],uuid[]) TO ${role};
-      GRANT EXECUTE ON FUNCTION ops_member(text,boolean),ticket_reply(uuid,int,text,boolean,boolean) TO ${role};
+      REVOKE EXECUTE ON FUNCTION capture_search(uuid,uuid[],uuid[],uuid[]) FROM ${role};
+      GRANT EXECUTE ON FUNCTION agent_month_summary(),agent_may(boolean),scoped_report(date,date,int,boolean),capture_views(uuid[]),capture_demand(uuid,uuid[],uuid[],uuid[],boolean,boolean,text[]) TO ${role};
+      GRANT EXECUTE ON FUNCTION ops_member(text,boolean),ops_caps(boolean),ops_self(),ticket_reply(uuid,int,text,boolean,boolean) TO ${role};
       GRANT SELECT ON help_ticket,help_reply,notification,operation_event TO ${role};
       GRANT INSERT(mall_id,store_id,sender,source,kind,subject,body,parent,nonce) ON help_ticket TO ${role};
       GRANT UPDATE(read_at) ON notification TO ${role};
       REVOKE EXECUTE ON FUNCTION qualified_inventory() FROM ${role};
-      GRANT EXECUTE ON FUNCTION campaign_access(boolean),campaign_history(),campaign_counts(),campaign_offers(),campaign_pick(uuid,uuid[],boolean) TO ${role};
+      GRANT EXECUTE ON FUNCTION campaign_access(boolean),campaign_history(),campaign_counts(),campaign_offers(),visit_inventory(),campaign_pick(uuid,uuid[],boolean) TO ${role};
       GRANT SELECT,INSERT,UPDATE(enabled,revision) ON campaign_gate TO ${role};
       GRANT SELECT,INSERT,UPDATE(hidden,reason,revision) ON campaign_store TO ${role};
       GRANT SELECT,INSERT,UPDATE(state,paused,reason,starts,ends,note,revision,snapshot) ON campaign TO ${role};
@@ -90,13 +95,14 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT SELECT ON agent_attempt,agent_meter,agent_alert TO ${role};
       GRANT SELECT,INSERT ON catalog_event,catalog_item TO ${role};
       GRANT UPDATE(candidate,approved,submitted_by,revision,state,pub,held,stock,units,updated_at) ON catalog_item TO ${role};
+      GRANT SELECT,INSERT,DELETE ON totp_used TO ${role};
       GRANT SELECT ON principal,mall,store,membership TO ${role};
       GRANT UPDATE(contact_email,notify,revision) ON principal TO ${role};
       GRANT UPDATE(active,permissions,revision) ON membership TO ${role};
       GRANT INSERT ON access_log TO ${role};
       GRANT SELECT,INSERT,UPDATE(result) ON command_result TO ${role};
       GRANT SELECT,INSERT ON guest,guest_session TO ${role};
-      GRANT UPDATE(revoked_at) ON guest_session TO ${role};
+      GRANT UPDATE(revoked_at,expires_at) ON guest_session TO ${role};
     `);
     await db.query('COMMIT');
     return files.length - applied.length;
@@ -108,7 +114,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
   }
 }
 if (import.meta.main) {
-  const pool = connect(process.env.MIGRATION_DATABASE_URL ?? '');
+  const pool = connect(process.env.MIGRATION_DATABASE_URL ?? '', 1);
   try {
     console.log('Applied', await migrate(pool, process.env.APP_DB_ROLE ?? ''));
   } finally {

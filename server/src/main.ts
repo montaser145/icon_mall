@@ -2,71 +2,59 @@ import { engine } from './agentProvider.ts';
 import { z } from 'zod';
 import { buildApp } from './app.ts';
 import { connect } from './db.ts';
+import { reason } from './access.ts';
 import { settings } from './identity.ts';
 
-async function start() {
-  const config = settings.parse({ origin: process.env.APP_ORIGIN, secret: process.env.BETTER_AUTH_SECRET });
-  const port = z.coerce
-    .number()
-    .int()
-    .min(1)
-    .max(65535)
-    .parse(process.env.PORT ?? 3000);
-  const pool = connect(process.env.DATABASE_URL ?? '');
-  try {
-    let provider: ReturnType<typeof engine>;
-    try {
-      provider = engine(process.env);
-    } catch {
-      console.error('Paid inference disabled. Check model rates and platform budget.');
-    }
-    let healthy = false;
-    const app = await buildApp(
-      pool,
-      config,
-      undefined,
-      provider,
-      () => healthy,
-      process.env.ICON_PROXY === 'loopback-caddy',
-    );
-    const purge = async () => {
-      await pool.query(
-        'SELECT purge_expired_access(),purge_agent_memory(),purge_journeys(),purge_coupon_reviews()',
-      );
-      healthy = true;
-    };
-    await purge();
-    await app.listen({ host: '127.0.0.1', port });
-    const timer = setInterval(() => {
-      void purge().catch(() => {
-        healthy = false;
-        console.error('Retention cleanup failed');
-      });
-    }, 60000);
-    timer.unref();
-    const shutdown = async () => {
-      clearInterval(timer);
-      await app.close();
-      await pool.end();
-    };
-    let closing = false;
-    for (const signal of ['SIGTERM', 'SIGINT'])
-      process.once(signal, () => {
-        if (closing) return;
-        closing = true;
-        void shutdown().catch(() => {
-          console.error('Shutdown failed');
-          process.exitCode = 1;
-        });
-      });
-    console.log('ICON API listening on loopback', port);
-  } catch (error) {
-    await pool.end();
-    throw error;
-  }
-}
-
-start().catch(() => {
-  console.error('Startup failed. Check configuration, migrations, and runtime role.');
-  process.exitCode = 1;
+const config = settings.parse({
+  origin: process.env.APP_ORIGIN,
+  secret: process.env.BETTER_AUTH_SECRET,
+  proxies: process.env.TRUSTED_PROXIES?.split(',').map((v) => v.trim()),
 });
+const port = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(65535)
+  .parse(process.env.PORT ?? 3000);
+// Containers need HOST=0.0.0.0 on a private network. Never publish this port.
+const host = z.union([z.ipv4(), z.ipv6()]).parse(process.env.HOST ?? '127.0.0.1');
+const pool = connect(process.env.DATABASE_URL ?? '');
+try {
+  let provider: ReturnType<typeof engine>;
+  try {
+    provider = engine(process.env);
+  } catch {
+    console.error('Paid inference disabled. Check model rates and platform budget.');
+  }
+  let upkeep = true;
+  const app = await buildApp(pool, config, undefined, provider, () => upkeep);
+  // Housekeeping must never keep the mall offline. Each job stands alone, and a failure is reported and tried again.
+  const purge = async () => {
+    let ok = true;
+    for (const job of [
+      'purge_expired_access',
+      'purge_agent_memory',
+      'purge_journeys',
+      'purge_coupon_reviews',
+    ])
+      await pool.query(`SELECT ${job}()`).catch((error) => {
+        ok = false;
+        console.error('Retention cleanup failed', job, reason(error));
+      });
+    upkeep = ok;
+  };
+  void purge();
+  const cleanup = setInterval(purge, 60000);
+  cleanup.unref();
+  app.addHook('onClose', async () => {
+    clearInterval(cleanup);
+  });
+  app.addHook('onClose', async () => pool.end());
+  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.close());
+  await app.listen({ host, port });
+  console.log('ICON API listening on', host, port);
+} catch (error) {
+  await pool.end();
+  console.error('Startup failed. Check credentials, migrations and runtime role.', reason(error));
+  process.exitCode = 1;
+}

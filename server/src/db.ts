@@ -5,13 +5,13 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 
 export const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ });
-export function connect(connectionString: string, max = 10) {
+export function connect(connectionString: string, max = 10, statementTimeout = 8000) {
   const pool = new pg.Pool({
     connectionString: databaseUrl.parse(connectionString),
     max,
     connectionTimeoutMillis: 5000,
     idleTimeoutMillis: 10000,
-    statement_timeout: 8000,
+    statement_timeout: statementTimeout,
     idle_in_transaction_session_timeout: 10000,
   });
   pool.on('error', () => console.error('Database connection interrupted'));
@@ -35,6 +35,10 @@ export async function bindGuest(tx: Tx, mall: string, subject: string) {
 // Keep an explicit inventory so a missing relation fails the same check as disabled RLS.
 const scopedTables = [
   'report_event',
+  'report_word',
+  'campaign_tally',
+  'billing_series',
+  'catalog_image',
   'help_ticket',
   'help_reply',
   'notification',
@@ -86,6 +90,18 @@ const scopedTables = [
   'access_log',
   'command_result',
 ];
+// Sign-in belongs to a person, not to a mall. The authentication library reads these before any scope exists.
+const accountTables = [
+  'user',
+  'account',
+  'session',
+  'verification',
+  'twoFactor',
+  'totp_used',
+  'login_challenge',
+  'login_limit',
+  'icon_migrations',
+];
 let manifest: string | undefined;
 export async function checkRuntime(pool: pg.Pool) {
   manifest ??= JSON.stringify(
@@ -108,9 +124,14 @@ export async function checkRuntime(pool: pg.Pool) {
      OR has_table_privilege(t.oid,'TRUNCATE,TRIGGER') OR has_any_column_privilege(t.oid,'REFERENCES')
      OR NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid=t.oid)
  )
+ AND NOT EXISTS (
+   -- A table added later without isolation must stop the server, not wait for someone to extend the list above.
+   SELECT FROM pg_class t WHERE t.relnamespace='public'::regnamespace AND t.relkind IN ('r','p') AND NOT t.relname=ANY($2)
+   AND NOT t.relname=ANY($3)
+ )
  AND NOT EXISTS (SELECT FROM (VALUES
    ('report_event','SELECT,INSERT,UPDATE'),('operation_event','INSERT,UPDATE'),('help_reply','INSERT,UPDATE'),
-   ('notification','INSERT'),('campaign_hit','INSERT,UPDATE'),('coupon','INSERT,UPDATE'),
+   ('notification','INSERT'),('campaign_hit','INSERT,UPDATE'),('campaign_tally','SELECT,INSERT,UPDATE'),('report_word','SELECT,INSERT,UPDATE'),('coupon','INSERT,UPDATE'),
    ('coupon_attempt','INSERT,UPDATE'),('agent_attempt','INSERT,UPDATE'),('agent_meter','INSERT,UPDATE'),
    ('billing_posting','UPDATE'),('bank_reference','INSERT,UPDATE'),('principal','INSERT'),
    ('access_log','SELECT,UPDATE'),('catalog_event','UPDATE'),('icon_migrations','INSERT,UPDATE')
@@ -139,7 +160,7 @@ export async function checkRuntime(pool: pg.Pool) {
  AND has_table_privilege('public."session"','INSERT')
  AND has_table_privilege('public.access_log','INSERT')
  AS ok`,
-    [manifest, scopedTables],
+    [manifest, scopedTables, accountTables],
   );
   if (!rows[0]?.ok) throw new Error('A restricted migrated application role is required');
 }

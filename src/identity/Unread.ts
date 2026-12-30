@@ -18,7 +18,7 @@ export function useUnread(base: string, context?: string) {
         });
         if (!controller.signal.aborted) count(result.unread);
       } catch {
-        if (!controller.signal.aborted) count(0);
+        // A dropped connection does not make anything read.
       }
     };
     void refresh();

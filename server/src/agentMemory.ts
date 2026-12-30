@@ -45,7 +45,7 @@ export async function activate(tx: Tx, v: Visit, id: string | null) {
   v.active = id;
 }
 export async function thread(tx: Tx, v: Visit, id: string, create = false) {
-  if (create)
+  if (create && id !== v.active)
     await tx.execute(sql`insert into agent_thread(mall_id,visitor_id,session_id,id,expires_at,transient)
  values(scope_id('mall'),${v.visitor},${v.id},${id},${deadline(v)},${!v.days}) on conflict do nothing`);
   const {
@@ -206,7 +206,8 @@ export async function memory(
   if (row?.state) {
     const { resolved, ...result } = await answer(tx, v.id, '', q.lang, 'local', undefined, row.state);
     // An ordinal after a refresh refers to the visible order. Never extend retention on reads.
-    const next = references(result.cards);
+    // While one result is being looked at, the numbers still belong to its list.
+    const next = row.state.focus ? row.state.results : references(result.cards);
     const previous = references(row.state.results);
     if (JSON.stringify(previous) !== JSON.stringify(next)) {
       row.state.results = next;

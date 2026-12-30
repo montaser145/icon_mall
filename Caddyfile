@@ -6,6 +6,7 @@
 {$PILOT_HOST} {
 	root * {$PILOT_ROOT:/srv}
 	header {
+		Strict-Transport-Security "max-age=31536000"
 		Referrer-Policy no-referrer
 		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
 		X-Content-Type-Options nosniff
@@ -13,7 +14,11 @@
 	}
 	@api path /v1 /v1/* /health/live /health/ready
 	handle @api {
-		reverse_proxy 127.0.0.1:3000 {
+		# The directory of a mall is 75 KB of JSON, 16 KB compressed. Photos already are, and the assistant streams.
+		encode zstd gzip {
+			match header Content-Type application/json*
+		}
+		reverse_proxy {$PILOT_API:127.0.0.1:3000} {
 			header_up X-Forwarded-For {remote_host}
 		}
 	}
@@ -24,6 +29,7 @@
 		file_server
 	}
 	handle {
+		encode zstd gzip
 		header Cache-Control "no-cache"
 		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 		file_server

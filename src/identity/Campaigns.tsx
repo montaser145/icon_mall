@@ -124,7 +124,8 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
     [notice, say] = useState(''),
     [filter, choose] = useState(''),
     [editing, edit] = useState<Row | null>(),
-    [store, pick] = useState('');
+    [store, pick] = useState(''),
+    [ending, end] = useState('');
   const refresh = () => reload((v) => v + 1);
   useEffect(() => {
     const c = new AbortController();
@@ -234,8 +235,8 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
         </div>
         <p>
           {t(
-            'خانة واحدة للعروض المطابقة. الأولوية للأقل ظهوراً اليوم ثم إجمالاً. لا تتغيّر نتائج الدليل أو ترتيب الأقرب والأرخص.',
-            'One matching offer, rotated by fewest impressions today, then overall. Directory, nearest and cheapest remain unchanged.',
+            'خانة واحدة للعروض المطابقة. الأولوية للمحل الأقل ظهوراً اليوم ثم إجمالاً، ولا يظهر محل مرتين متتاليتين ما دام غيره مؤهلاً. لا تتغيّر نتائج الدليل أو ترتيب الأقرب والأرخص.',
+            'One matching offer, rotated between stores by fewest impressions today, then overall, never twice in a row while another is ready. Directory, nearest and cheapest remain unchanged.',
           )}
         </p>
         {!s.storeId &&
@@ -268,6 +269,15 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
               </div>
             ))}
           </div>
+          {!admin && d.stores[0]?.hidden && (
+            <p role="status">
+              {t(
+                'استبعدت إدارة المول محلك من التوصيات: ',
+                'The mall excluded your store from recommendations: ',
+              )}
+              <span dir="auto">{d.stores[0].reason}</span>
+            </p>
+          )}
           {admin && selected && (
             <details className="cat-panel">
               <summary>{t('ظهور المحلات في التوصيات', 'Store visibility in recommendations')}</summary>
@@ -388,9 +398,17 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
                     <p>{explain(c.blocker)}</p>
                   )}
                   {!admin &&
-                    ['pending', 'rejected'].includes(c.state) &&
-                    action(t('سحب الطلب', 'Withdraw request'), () =>
-                      save('shop/dropCampaign', { id: c.id }, c.revision),
+                    (c.state === 'rejected' || (c.status !== 'expired' && c.state !== 'withdrawn')) &&
+                    action(
+                      c.state === 'approved'
+                        ? ending === c.id
+                          ? t('تأكيد إنهاء الحملة', 'Confirm ending')
+                          : t('إنهاء الحملة', 'End campaign')
+                        : t('سحب الطلب', 'Withdraw request'),
+                      () =>
+                        c.state === 'approved' && ending !== c.id
+                          ? end(c.id)
+                          : save('shop/dropCampaign', { id: c.id }, c.revision),
                     )}
                   {admin && c.state === 'pending' && (
                     <div className="cat-actions">
@@ -544,7 +562,9 @@ function Editor({
         </label>
       </div>
       <label>
-        {t('ملاحظة للإدارة', 'Internal note')}
+        {admin
+          ? t('ملاحظة (يراها المحل)', 'Note (the store sees it)')
+          : t('ملاحظة للإدارة', 'Note to the mall')}
         <input maxLength={300} name="note" defaultValue={row?.note} />
       </label>
       {err && <p role="alert">{err}</p>}
