@@ -412,6 +412,9 @@ test('a shop that is closed now is not a product that does not exist', async () 
   const answer = await say(await visitor(), 'بدي قهوة');
   assert.equal(answer.cards.length, 0);
   assert.match(answer.message, /مغلق الآن/);
+  const shop = async () =>
+    (await manager('views/pilot')).data.shops.find((s: { id: string }) => s.id === stores[1]);
+  assert.equal((await shop()).openNow, false);
   await run(keeper, { op: 'schedule', hours: null, minutes: null, revision: info.revision + 1 });
 });
 test('portal views stay fast in a big mall', async () => {

@@ -349,7 +349,8 @@ export function agentRoutes(
         listeners.delete(tell);
         if (events.writable) events.end(frame(name, data));
       };
-      tell(stage);
+      tell('checking');
+      if (stage !== 'checking') tell(stage);
       listeners.add(tell);
       events.on('close', () => listeners.delete(tell));
       void result.then(
