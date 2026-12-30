@@ -1,4 +1,4 @@
-import { buildGallery } from './gallery';
+import { buildGallery, type Occupants } from './gallery';
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { plans } from './plan';
@@ -12,13 +12,15 @@ const H = 5.2,
   wine = '#571126';
 type Point = [number, number, number];
 type Material = 'stone' | 'window' | 'light' | 'glass' | 'tile' | 'shade';
-export function buildMall() {
+export function buildMall(occupants?:Occupants) {
   const scene = new T.Scene(),
     levels: T.Group[] = [],
     shared = new T.Group(),
     shell = new T.Group(),
     roof = new T.Group();
-  const atlas = storefronts(),
+  // The last two atlas cells are reserved for the roof sign.
+  const signs=occupants?[...new Set(['ICON MALL','',...Array.from(occupants.values(),o=>o.title)])].slice(0,108):labels;
+  const atlas = storefronts(signs),
     tile = marble(),
     soft = lightMap();
   const side = T.DoubleSide;
@@ -151,7 +153,7 @@ export function buildMall() {
     add(g.rotateY(yaw).translate(x, height / 2, z), '#ffffff', 'window');
   }
   function unit(name: string, x: number, z: number, width: number, depth: number, yaw: number, kiosk = false) {
-    const idx = labels.indexOf(name),
+    const idx = occupants ? 1 : labels.indexOf(name),
       h = kiosk ? 2.52 : 4.16,
       w = width - 0.17,
       d = depth - 0.14;
@@ -561,6 +563,7 @@ export function buildMall() {
   add(brand.translate(25.5, 24.78, 17.05), '#ffffff', 'window');
   finish();
   const gallery = buildGallery({
+    occupants,signs,
     start(g) {
       group = g;
       scene.add(g);

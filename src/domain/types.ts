@@ -1,11 +1,7 @@
+import type { Perm, Role } from './permissions';
+export type { Perm, Role };
 export type ID = string;
 export interface Txt { ar: string; en: string }
-export type Role = 'super' | 'admin' | 'finance' | 'moderator' | 'owner' | 'employee' | 'cashier' | 'visitor';
-export type Perm =
-  | 'dashboard' | 'stores' | 'categories' | 'moderation' | 'campaigns' | 'content' | 'subs' | 'finance' | 'ai' | 'knowledge' | 'convs'
-  | 'structure' | 'reports' | 'staff' | 'audit' | 'settings'
-  | 'm.dashboard' | 'm.store' | 'm.products' | 'm.offers' | 'm.coupons' | 'm.redeem' | 'm.billing' | 'm.analytics' | 'm.staff' | 'm.settings'
-  | 'platform';
 
 /** حالة المراجعة: منفصلة عن حالة النشر وعن توفر المنتج */
 export type Moderation = 'draft' | 'pending' | 'approved' | 'rejected';

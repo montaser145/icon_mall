@@ -1,0 +1,45 @@
+.promo-counts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.promo-counts div {
+  background: var(--wine);
+  color: white;
+  text-align: center;
+  padding: 12px 4px;
+  border-radius: 16px;
+  font-size: 14px;
+}
+.promo-counts strong {
+  display: block;
+  color: var(--yellow);
+  font-size: 24px;
+}
+.promotions form {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+}
+.promotions summary + p {
+  margin-block: 8px;
+}
+.promotions .cat-panel h2 {
+  font-size: 20px;
+  flex: 1 1 150px;
+}
+.promotions [role='alert'] {
+  font-weight: bold;
+}
+.promo-history {
+  padding: 0;
+  list-style: none;
+  max-height: 50vh;
+  overflow: auto;
+}
+.promo-history li {
+  display: grid;
+  gap: 4px;
+  padding-block: 10px;
+  border-top: 1px solid #4b0d2226;
+}

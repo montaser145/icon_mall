@@ -1,0 +1,142 @@
+fieldset {
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+.entry {
+  width: min(92%, 450px);
+  margin: 12vh auto;
+  padding: 28px;
+}
+.login .panel {
+  overflow-wrap: anywhere;
+}
+.login fieldset {
+  gap: 18px;
+}
+.login summary,
+.person summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 600;
+}
+.person {
+  padding: 6px 0;
+  border-top: 1px solid var(--rule);
+}
+.person .chk {
+  min-height: 44px;
+}
+.choice {
+  display: flex;
+  justify-content: space-between;
+  min-height: 58px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.setup svg {
+  margin: auto;
+}
+.setup code,
+.setup pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  font-size: 0.94rem;
+}
+fieldset .f {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.shell fieldset .btn {
+  margin-top: auto;
+}
+@media (max-width: 860px) {
+  .login > div:first-child > div:last-child {
+    max-height: 17dvh;
+    display: flex;
+    justify-content: center;
+  }
+  .login > div:first-child > div:last-child svg {
+    max-height: 17dvh;
+  }
+  .login > div:first-child h1 {
+    font-size: clamp(32px, 8vw, 46px) !important;
+    margin-top: 8px !important;
+  }
+  .login:has(.setup) > div:first-child > div:last-child {
+    display: none;
+  }
+}
+.login .err {
+  background: var(--pink);
+  color: var(--wine);
+}
+.shell .body .btn.main,
+.shell .body .btn.main:hover:not(:disabled):not(.off) {
+  background: var(--wine);
+  border-color: var(--wine);
+  color: white;
+}
+.login .btn.main:hover:not(:disabled):not(.off),
+.entry .btn.main:hover:not(:disabled):not(.off) {
+  background: var(--yellow);
+  border-color: var(--yellow);
+  color: var(--wine);
+}
+.structure .cols {
+  min-width: 0;
+  align-items: start;
+}
+.structure :is(section, label, form, select) {
+  min-width: 0;
+  max-width: 100%;
+}
+.structure summary {
+  padding-block: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.print-qr {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.print-qr svg {
+  padding: 12px;
+}
+@media print {
+  body:has(.print-qr) * {
+    visibility: hidden;
+  }
+  .print-qr,
+  .print-qr * {
+    visibility: visible !important;
+  }
+  .print-qr {
+    position: absolute;
+    inset: 5cm 0 auto;
+    color: black;
+  }
+}
+@media (max-width: 480px) {
+  .shell .staff-dock:has([data-key="ai"]) {overflow-x: auto}
+  .shell .staff-dock:has([data-key="ai"]) button {min-width: 48px; padding-inline: 1px; font-size: 12px}
+}
+
+/* Keep full labels and touch targets on the longer operations dock. */
+@media (max-width: 1023px) {
+  .shell .workspace .staff-dock:has([data-key="inbox"]) {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .shell .workspace .staff-dock:has([data-key="inbox"]) button {
+    flex: 1 0 auto;
+    min-width: 64px;
+    font-size: 13px;
+    white-space: nowrap;
+    padding-inline: 8px;
+  }
+}

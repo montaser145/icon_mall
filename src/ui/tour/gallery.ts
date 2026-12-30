@@ -6,7 +6,10 @@ import { banner, labels } from './textures';
 
 type Point = [number, number, number];
 type Polygon = T.Vector2[];
+export type Occupants = Map<string,{id:string;title:string}>;
 type Tools = {
+  occupants?: Occupants;
+  signs?: string[];
   start: (group: T.Group) => void;
   finish: () => void;
   add: (geometry: T.BufferGeometry, color: string, key?: 'stone' | 'window' | 'light' | 'tile') => void;
@@ -48,7 +51,7 @@ function contains(p: Polygon, x: number, z: number) {
   return inside;
 }
 
-export function buildGallery({ start, finish, block, add, front, quad, rod, plant, shadow, hitMat }: Tools) {
+export function buildGallery({ occupants, signs=labels, start, finish, block, add, front, quad, rod, plant, shadow, hitMat }: Tools) {
   const levels: T.Group[] = [],
     picks: T.Mesh[] = [],
     anchors = new Map<string, T.Vector3>(),
@@ -138,7 +141,8 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
           : u.name === 'KOTON'
             ? '#32202d'
             : colors[(5 * i + 4 * k + Math.floor(i / 3)) % colors.length];
-      const key = unitKey(k, i, u.name);
+      const live=occupants?.get(k+':'+i);
+      const key = occupants ? live?.id : unitKey(k, i, u.name);
       if (key) {
         const hit = new T.Mesh(volume(p, h + 0.22), hitMat);
         hit.userData = { name: key, level: k };
@@ -178,7 +182,7 @@ export function buildGallery({ start, finish, block, add, front, quad, rod, plan
         const count = Math.ceil(len / 10.6);
         for (let bay = 0; bay < count; bay++) {
           const [x, , z] = pos(((bay + 0.5) * len) / count, 0, 0.025);
-          front(x, z, len / count - 0.16, angle, labels.indexOf(u.name), h - 0.14);
+          front(x, z, len / count - 0.16, angle, occupants ? Math.max(1,signs.indexOf(live?.title??'')) : labels.indexOf(u.name), h - 0.14);
         }
         rod(pos(0, h - 0.12, 0.03), pos(len, h - 0.12, 0.03), 0.083, cream, 'light');
         rod(pos(0, h - 1.1, 0.035), pos(len, h - 1.1, 0.035), 0.075, '#ffdc87', 'light');

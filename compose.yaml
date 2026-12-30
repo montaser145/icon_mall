@@ -1,0 +1,80 @@
+# One host, one origin. Supply a bare DNS name and a private runtime DB URL.
+# Before the first start and before every new version, with the operator login:
+#   docker compose run --rm tools node src/migrate.ts
+# Every day, from the scheduler of the host:
+#   docker compose run --rm tools node src/cleanup.ts
+#   docker compose run --rm tools node src/backup.ts backup /backup/icon-$(date +%F).dump
+# Copy ./backup to another place, encrypted. See contracts/README.md.
+x-logs: &logs
+  driver: json-file
+  options: { max-size: 10m, max-file: "5" }
+services:
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      PILOT_HOST: ${PILOT_HOST:?Set the pilot hostname}
+      PILOT_API: api:3000
+    networks:
+      inner:
+        ipv4_address: 172.29.77.2
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - tls:/data
+      - config:/config
+  api:
+    build:
+      context: .
+      target: api
+    # Its own address on a private network, without a published port. Inside the network space of the web container it
+    # stayed cut off after that container restarted by itself, and still reported healthy.
+    networks: [inner]
+    restart: unless-stopped
+    logging: *logs
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      APP_ORIGIN: https://${PILOT_HOST:?Set the pilot hostname}
+      HOST: 0.0.0.0
+      # Only Caddy may say who the visitor is. It replaces the forwarded address with the real one.
+      TRUSTED_PROXIES: 172.29.77.2
+      DATABASE_URL: ${DATABASE_URL:?Use the restricted PostgreSQL role}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Supply the auth secret}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ICON_AI_MODELS: ${ICON_AI_MODELS:-}
+      ICON_AI_CEILING_NANO: ${ICON_AI_CEILING_NANO:-}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  # Not started with the others. The operator login never reaches the running server.
+  tools:
+    profiles: [tools]
+    build:
+      context: .
+      target: tools
+    logging: *logs
+    networks: [inner]
+    environment:
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+      RESTORE_DATABASE_URL: ${RESTORE_DATABASE_URL:-}
+      APP_DB_ROLE: ${APP_DB_ROLE:-}
+    volumes:
+      - ./backup:/backup
+networks:
+  inner:
+    ipam:
+      config:
+        - subnet: 172.29.77.0/24
+          # Everyone else starts at .128, so nobody takes the address of Caddy.
+          ip_range: 172.29.77.128/25
+volumes:
+  tls:
+  config:

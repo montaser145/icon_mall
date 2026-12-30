@@ -29,7 +29,7 @@ export function banner(w: number, h: number) {
   return g;
 }
 // Pack signs, merchandise and glass into a single atlas, shared across floors.
-export function storefronts() {
+export function storefronts(signs=labels) {
   return painted(4096, 2048, (c) => {
     c.fillStyle = '#fff8ee';
     c.fillRect(0, 0, 408, 184);
@@ -51,7 +51,7 @@ export function storefronts() {
       c.rotate(Math.PI / 2);
     }
     c.restore();
-    labels.forEach((name, i) => {
+    signs.forEach((name, i) => {
       if (!i) return;
       c.save();
       c.translate((i % 10) * 408, Math.floor(i / 10) * 184);

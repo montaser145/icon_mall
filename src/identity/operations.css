@@ -1,0 +1,70 @@
+.ops {
+  max-width: 740px;
+  margin-inline: auto;
+  width: 100%;
+}
+.ops article p {
+  white-space: pre-wrap;
+}
+.ops .ops-ticket,
+.ops a.btn {
+  color: var(--wine);
+  text-decoration: none;
+}
+.ops .ops-ticket:focus-visible,
+.ops .ops-ticket:hover {
+  border-color: var(--wine);
+}
+.ops .btn[aria-current] {
+  background: var(--yellow);
+}
+.ops .ops-answer {
+  border-inline-start: 4px solid var(--yellow);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fff;
+}
+.ops small {
+  font-size: 14px;
+  color: #694353;
+}
+.ops code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ops .cat-actions {
+  min-width: 0;
+}
+.ops .cat-panel h2 {
+  font-size: 20px;
+}
+.ops .cat-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr));
+}
+.ops .cat-panel textarea {
+  resize: vertical;
+}
+
+.geo .ops a.btn {
+  background: #fae4e8;
+  color: var(--wine);
+}
+.geo .ops a.btn[aria-current] {
+  background: var(--yellow);
+}
+.ops .cat-actions .btn {
+  min-height: 44px;
+}
+.ops .ops-ticket strong {
+  font-size: 18px;
+}
+.ops .ops-ticket small,
+.ops article small {
+  line-height: 1.6;
+}
+/* A tap leaves the button hovered. The darker red is too close to its text. */
+.geo .ops .btn.main:hover:not(:disabled):not(.off) {
+  background: var(--red);
+  border-color: var(--red);
+}

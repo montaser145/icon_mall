@@ -1,0 +1,239 @@
+.geo {
+  --lift: 0 4px 14px #4b0d2214;
+  --gutter: 14px;
+  margin: auto;
+  max-width: 960px;
+  padding: 0 clamp(12px, 4vw, 36px) max(24px, env(safe-area-inset-bottom));
+  overflow-wrap: anywhere;
+}
+.geo :is(header, footer, nav, .geo-heading, .geo-levels, .geo-list article) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.geo header {
+  padding-block: 10px;
+  font-size: 20px;
+}
+.geo nav {
+  background: var(--wine);
+  padding: 5px;
+  border-radius: 18px;
+  margin-bottom: 16px;
+}
+.geo nav a,
+.geo-chip,
+.geo-levels button,
+.geo-tools button,
+.geo .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 13px;
+  border-radius: 14px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.geo nav a {
+  color: #fff;
+  flex: 1;
+  padding-inline: 2px;
+}
+.geo nav a[aria-current],
+.geo-stage {
+  color: var(--wine);
+  background: var(--yellow);
+}
+.geo h1,
+.geo h2 {
+  font-size: clamp(24px, 5vw, 32px);
+  line-height: 1.4;
+  letter-spacing: normal;
+}
+.geo-here {
+  font-weight: 600;
+  color: #12624d;
+}
+.geo-filters,
+.geo-go {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 14px;
+}
+.geo-filters label {
+  grid-column: 1/-1;
+  position: relative;
+}
+.geo-filters label svg {
+  position: absolute;
+  inset-inline-start: 14px;
+  top: 13px;
+}
+.geo-filters input {
+  padding-inline-start: 46px;
+}
+.geo .inp {
+  font: inherit;
+  font-size: 16px;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  border: 1px solid #b68b96;
+  border-radius: 14px;
+  padding-block: 6px;
+  background: white;
+}
+.geo-chip,
+.geo-levels button {
+  background: #fae4e8;
+  flex-shrink: 0;
+  color: var(--wine);
+}
+.geo-levels button[aria-pressed='true'],
+.geo .btn {
+  background: var(--wine);
+  color: white;
+}
+.geo-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.geo-list article {
+  padding: 14px;
+  border: 1px solid #edd6d9;
+  border-radius: 18px;
+  background: white;
+  box-shadow: var(--lift);
+}
+.geo-list b {
+  font-size: 18px;
+}
+.geo footer {
+  flex-wrap: wrap;
+  margin-top: 24px;
+  border-top: 1px solid #cfadb4;
+  padding-top: 16px;
+}
+.geo .geo-levels {
+  overflow: auto;
+  justify-content: flex-start;
+  scrollbar-width: thin;
+  padding-block: 9px;
+}
+.geo-stage {
+  position: relative;
+  display: flex;
+  min-height: 230px;
+  height: clamp(230px, 41dvh, 510px);
+  border-radius: 22px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at top, #fff9df, #ffdf79);
+  isolation: isolate;
+}
+.geo-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.geo-tools {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  background: white;
+  border-radius: 24px;
+  box-shadow: var(--lift);
+}
+.geo-stage button[hidden] {
+  display: none;
+}
+.geo small {
+  font-size: 14px;
+}
+.geo-go label {
+  font-weight: 600;
+  min-width: 0;
+}
+.geo-go .chk {
+  gap: 6px;
+}
+.geo-leg {
+  background: white;
+  padding: 15px;
+  border-radius: 16px;
+  margin-top: 10px;
+}
+.geo-leg .row {
+  margin-top: 10px;
+  gap: 6px;
+}
+.geo-leg .btn {
+  padding-inline: 10px;
+}
+.geo-stage svg[role='img'] {
+  pointer-events: none;
+}
+.geo-stage polygon[role='button'] {
+  cursor: pointer;
+}
+.geo :focus-visible {
+  outline: 3px solid #157363;
+  outline-offset: -3px;
+}
+@media (max-height: 490px) {
+  .geo-stage {
+    height: 65dvh;
+  }
+}
+.geo-levels button {
+  flex-shrink: 0;
+}
+.geo-stage .tour-labels button {
+  border-radius: 16px;
+}
+.geo-stage .tour-labels button:not(.mini-label) {
+  min-height: 44px;
+}
+.geo-stage .tour-labels .deck-tag {
+  border-radius: 50%;
+  min-width: 40px;
+  min-height: 40px;
+}
+@media (max-width: 540px) {
+  .geo nav {gap: 2px}
+  .geo nav a {white-space: nowrap; font-size: clamp(13px, 4vw, 15px); gap: 0; padding-inline: 2px}
+  .geo nav a svg {display: none}
+  .geo nav a:nth-child(-n+2) {flex: 1.18}
+}
+.geo .geo-help {
+  display:grid; place-items:center; position:relative; flex:none;
+  width:44px; height:44px; border-radius:50%; background:#fff3ea; color:var(--wine);
+}
+.geo-help span {
+  position:absolute; top:0; inset-inline-end:-2px; background:var(--wine);
+  color:white; font-size:12px; border-radius:16px; padding:2px 5px;
+}
+@media(max-width:420px){
+ .geo header:has(.geo-help) {gap:3px;}
+ .geo header:has(.geo-help) .row {min-width:0; flex:1; flex-wrap:nowrap; gap:4px}
+ .geo header:has(.geo-help) .row b {font-size:15px}
+ .geo header:has(.geo-help) .cp-link {padding-inline:7px}
+}
+.personal-hero{border-radius:22px;padding:clamp(18px,5vw,36px);background:var(--wine);color:white}
+.personal-hero h1{margin:0 0 18px;font-size:clamp(22px,5vw,34px);color:white}
+.personal-hero .geo-chip{margin:4px 0 0 6px;background:var(--yellow);color:var(--wine)}
+.geo .fav{min-width:44px;gap:5px;margin:3px}
+.geo .fav span{font-size:22px}
+.geo .fav[aria-pressed=true]{background:var(--wine);color:white}
+.geo footer{flex-wrap:wrap}
+.geo nav a{min-width:0}
+@media(max-width:500px){.geo nav a{font-size:clamp(12px,3.8vw,15px);padding-inline:0;flex:1 1 auto}.geo nav a:nth-child(-n+2){flex:1 1 auto}.geo nav{gap:1px}}

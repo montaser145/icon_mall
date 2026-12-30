@@ -5,13 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:identity": "vite --mode identity --host 127.0.0.1 --strictPort",
+    "build:identity": "tsc --noEmit && vite build --mode identity",
+    "test:identity": "npm run build:identity && node tests/identity.mjs",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src contracts tests",
+    "lint": "eslint src contracts tests server/src server/test",
     "test": "vitest run",
     "e2e": "node tests/e2e.mjs",
     "test:e2e": "npm run build && node tests/e2e.mjs && node tests/workflows.mjs && node tests/correctness.mjs && node tests/visitor-ui.mjs && node tests/staff-ui.mjs && node tests/ui-051.mjs && node tests/motion.mjs && node tests/ui-052.mjs && node tests/ui-053.mjs && node tests/ui-054.mjs",
     "test:agent": "npm run build && node tests/ui-071.mjs && node tests/ui-072.mjs && node tests/ui-073.mjs && node tests/ui-074.mjs && node tests/ui-075.mjs && node tests/ui-081.mjs",
+    "test:containers": "bash tests/containers.sh",
+    "test:pilot": "npm run build:identity && node tests/pilot.mjs",
+    "test:load": "npm run build:identity && node tests/load.mjs",
     "test:performance": "npm run build && node tests/performance.mjs",
     "test:ui": "npm run build && node tests/layout.mjs && node tests/tabs.mjs && node tests/a11y.mjs",
     "test:tour": "npm run build && node tests/ui-06.mjs && node tests/ui-062.mjs && node tests/tour-touch.mjs && node tests/ui-063.mjs && node tests/ui-064.mjs",
@@ -19,6 +25,7 @@
     "test:p0": "npm run typecheck && vitest run tests/p0.test.ts && node tests/p0-source.mjs"
   },
   "dependencies": {
+    "jsqr": "1.4.0",
     "qrcode-generator": "^2.0.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
