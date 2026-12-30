@@ -68,7 +68,7 @@ async function inbox(tx: Tx, input: unknown, recipient: string) {
     sql`select count(*)::int unread from notification where recipient=${recipient} and read_at is null`,
   );
   if (q.count) return summary;
-  const { rows } = await tx.execute<{ id: string }>(sql`select id,event,perm,read_at is not null as read,
+  const { rows } = await tx.execute<{ id: string }>(sql`select id,event,perm,n,read_at is not null as read,
  case when event like 'support.%' then target end as ticket,
  floor(extract(epoch from at)*1000)::float8 as at from notification
  where recipient=${recipient} ${q.unread ? sql`and read_at is null` : sql.empty()}
@@ -99,14 +99,14 @@ export async function operationView(tx: Tx, a: Actor, view: string, input: unkno
     })
     .parse(input);
   requireAccess(q.from === undefined || q.until === undefined || q.from < q.until, 422);
-  const { rows } = await tx.execute<{ id: string }>(sql`select id,role,action,change,
+  const { rows } = await tx.execute<{ id: string }>(sql`select e.id,role,action,change,u.name as who,
  left(actor::text,8) as actor,left(target::text,8) as reference,
- floor(extract(epoch from at)*1000)::float8 as at from operation_event
+ floor(extract(epoch from at)*1000)::float8 as at from operation_event e left join "user" u on u.id=e.actor
  where ${a.mallId ? sql`mall_id=${a.mallId}` : sql`mall_id is null`} ${q.action ? sql`and starts_with(action,${q.action})` : sql.empty()}
  ${q.from !== undefined ? sql`and at>=to_timestamp(${q.from}::float8/1000)` : sql.empty()}
  ${q.until !== undefined ? sql`and at<to_timestamp(${q.until}::float8/1000)` : sql.empty()}
- ${q.after ? sql`and (at,id)<(select at,id from operation_event where id=${q.after})` : sql.empty()}
- order by at desc,id desc limit ${limit + 1}`);
+ ${q.after ? sql`and (at,e.id)<(select at,id from operation_event where id=${q.after})` : sql.empty()}
+ order by at desc,e.id desc limit ${limit + 1}`);
   return windowOf(rows);
 }
 
@@ -126,7 +126,10 @@ export async function operationCommand(
   op: keyof typeof requests,
   raw: unknown,
 ) {
-  requireAccess(!a.preview && !a.readOnly);
+  // When its contract ends a mall is read only, and needs the platform more than before.
+  requireAccess(
+    !a.preview && (!a.readOnly || ['system/read', 'admin/askPlatform', 'admin/followUp'].includes(op)),
+  );
   const data = requests[op].parse(raw);
   if ('ids' in data) return read(tx, data.ids);
   requireAccess(support(a));
@@ -177,6 +180,16 @@ export async function guestSupport(tx: Tx, visitor: string, op: string, input: u
   if (op === 'support') return tickets(tx, input);
   if (op === 'inbox') return inbox(tx, input, visitor);
   if (op === 'read') return read(tx, mark.parse(input).ids);
+  if (op === 'followUp') {
+    const d = reply.omit({ done: true }).extend({ revision: z.int().positive() }).parse(input);
+    const {
+      rows: [r],
+    } = await tx.execute<{ version: number }>(
+      sql`select ticket_reply(${d.id},${d.revision},${d.text},false,true) version`,
+    );
+    if (r.version < 0) throw new Fault(-r.version);
+    return { id: d.id, revision: r.version };
+  }
   const d = z.strictObject(ticket).parse(input);
   const {
     rows: [prior],

@@ -40,6 +40,8 @@ export type Receipt = {
 export type Invoice = {
   id: string;
   number: string;
+  issuer: string;
+  party: string;
   description: string;
   amountMinor: number;
   paidMinor: number;

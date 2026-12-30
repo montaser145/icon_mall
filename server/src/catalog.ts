@@ -1,19 +1,56 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { audit, once, requireAccess, type Actor } from './access.ts';
 import type { Tx } from './db.ts';
+import { shared, together } from './directory.ts';
 
 const id = z.uuid(),
   kind = z.enum(['product', 'offer', 'profile']);
 type Kind = z.infer<typeof kind>;
 const label = z.string().trim().min(1).max(100);
 const name = z.strictObject({ ar: label, en: label });
+// A new photo arrives as data and is stored once. An unchanged photo comes back as its address.
 const image = z
   .string()
   .max(100000)
-  .regex(/^data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*$/)
+  .regex(
+    /^(data:image\/jpeg;base64,\/9j\/[a-zA-Z0-9+/]+=*|\/v1\/media\/[0-9a-f-]{36}\/[0-9a-f-]{36}\/[0-9a-f]{64})$/,
+  )
   .optional();
+// Read the real dimensions. A small file can declare a huge picture that freezes a phone.
+function validJpeg(b: Buffer) {
+  if (b.length < 100 || b.readUInt16BE(0) !== 0xffd8 || b.readUInt16BE(b.length - 2) !== 0xffd9) return false;
+  for (let i = 2; i + 9 < b.length;) {
+    const marker = b[i + 1];
+    if (b[i] !== 0xff || marker === 0xda) return false;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      const height = b.readUInt16BE(i + 5),
+        width = b.readUInt16BE(i + 7);
+      return width > 0 && height > 0 && width <= 1600 && height <= 1600;
+    }
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return false;
+}
+async function keepPhoto(tx: Tx, a: Actor, value?: string) {
+  if (!value) return undefined;
+  const base = `/v1/media/${a.mallId}/${a.storeId}/`;
+  if (value.startsWith('data:')) {
+    const body = Buffer.from(value.slice(value.indexOf(',') + 1), 'base64');
+    requireAccess(validJpeg(body), 422);
+    const digest = createHash('sha256').update(body).digest('hex');
+    await tx.execute(sql`insert into catalog_image(mall_id,store_id,digest,body)
+ values(${a.mallId},${a.storeId},${digest},${body}) on conflict do nothing`);
+    return base + digest;
+  }
+  requireAccess(value.startsWith(base), 422);
+  const kept = await tx.execute(
+    sql`select 1 where catalog_photo(${a.mallId},${a.storeId},${value.slice(base.length)}) is not null`,
+  );
+  requireAccess(kept.rowCount, 422);
+  return value;
+}
 const money = z.int().positive().max(999999999);
 const product = z.strictObject({
   name,
@@ -70,9 +107,16 @@ const schemas = {
   'shop/profile': z.strictObject({ ...save, data: profile }),
   'shop/offer': z.strictObject({ ...save, data: offer }),
   'shop/stock': z
-    .strictObject({ id, stock: z.enum(['in', 'out']), units: z.int().min(0).max(1000000).optional() })
+    .strictObject({
+      id,
+      stock: z.enum(['in', 'out']),
+      units: z.int().min(0).max(1000000).optional(),
+    })
     .refine((v) => v.units === undefined || (v.stock === 'out') === (v.units === 0)),
-  'shop/publication': z.strictObject({ ...item, pub: z.enum(['active', 'paused', 'ended', 'archived']) }),
+  'shop/publication': z.strictObject({
+    ...item,
+    pub: z.enum(['active', 'paused', 'ended', 'archived']),
+  }),
   'shop/duplicate': z.strictObject(item),
   'shop/withdraw': z.strictObject(item),
   'admin/review': z.union([
@@ -82,7 +126,12 @@ const schemas = {
   'admin/hold': z.strictObject({ ...item, on: z.boolean(), reason }),
   'admin/suspendSelected': z.strictObject({
     rows: z
-      .array(z.strictObject({ ...item, revision: z.string().regex(/^[1-9]\d{0,8}$/) }))
+      .array(
+        z.strictObject({
+          ...item,
+          revision: z.string().regex(/^[1-9]\d{0,8}$/),
+        }),
+      )
       .min(1)
       .max(100),
     reason,
@@ -90,7 +139,11 @@ const schemas = {
 };
 type Op = keyof typeof schemas;
 export const catalogOps = Object.keys(schemas) as Op[];
-const perm = { product: 'm.products', offer: 'm.offers', profile: 'm.store' } as const;
+const perm = {
+  product: 'm.products',
+  offer: 'm.offers',
+  profile: 'm.store',
+} as const;
 const canView = (a: Actor) =>
   a.permissions.some((p) => ['m.products', 'm.store', 'm.offers', 'moderation', 'content'].includes(p));
 const page = {
@@ -112,15 +165,46 @@ function pagination(secret: string, scope: string[], query: { after?: string }) 
   if (after !== undefined) requireAccess(key && id.safeParse(key).success && token(key) === after, 409);
   return { key, token };
 }
-export async function catalogClock(tx: Tx) {
+export async function catalogClock(tx: Tx, mall: string) {
   const {
     rows: [clock],
   } = await tx.execute(
-    sql`select ${now}::text as ms, least(catalog_next_change(),floor(extract(epoch from saas_end)*1000)::bigint)::text as next,timezone from mall where id=scope_id('mall')`,
+    sql`select ${now}::text as ms,floor(extract(epoch from saas_end)*1000)::text as paid,timezone from mall where id=scope_id('mall')`,
   );
-  return { timezone: clock.timezone, asOf: Number(clock.ms), nextAt: clock.next ? Number(clock.next) : null };
+  // Only decides when open pages look again. What they show is always checked live.
+  const next = await shared(
+    'boundary:' + mall,
+    async () =>
+      (await tx.execute(sql`select catalog_next_change()::text as next`)).rows[0].next as string | null,
+    (at) => Number(at ?? Infinity),
+  );
+  const soonest = Math.min(Number(next ?? Infinity), Number(clock.paid ?? Infinity));
+  return {
+    timezone: clock.timezone as string,
+    asOf: Number(clock.ms),
+    soonest,
+  };
 }
-export async function catalogVisitor(tx: Tx, query: unknown, visit: string, secret: string) {
+export const wake = (soonest: number, asOf: number) =>
+  Number.isFinite(soonest) ? Math.max(soonest, asOf + 100) : null;
+type Offered = { id: string; kind: string; data: { qty?: number; perVisitor?: number } };
+// Shared reads are the same for everyone. Take away what this visitor already used before showing them.
+export async function personal<T extends Offered>(tx: Tx, rows: T[]): Promise<T[]> {
+  const taken = new Map(
+    (
+      await tx.execute<{ id: string; n: number }>(
+        sql`select offer_id as id,count(*)::int as n from coupon where cancelled_at is null group by 1`,
+      )
+    ).rows.map((r) => [r.id, r.n]),
+  );
+  return rows.flatMap((row) => {
+    if (row.kind !== 'offer') return [row];
+    const { qty = 0, perVisitor = 0 } = row.data;
+    const left = Math.min(qty, perVisitor - (taken.get(row.id) ?? 0));
+    return left > 0 ? [{ ...row, data: { ...row.data, perVisitor: left } }] : [];
+  });
+}
+export async function catalogVisitor(tx: Tx, query: unknown, mall: string, visit: string, secret: string) {
   const q = z
     .strictObject({
       ...page,
@@ -130,20 +214,34 @@ export async function catalogVisitor(tx: Tx, query: unknown, visit: string, secr
     })
     .parse(query);
   const cursor = pagination(secret, ['visitor', visit], q);
-  const { rows } = await tx.execute<{
-    id: string;
-    boundary: string;
-  }>(sql`select id,store_id as "storeId",store_name as "storeName",kind,data,revision::text,boundary::text
- from visitor_catalog() where true ${q.storeId ? sql`and store_id=${q.storeId}` : sql.empty()}
+  const question = JSON.stringify([mall, q.storeId, q.kind, q.q, q.limit, cursor.key]);
+  const { rows } = await together('catalog:' + question, () =>
+    tx.execute<{
+      id: string;
+      kind: string;
+      data: Offered['data'];
+      boundary: string;
+    }>(sql`select id,store_id as "storeId",store_name as "storeName",kind,data,revision::text,boundary::text
+ from shelf_catalog() where true ${q.storeId ? sql`and store_id=${q.storeId}` : sql.empty()}
  ${q.kind ? sql`and kind=${q.kind}` : sql.empty()} ${cursor.key ? sql`and id>${cursor.key}` : sql.empty()}
- ${q.q ? sql`and strpos(lower(concat_ws(' ',data->'name',data->'keywords',store_name)),lower(${q.q}))>0` : sql.empty()}
- order by id limit ${q.limit + 1}`);
-  const clock = await catalogClock(tx);
-  const items = rows.slice(0, q.limit);
+ ${
+   q.q
+     ? sql`and (select bool_and(strpos(hay,word)>0) from (select catalog_fold(concat_ws(' ',data->'name'->>'ar',data->'name'->>'en',
+ (select string_agg(k,' ') from jsonb_array_elements_text(case when jsonb_typeof(data->'keywords')='array' then data->'keywords' else '[]' end) k),
+ store_name->>'ar',store_name->>'en')) hay) h, regexp_split_to_table(catalog_fold(${q.q}),'\\s+') word)`
+     : sql.empty()
+ }
+ order by id limit ${q.limit + 1}`),
+  );
+  const { timezone, asOf, soonest } = await catalogClock(tx, mall);
+  const shown = rows.slice(0, q.limit);
+  const items = await personal(tx, shown);
   return {
     items,
-    ...clock,
-    after: rows.length > q.limit ? cursor.token(items.at(-1)!.id) : null,
+    timezone,
+    asOf,
+    nextAt: wake(Math.min(soonest, ...items.map((i) => Number(i.boundary))), asOf),
+    after: rows.length > q.limit ? cursor.token(shown.at(-1)!.id) : null,
   };
 }
 export async function catalogStaff(tx: Tx, a: Actor, query: unknown, secret: string) {
@@ -162,6 +260,7 @@ export async function catalogStaff(tx: Tx, a: Actor, query: unknown, secret: str
   }>(sql`select i.id,i.kind,i.revision::text,i.store_id as "storeId",s.name as "storeName",case when i.state='draft' and scope_id('store') is null then i.approved else i.candidate end as candidate,i.approved,i.state,i.stock,i.units,i.pub,i.held,
  (select p.approved->'name' from catalog_item p where p.id=i.draft_product_id and p.mall_id=i.mall_id and (scope_id('store') is not null or i.state<>'draft')) as "productName",
  (select p.approved->'name' from catalog_item p where p.id=i.product_id and p.mall_id=i.mall_id) as "approvedProductName",
+ coalesce((select p.approved->'priceMinor'<>i.approved->'beforeMinor' from catalog_item p where p.id=i.product_id and p.mall_id=i.mall_id),false) as "priceChanged",
  (select jsonb_agg(h order by h.revision desc) from (select action,reason,revision,floor(extract(epoch from at)*1000) as at from catalog_event e
  where e.mall_id=i.mall_id and e.item_id=i.id order by revision desc limit 20) h) as history
  from catalog_item i join store s on s.mall_id=i.mall_id and s.id=i.store_id
@@ -218,7 +317,7 @@ type Row = {
   held: boolean;
   submitted_by: string | null;
 };
-async function eligible(tx: Tx, a: Actor, store: string, k: Kind, d: Data) {
+async function eligible(tx: Tx, a: Actor, store: string, k: Kind, d: Data, copy = false) {
   const grant =
     await tx.execute(sql`select 1 from catalog_grant g join store s on s.mall_id=g.mall_id and s.id=g.store_id
  where g.mall_id=${a.mallId} and g.store_id=${store} and g.state='active' and s.active and ${k}=any(g.features) and starts_at<=now() and ends_at>now()`);
@@ -229,7 +328,8 @@ async function eligible(tx: Tx, a: Actor, store: string, k: Kind, d: Data) {
         .rowCount,
       422,
     );
-  if (!('end' in d)) return;
+  // A copy starts as a draft, usually of an ended offer. Its dates and price are checked when it is saved.
+  if (copy || !('end' in d)) return;
   requireAccess((await tx.execute(sql`select 1 where ${now}<${d.end}`)).rowCount, 410);
   if (d.productId)
     requireAccess(
@@ -242,11 +342,31 @@ async function eligible(tx: Tx, a: Actor, store: string, k: Kind, d: Data) {
       422,
     );
 }
+// Stock changes all day. It must not cancel a review in progress, nor the other way round.
+// Anything that touches the same part of the item is still a conflict.
+const stockActions = ['in', 'out'];
+const pubActions = ['active', 'paused', 'ended', 'archived'];
+const independent: Partial<Record<Op, string[]>> = {
+  'admin/review': [...stockActions, ...pubActions, 'hold', 'release'],
+  'admin/hold': [...stockActions, ...pubActions],
+  'shop/stock': [...pubActions, 'hold', 'release', 'submit', 'draft', 'withdraw', 'approve', 'reject'],
+};
+async function current(tx: Tx, a: Actor, row: Row, seen: string, op: Op) {
+  if (row.revision === seen) return true;
+  const ignore = independent[op];
+  if (!ignore || Number(seen) > Number(row.revision)) return false;
+  const { rowCount } =
+    await tx.execute(sql`select 1 from catalog_event where mall_id=${a.mallId} and item_id=${row.id}
+ and revision>${seen}::int and not action=any(array(select jsonb_array_elements_text(${JSON.stringify(ignore)}::jsonb))) limit 1`);
+  return !rowCount;
+}
 async function event(tx: Tx, a: Actor, row: { id: string; revision: string }, action: string, why?: string) {
   await tx.execute(sql`insert into catalog_event(mall_id,store_id,item_id,kind,revision,actor,action,reason,snapshot)
  select mall_id,store_id,id,kind,revision,${a.id},${action},${why ?? null},jsonb_build_object('data',candidate,'stock',stock,'units',units,'held',held,'pub',pub,'state',state)
  from catalog_item where mall_id=${a.mallId} and id=${row.id}`);
-  await audit(tx, a.id, a.mallId, 'catalog.' + action, row.id, { revision: row.revision });
+  await audit(tx, a.id, a.mallId, 'catalog.' + action, row.id, {
+    revision: row.revision,
+  });
   return row;
 }
 export async function catalogCommand(
@@ -290,14 +410,15 @@ export async function catalogCommand(
  from catalog_item where mall_id=${a.mallId} and id=${body.id} and kind=${k} for update`);
       old = res.rows[0];
       requireAccess(old, 404);
-      requireAccess(old.revision === revision, 409);
+      requireAccess(await current(tx, a, old, revision!, op), 409);
     }
     if ('data' in body || op === 'shop/duplicate') {
       requireAccess(!old || op === 'shop/duplicate' || old.state !== 'pending', 409);
       requireAccess(op !== 'shop/duplicate' || k !== 'profile', 422);
-      const data = 'data' in body ? body.data : old!.candidate;
+      const data = 'data' in body ? { ...body.data } : old!.candidate;
       const submit = 'submit' in body && body.submit;
-      await eligible(tx, a, a.storeId!, k, data);
+      await eligible(tx, a, a.storeId!, k, data, op === 'shop/duplicate');
+      if ('data' in body) data.image = await keepPhoto(tx, a, data.image);
       const state = submit ? 'pending' : 'draft';
       const payload = JSON.stringify(data);
       const {

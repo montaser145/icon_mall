@@ -6,22 +6,25 @@ import { controls, updateControls } from './agentSettings.ts';
 import type { Engine } from './agentProvider.ts';
 import { billingOps, billingView, billingCommand } from './billing.ts';
 import { catalogOps, catalogCommand, catalogStaff } from './catalog.ts';
-import { structure, editStructure } from './directory.ts';
+import { structure, editStructure, forgetPublished } from './directory.ts';
 import { randomUUID, createHmac } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
-import rateLimit from '@fastify/rate-limit';
+import rateLimit, { normalizeIP } from '@fastify/rate-limit';
 import { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import type pg from 'pg';
+import { hashPassword } from 'better-auth/crypto';
 import { bind, checkRuntime, database, type Tx } from './db.ts';
 import { code, identity, password, phone, type Settings, type Sender } from './identity.ts';
 import {
   audit,
+  credentialsChanged,
   changeAccess,
   Fault,
   loadContext,
   contextVersion,
   once,
+  reason,
   requireAccess,
   resolve,
   staff,
@@ -33,7 +36,8 @@ import { guestRoutes } from './guest.ts';
 const headersFor = (r: FastifyRequest) => new Headers({ cookie: r.headers.cookie ?? '' });
 const empty = z.strictObject({});
 const path = '/v1/commands/auth/';
-const limited = { config: { rateLimit: { max: 8, timeWindow: 60000 } } };
+// A whole mall can share one public address (its Wi-Fi). Accounts are protected by throttle(), so this only stops floods.
+const limited = { config: { rateLimit: { max: 60, timeWindow: 60000 } } };
 const key = (r: FastifyRequest) => z.string().trim().min(8).max(128).parse(r.headers['idempotency-key']);
 const revision = (r: FastifyRequest) =>
   z
@@ -47,17 +51,24 @@ async function checked(res: Response) {
   requireAccess(res.ok, res.status >= 500 ? 503 : res.status === 429 ? 429 : 401);
   return res.json();
 }
-export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, provider?: Engine) {
+export async function buildApp(pool: pg.Pool, config: Settings, sender?: Sender, provider?: Engine) {
   await checkRuntime(pool);
+  // Do not wait for the provider. Its delay or failure would reveal which phone numbers have an account.
+  const send: Sender | undefined =
+    sender &&
+    (async (message) => {
+      void sender(message).catch((error) => console.error('SMS delivery failed', reason(error)));
+    });
   const db = database(pool);
   const auth = identity(pool, config, send).api;
   const app = Fastify({
     bodyLimit: 16384,
     genReqId: () => randomUUID(),
     requestIdHeader: false,
-    trustProxy: false,
+    trustProxy: config.proxies?.length ? config.proxies : false,
+    requestTimeout: 15000,
   });
-  await app.register(rateLimit, { max: 120, timeWindow: 60000 });
+  await app.register(rateLimit, { max: 1200, timeWindow: 60000 });
   app.addHook('onRequest', async (r, reply) => {
     reply
       .header('cache-control', 'no-store')
@@ -93,21 +104,28 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
       422: 'invalid',
       429: 'limit',
     };
-    if (status >= 500 && !(err instanceof Fault))
-      console.error('API unavailable', req.id, err instanceof Error ? err.name : 'Error');
-    reply.code(status).send({ ok: false, code: codes[status] ?? 'unavailable', requestId: req.id });
+    if (status >= 500 && !(err instanceof Fault)) console.error('API unavailable', req.id, reason(err));
+    reply.code(status).send({
+      ok: false,
+      code: codes[status] ?? 'unavailable',
+      requestId: req.id,
+    });
   });
-  app.setNotFoundHandler(async () => {
+  app.setNotFoundHandler({ preHandler: app.rateLimit() }, async () => {
     throw new Fault(404);
   });
-  const result = (r: FastifyRequest, data: unknown) => ({ ok: true, data, requestId: r.id });
+  const result = <T>(r: FastifyRequest, data: T) => ({
+    ok: true,
+    data,
+    requestId: r.id,
+  });
   async function scoped<T>(r: FastifyRequest, run: (tx: Tx, c: Context) => Promise<T>) {
     const session = await auth.getSession({ headers: headersFor(r) });
     requireAccess(session, 401);
     return result(
       r,
       await db.transaction(async (tx) => {
-        const c = await loadContext(tx, session);
+        const c = await loadContext(tx, session, r.method !== 'GET');
         if (r.routeOptions.url !== '/v1/session')
           requireAccess(r.headers['x-icon-context'] === contextVersion(c), 409);
         return run(tx, c);
@@ -115,7 +133,14 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
     );
   }
   // Never forward auth response bodies or bearer tokens to the client.
-  async function signIn(r: FastifyRequest, reply: FastifyReply, res: Response, assured = false) {
+  async function signIn(
+    r: FastifyRequest,
+    reply: FastifyReply,
+    res: Response,
+    method: 'login' | 'mfa' | 'recover',
+    totp?: string,
+  ) {
+    const assured = method !== 'login';
     const body = await checked(res);
     if (body.twoFactorRedirect) {
       forward(reply, res);
@@ -128,19 +153,37 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
     const headers = cookies ? new Headers({ cookie: cookies }) : headersFor(r);
     const s = await auth.getSession({ headers });
     requireAccess(s, 401);
-    const info = await db.transaction(async (tx) => {
-      await bind(tx, 'actor', s.user.id);
-      await bind(tx, 'sid', s.session.id);
-      await tx.execute(sql`insert into auth_context(session_id,assured) values(${s.session.id},${assured})
+    const info = await db
+      .transaction(async (tx) => {
+        await bind(tx, 'actor', s.user.id);
+        await bind(tx, 'sid', s.session.id);
+        if (totp) {
+          const digest = createHmac('sha256', config.secret)
+            .update(s.user.id + totp)
+            .digest('hex');
+          await tx.execute(
+            sql`delete from totp_used where user_id=${s.user.id} and at<now()-interval '5 minutes'`,
+          );
+          const fresh = await tx.execute(
+            sql`insert into totp_used(user_id,digest) values(${s.user.id},${digest}) on conflict do nothing`,
+          );
+          requireAccess(fresh.rowCount, 401);
+        }
+        await tx.execute(sql`insert into auth_context(session_id,assured) values(${s.session.id},${assured})
         on conflict(session_id) do update set assured=auth_context.assured or excluded.assured`);
-      const c = await loadContext(tx, s);
-      if (!c.platform_owner && !c.selection && c.members.length === 1) {
-        c.selection = c.members[0].id;
-        await tx.execute(sql`update auth_context set selection=${c.selection} where session_id=${c.sid}`);
-      }
-      await audit(tx, c.user, null, assured ? 'mfa' : 'login', null);
-      return view(tx, c);
-    });
+        const c = await loadContext(tx, s);
+        if (!c.platform_owner && !c.selection && c.members.length === 1) {
+          c.selection = c.members[0].id;
+          await tx.execute(sql`update auth_context set selection=${c.selection} where session_id=${c.sid}`);
+        }
+        await audit(tx, c.user, null, method, null);
+        return view(tx, c);
+      })
+      .catch(async (error) => {
+        // The library already stored a session. Do not leave it behind when sign-in is refused.
+        if (cookies) await pool.query('delete from "session" where id=$1', [s.session.id]);
+        throw error;
+      });
     forward(reply, res);
     return result(r, info);
   }
@@ -155,7 +198,9 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
     );
     requireAccess(hit.rows[0].hits <= limit, 429);
   }
-  app.get('/health/live', async () => ({ ok: true }));
+  app.get('/health/live', { config: { rateLimit: false } }, async () => ({
+    ok: true,
+  }));
   app.get('/health/ready', async () => {
     await pool.query('select 1 from principal limit 0');
     return { ok: true };
@@ -172,12 +217,12 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
     }),
   );
   for (const viewName of ['support', 'inbox', 'audit']) {
-    app.get('/v1/views/' + viewName, { config: { rateLimit: { max: 150, timeWindow: 60000 } } }, (r) =>
+    app.get('/v1/views/' + viewName, (r) =>
       scoped(r, async (tx, c) => operationView(tx, await resolve(tx, c), viewName, r.query)),
     );
   }
   for (const op of operations) {
-    app.post('/v1/commands/' + op, { config: { rateLimit: { max: 40, timeWindow: 60000 } } }, (r) => {
+    app.post('/v1/commands/' + op, (r) => {
       z.strictObject({}).parse(r.query);
       return scoped(r, async (tx, c) =>
         operationCommand(
@@ -191,10 +236,8 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
       );
     });
   }
-  app.get('/v1/views/reports', { config: { rateLimit: { max: 60, timeWindow: 60000 } } }, (r) =>
-    scoped(r, async (tx, c) => reports(tx, await resolve(tx, c), r.query)),
-  );
-  app.get('/v1/views/campaigns', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
+  app.get('/v1/views/reports', (r) => scoped(r, async (tx, c) => reports(tx, await resolve(tx, c), r.query)));
+  app.get('/v1/views/campaigns', (r) =>
     scoped(r, async (tx, c) => campaignView(tx, await resolve(tx, c), r.query)),
   );
   for (const op of campaignOps)
@@ -210,7 +253,7 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
         ),
       ),
     );
-  app.get('/v1/views/billing', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
+  app.get('/v1/views/billing', (r) =>
     scoped(r, async (tx, c) => billingView(tx, await resolve(tx, c), r.query)),
   );
   for (const op of billingOps)
@@ -224,10 +267,12 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
           op,
           r.body,
         ),
-      ),
+      ).finally(forgetPublished),
     );
+  // All cashiers of the mall may share one address. Wrong codes are limited per cashier in the database.
+  const registers = { config: { rateLimit: { max: 6000, timeWindow: 60000 } } };
   for (const op of ['check', 'redeem'] as const)
-    app.post('/v1/commands/shop/' + op, { config: { rateLimit: { max: 90, timeWindow: 60000 } } }, (r) => {
+    app.post('/v1/commands/shop/' + op, registers, (r) => {
       z.strictObject({}).parse(r.query);
       return scoped(r, async (tx, c) =>
         register(tx, await resolve(tx, c), op, r.body, key(r), config.secret),
@@ -237,7 +282,25 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
     z.strictObject({}).parse(r.query);
     return scoped(r, async (tx, c) => activity(tx, await resolve(tx, c)));
   });
-  app.get('/v1/views/catalog', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
+  // Photos are addressed by the SHA-256 of their bytes, so they never change and the address cannot be guessed.
+  const photos = { config: { rateLimit: { max: 6000, timeWindow: 60000 } } };
+  app.get('/v1/media/:mallId/:storeId/:digest', photos, async (r, reply) => {
+    const { mallId, storeId, digest } = z
+      .strictObject({
+        mallId: z.uuid(),
+        storeId: z.uuid(),
+        digest: z.string().regex(/^[0-9a-f]{64}$/),
+      })
+      .parse(r.params);
+    const found = await pool.query('select catalog_photo($1,$2,$3) as body', [mallId, storeId, digest]);
+    requireAccess(found.rows[0].body, 404);
+    return reply
+      .header('cache-control', 'public, max-age=31536000, immutable')
+      .header('content-security-policy', "default-src 'none'")
+      .type('image/jpeg')
+      .send(found.rows[0].body);
+  });
+  app.get('/v1/views/catalog', (r) =>
     scoped(r, async (tx, c) => catalogStaff(tx, await resolve(tx, c), r.query, config.secret)),
   );
   for (const op of catalogOps)
@@ -256,14 +319,29 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
   app.get('/v1/session', (r) => scoped(r, view));
   app.post(path + 'password', limited, async (r, reply) => {
     const input = z.strictObject({ phone, password }).parse(r.body);
-    await throttle('password:' + input.phone, 10);
+    // A strict bound per source and a wide one per account, so guessing from one place cannot lock staff out.
+    await throttle('password:' + input.phone + ':' + normalizeIP(r.ip), 10);
+    await throttle('password:' + input.phone, 200);
+    const known = await pool.query(
+      'select 1 from "user" u where u."phoneNumber"=$1 and delivery_allowed(u.id,true)',
+      [input.phone],
+    );
+    if (!known.rowCount) {
+      await hashPassword(input.password); // Same work as a real check, so timing does not reveal accounts.
+      throw new Fault(401);
+    }
     return signIn(
       r,
       reply,
       await auth.signInPhoneNumber({
-        body: { phoneNumber: input.phone, password: input.password, rememberMe: false },
+        body: {
+          phoneNumber: input.phone,
+          password: input.password,
+          rememberMe: false,
+        },
         asResponse: true,
       }),
+      'login',
     );
   });
   app.post(path + 'find', limited, async (r) => {
@@ -281,7 +359,10 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
         on conflict(phone) do update set id=excluded.id,expires_at=excluded.expires_at,attempts=0`,
         [id, input.phone],
       );
-      const sent = await auth.sendPhoneNumberOTP({ body: { phoneNumber: input.phone }, asResponse: true });
+      const sent = await auth.sendPhoneNumberOTP({
+        body: { phoneNumber: input.phone },
+        asResponse: true,
+      });
       requireAccess(sent.ok, 503);
     }
     return result(r, { challengeId: id });
@@ -300,15 +381,22 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
       asResponse: true,
     });
     if (res.ok) await pool.query('delete from login_challenge where id=$1', [input.challengeId]);
-    return signIn(r, reply, res);
+    return signIn(r, reply, res, 'login');
   });
   app.post(path + 'enrollMfa', limited, async (r) => {
     const body = z.strictObject({ password }).parse(r.body);
     await scoped(r, async (_tx, c) => requireAccess(c.step === 'enroll-mfa'));
     const setup = await checked(
-      await auth.enableTwoFactor({ headers: headersFor(r), body, asResponse: true }),
+      await auth.enableTwoFactor({
+        headers: headersFor(r),
+        body,
+        asResponse: true,
+      }),
     );
-    return result(r, { totpURI: setup.totpURI, backupCodes: setup.backupCodes });
+    return result(r, {
+      totpURI: setup.totpURI,
+      backupCodes: setup.backupCodes,
+    });
   });
   app.post(path + 'verifyMfa', limited, async (r, reply) => {
     const body = z.strictObject({ code }).parse(r.body);
@@ -318,13 +406,13 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
       await scoped(r, async (_tx, c) => requireAccess(c.step && !c.assured));
       await throttle('mfa:' + existing.user.id, 5);
     }
-    return signIn(r, reply, await auth.verifyTOTP({ headers, body, asResponse: true }), true);
+    return signIn(r, reply, await auth.verifyTOTP({ headers, body, asResponse: true }), 'mfa', body.code);
   });
   app.post(path + 'recoverMfa', limited, async (r, reply) => {
     const body = z.strictObject({ code: z.string().min(6).max(128) }).parse(r.body);
     const headers = headersFor(r);
     requireAccess(!(await auth.getSession({ headers })));
-    return signIn(r, reply, await auth.verifyBackupCode({ headers, body, asResponse: true }), true);
+    return signIn(r, reply, await auth.verifyBackupCode({ headers, body, asResponse: true }), 'recover');
   });
   app.post(path + 'requestReset', limited, async (r) => {
     const input = z.strictObject({ phone }).parse(r.body);
@@ -353,14 +441,21 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
   });
   app.post(path + 'logout', async (r, reply) => {
     empty.parse(r.body);
-    const res = await auth.signOut({ headers: headersFor(r), asResponse: true });
+    const res = await auth.signOut({
+      headers: headersFor(r),
+      asResponse: true,
+    });
     await checked(res);
     forward(reply, res);
     return result(r, { signedOut: true });
   });
   app.post(path + 'changePassword', limited, async (r) => {
     const body = z.strictObject({ currentPassword: password, password }).parse(r.body);
-    await scoped(r, async (tx, c) => requireAccess(!(await resolve(tx, c)).readOnly));
+    // Replacing a leaked password stays possible while a mall or store is suspended.
+    const { data: user } = await scoped(r, async (_tx, c) => {
+      requireAccess(!c.step && !c.preview);
+      return c.user;
+    });
     const res = await auth.changePassword({
       headers: headersFor(r),
       body: {
@@ -373,6 +468,7 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
     const changed = await checked(res);
     // A credential change requires a new login and MFA.
     await pool.query('delete from "session" where token=$1', [changed.token]);
+    await credentialsChanged(pool, user, 'change-password');
     return result(r, { step: 'login' });
   });
   app.post(path + 'select', (r) =>
@@ -397,7 +493,13 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
         await tx.execute(sql`update auth_context set epoch=gen_random_uuid(), preview_mall=${mall},
         preview_until=${mall ? sql`now()+interval '10 minutes'` : sql`null`} where session_id=${c.sid}`);
         await audit(tx, c.user, null, start ? 'preview' : 'end-preview', mall ?? c.preview);
-        return view(tx, await loadContext(tx, { session: { id: c.sid }, user: { id: c.user } }));
+        return view(
+          tx,
+          await loadContext(tx, {
+            session: { id: c.sid },
+            user: { id: c.user },
+          }),
+        );
       }),
     );
   }
@@ -485,10 +587,10 @@ export async function buildApp(pool: pg.Pool, config: Settings, send?: Sender, p
       throw e;
     }
   });
-  app.get('/v1/views/agent', { config: { rateLimit: { max: 60, timeWindow: 60000 } } }, (r) =>
+  app.get('/v1/views/agent', (r) =>
     scoped(r, async (tx, c) => controls(tx, await resolve(tx, c), r.query, provider)),
   );
-  app.post('/v1/commands/agent/settings', { config: { rateLimit: { max: 20, timeWindow: 60000 } } }, (r) =>
+  app.post('/v1/commands/agent/settings', (r) =>
     scoped(r, async (tx, c) =>
       updateControls(tx, await resolve(tx, c), key(r), r.headers['if-match'], r.body),
     ),
