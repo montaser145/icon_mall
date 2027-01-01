@@ -2,7 +2,7 @@ import { AddStop, type Journey } from './Journey';
 import { useState, useEffect, useRef } from 'react';
 import { getLang, t } from '../i18n';
 import { MemoryPanel, type Memory, type Review } from './AgentMemory';
-import { api, ApiFault, errorText, withDeadline } from './api';
+import { api, ApiFault, errorText, withDeadline, uuid } from './api';
 import './agent.css';
 type Card = {
   sponsored?: boolean;
@@ -101,7 +101,7 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
       allow(false);
       edit('');
     }
-    send({ command, nonce: crypto.randomUUID() });
+    send({ command, nonce: uuid() });
   }
   const field = useRef<HTMLInputElement>(null);
   const prompts = [
@@ -120,12 +120,12 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
     set(undefined);
     send({
       request: {
-        nonce: crypto.randomUUID(),
+        nonce: uuid(),
         draft: text.trim(),
         payload: JSON.stringify({
           message: text.trim(),
           consent,
-          conversation: active?.id ?? crypto.randomUUID(),
+          conversation: active?.id ?? uuid(),
           revision: active?.revision ?? 0,
           generation: active?.generation ?? 1,
           lang,

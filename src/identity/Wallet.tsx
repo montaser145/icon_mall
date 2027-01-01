@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { api, ApiFault, errorText } from './api';
+import { api, ApiFault, errorText, uuid } from './api';
 import { Qr } from '../ui/Qr';
 import { t } from '../i18n';
 import { PromiseDetails, description, type Quote, type Outcome } from './Coupon';
@@ -50,7 +50,7 @@ export default function Wallet({
         warn('');
         set(d);
         if (offer) {
-          key.current = crypto.randomUUID();
+          key.current = uuid();
           timer = window.setTimeout(
             () => {
               set(undefined);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiFault, errorText, digits } from './api';
+import { api, ApiFault, errorText, digits, uuid } from './api';
 import { n, t } from '../i18n';
 import type { Label } from './directoryTypes';
 import './journey.css';
@@ -161,7 +161,7 @@ export function useJourney(base: string, expired: () => void) {
     try {
       // The same step sent again after a lost answer keeps its number, so it is never done twice.
       const text = JSON.stringify(command);
-      if (last.current.command !== text) last.current = { command: text, nonce: crypto.randomUUID() };
+      if (last.current.command !== text) last.current = { command: text, nonce: uuid() };
       const value = await api<Data & Partial<Preview>>(endpoint, {
         body: command,
         nonce: last.current.nonce,
