@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 export const PORT = Number(process.env.PORT ?? 4199), URL0 = `http://127.0.0.1:${PORT}/`;
 const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' };
-export const serve = () => new Promise((ok) => { const s = createServer(async (q, r) => { const p = q.url.split(/[?#]/)[0]; try { const f = p === '/' ? 'index.html' : p.slice(1); r.setHeader('content-type', mime[f.split('.').pop()] ?? 'text/plain'); r.end(await readFile(new URL(`../dist/${f}`, import.meta.url))); } catch { r.statusCode = 404; r.end(); } }); s.listen(PORT, () => ok(s)); });
+export const serve = () => new Promise((ok) => { const s = createServer(async (q, r) => { const p = q.url.split(/[?#]/)[0]; try { const f = p === '/' ? 'index.html' : p.slice(1); r.setHeader('content-type', mime[f.split('.').pop()] ?? 'text/plain'); r.end(await readFile(new URL(`../dist-demo/${f}`, import.meta.url))); } catch { r.statusCode = 404; r.end(); } }); s.listen(PORT, () => ok(s)); });
 // Start browser fixtures in trading hours. Keep real elapsed time and
 // Playwright clock controls available for expiry and closing-time tests.
 const hour=new Date().getUTCHours();

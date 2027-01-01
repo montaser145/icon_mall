@@ -127,6 +127,7 @@ export async function catalogVisitor(tx: Tx, query: unknown, visit: string, secr
     .strictObject({
       ...page,
       storeId: id.optional(),
+      itemId: id.optional(),
       kind: kind.optional(),
       q: z.string().trim().max(100).default(''),
     })
@@ -136,7 +137,7 @@ export async function catalogVisitor(tx: Tx, query: unknown, visit: string, secr
     id: string;
     boundary: string;
   }>(sql`select id,store_id as "storeId",store_name as "storeName",kind,data,revision::text,boundary::text
- from visitor_catalog() where true ${q.storeId ? sql`and store_id=${q.storeId}` : sql.empty()}
+ from visitor_catalog() where true ${q.itemId ? sql`and id=${q.itemId}` : sql.empty()} ${q.storeId ? sql`and store_id=${q.storeId}` : sql.empty()}
  ${q.kind ? sql`and kind=${q.kind}` : sql.empty()} ${cursor.key ? sql`and id>${cursor.key}` : sql.empty()}
  ${q.q ? sql`and strpos(lower(concat_ws(' ',data->'name',data->'keywords',store_name)),lower(${q.q}))>0` : sql.empty()}
  order by id limit ${q.limit + 1}`);

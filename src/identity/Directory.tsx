@@ -1,10 +1,13 @@
+import { MallInfo } from './MallInfo';
 import { Personal, usePersonal } from './Personal';
 import { useUnread } from './Unread';
 import { StaffIcon } from '../ui/StaffIcon';
 import { useJourney, JourneyPage, VisitLink, AddStop, type Journey } from './Journey';
 import { lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { n, t, getLang } from '../i18n';
-import { Logo } from '../ui/art';
+import { NAV, VisitorHero } from '../ui/VisitorHome';
+import { TourCover } from '../ui/TourCover';
+import { Logo, Icon } from '../ui/art';
 import { MapIcon } from '../ui/tour/MapIcon';
 import { PlanViewport } from '../ui/tour/PlanViewport';
 import { outlines } from '../ui/tour/outlines';
@@ -12,6 +15,7 @@ import { api, ApiFault, errorText, type Guest } from './api';
 import type { Results, Leg, Occupant } from './directoryTypes';
 import '../ui/tour/tour.css';
 import './directory.css';
+import './visitor.css';
 
 const Operations = lazy(() => import('./Operations'));
 const Wallet = lazy(() => import('./Wallet'));
@@ -448,6 +452,7 @@ export default function Directory({
     [floorId, floor] = useState(''),
     [categoryId, category] = useState('');
   const [result, set] = useState<Results>();
+  const [loadedMap, setLoadedMap] = useState('');
   const [issue, fail] = useState('');
   const [count, refresh] = useState(0);
   const [pending, wait] = useState(false);
@@ -455,11 +460,22 @@ export default function Directory({
     window.scrollTo(0, 0);
   }, [route]);
   const [cursor, more] = useState('');
-  const [path, params] = route.split('?');
+  const [raw, params] = route.split('?');
+  const path = raw
+    .replace(/^v-(store|way|offer|product)-([\da-f-]+)$/i, 'v-$1/$2')
+    .replace(/^v-way\//, 'v-map/')
+    .replace(/^v-store\//, 'v-catalog/');
+  const draft = useRef('');
+  const ask = (text: string) => {
+    draft.current = text.trim();
+    location.hash = 'v-agent';
+  };
   const wallet = path === 'v-coupons' || path.startsWith('v-coupons/') || path.startsWith('v-cancel/');
   const support = path === 'v-support' || path.startsWith('v-support/') || path === 'v-inbox';
   const unread = useUnread(base);
-  const home = !path || path === 'v-home' || path === 'v-privacy';
+  const landing = !path || path === 'v-home';
+  const privacy = path === 'v-privacy' || path === 'v-settings';
+  const home = landing || path === 'v-info' || privacy || path === 'v-saved';
   const personal = usePersonal(base, home || path === 'v-stores', expired);
   const [offline, disconnected] = useState(!navigator.onLine);
   useEffect(() => {
@@ -476,15 +492,17 @@ export default function Directory({
     };
   }, []);
   const planning = home || support || path === 'v-visit' || wallet;
-  const assisting = path === 'v-agent' || path === 'v-chat';
-  const shopping = path === 'v-catalog' || path.startsWith('v-catalog/');
-  const touring = path === 'v-map' || path.startsWith('v-map/');
+  const assisting = path === 'v-agent' || path === 'v-chat' || path === 'v-history';
+  const detail = /^v-(offer|product)\//.test(path);
+  const shopping = detail || path === 'v-offers' || path === 'v-catalog' || path.startsWith('v-catalog/');
+  const touring = path === 'v-tour' || path === 'v-map' || path.startsWith('v-map/');
   const id = path.split('/')[1] ?? '';
+  // A link may point at a shop that moved after the list loaded. Resolve it before rendering Three.js.
+  const mapPath = touring ? path : '';
   useEffect(() => {
-    if (!touring) return;
-    more('');
-    refresh((i) => i + 1);
-  }, [touring, id]);
+    if (mapPath) more('');
+    else setLoadedMap('');
+  }, [mapPath]);
   const filters = new URLSearchParams({
     q,
     ...(floorId ? { floorId } : {}),
@@ -526,6 +544,7 @@ export default function Directory({
               Math.max(75, delay + 5),
             );
         }
+        setLoadedMap(mapPath);
         set((old) => {
           if (
             old?.map.id === data.map.id &&
@@ -551,13 +570,13 @@ export default function Directory({
       }
     };
     // Debounce typing only. Navigation, paging and expiry refreshes are immediate.
-    const timer = setTimeout(update, q && !cursor ? 180 : 0);
+    const timer = setTimeout(update, q && !cursor && !mapPath ? 180 : 0);
     return () => {
       clearTimeout(timer);
       clearTimeout(boundary);
       c.abort();
     };
-  }, [base, filters, count, cursor, expired, shopping, assisting, planning, q]);
+  }, [base, filters, count, cursor, expired, shopping, assisting, planning, q, mapPath]);
   useEffect(() => {
     const reload = () => {
       if (!document.hidden && (!cursor || route.startsWith('v-map'))) {
@@ -608,279 +627,416 @@ export default function Directory({
       j.next.quote?.nodeId !== result?.map.occupancy.find((x) => x.id === id)?.nodeId);
   const [origin, locate] = useState<{ stop: string; node: string }>();
 
+  const current = landing
+    ? 'home'
+    : wallet
+      ? 'coupons'
+      : assisting
+        ? 'chat'
+        : shopping
+          ? 'offers'
+          : !planning
+            ? 'stores'
+            : '';
+  useEffect(() => {
+    if (!assisting) draft.current = '';
+  }, [assisting]);
   return (
-    <main className="geo" dir={getLang() === 'ar' ? 'rtl' : 'ltr'}>
-      <header>
-        <span className="row">
+    <div className="v live-v" dir={getLang() === 'ar' ? 'rtl' : 'ltr'}>
+      <a
+        className="skip"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+      >
+        {t('إلى المحتوى', 'Skip to content')}
+      </a>
+      <header className="vt">
+        <a className="brand" href="#v-home" aria-label={visit.mallName}>
           <Logo />
-          <b>{visit.mallName}</b>
-        </span>
-        <a className="geo-chip cp-link" href="#v-coupons" aria-current={wallet ? 'page' : undefined}>
-          {t('كوبوناتي', 'Coupons')}
+          <span dir="ltr">ICON AI</span>
         </a>
-        <a
-          className="geo-help"
-          href={unread ? '#v-inbox' : '#v-support'}
-          aria-label={t('الدعم والإشعارات', 'Support and notifications')}
-        >
-          <StaffIcon name="support" size={23} />
-          {unread > 0 && <span>{unread}</span>}
-        </a>
-        <button className="ib" onClick={toggle}>
-          {getLang() === 'ar' ? 'EN' : 'ع'}
-        </button>
-      </header>
-      <nav>
-        <a href="#v-home" aria-current={home ? 'page' : undefined}>
-          {t('الرئيسية', 'Home')}
-        </a>
-        <a href="#v-agent" aria-current={assisting ? 'page' : undefined}>
-          {t('المساعد', 'Assistant')}
-        </a>
-        <a
-          href="#v-stores"
-          aria-current={!assisting && !shopping && !touring && !planning ? 'page' : undefined}
-        >
-          <MapIcon name="store" />
-          {t('الدليل', 'Directory')}
-        </a>
-        <a href="#v-catalog" aria-current={shopping ? 'page' : undefined}>
-          {t('التسوّق', 'Shop')}
-        </a>
-        <a href="#v-map" aria-current={touring ? 'page' : undefined}>
-          <MapIcon name="layers" />
-          {t('الخريطة', 'Map')}
-        </a>
-      </nav>
-      {offline && (
-        <p role="status" className="card" data-offline>
-          {t(
-            'انقطع الاتصال. قد تكون البيانات قديمة. لم نُعد إرسال أي عملية تلقائيًا.',
-            'Offline. Data may be stale. No actions have been resubmitted.',
-          )}
-        </p>
-      )}
-      {(home || path === 'v-stores') && personal.issue}
-      {home && (
-        <Personal
-          key={path}
-          clearedLocation={() => {
-            setManual('');
-            refresh((i) => i + 1);
-          }}
-          model={personal}
-          privacy={path === 'v-privacy'}
-        />
-      )}
-      {support ? (
-        <Suspense fallback={loading()}>
-          <Operations
-            base={base}
-            portal="v"
-            key={path}
-            ticket={id}
-            view={path === 'v-inbox' ? 'inbox' : 'support'}
-            sync={expired}
-          />
-        </Suspense>
-      ) : wallet ? (
-        <Suspense fallback={loading()}>
-          <Wallet
-            key={route}
-            quantity={Number(requested.get('qty') ?? 1)}
-            base={base}
-            offer={id}
-            cancel={path.startsWith('v-cancel/')}
-            expired={expired}
-          />
-        </Suspense>
-      ) : planning && !home ? (
-        <JourneyPage j={j} />
-      ) : (
-        <VisitLink j={j} />
-      )}
-      {(error || (!planning && !shopping && issue)) && (
-        <div role="alert">
-          {error || issue}{' '}
-          <button className="geo-chip" onClick={reset}>
-            {t('تحديث', 'Refresh')}
+        <nav className="vn" aria-label={t('التنقل', 'Navigation')}>
+          {NAV().map(([name, label, icon]) => (
+            <a
+              key={name}
+              className={name === 'chat' ? 'ai' : ''}
+              aria-current={name === current ? 'page' : undefined}
+              href={'#v-' + (name === 'chat' ? 'agent' : name === 'offers' ? 'catalog' : name)}
+            >
+              <Icon k={icon} s={name === 'chat' ? 28 : 22} />
+              {label}
+            </a>
+          ))}
+        </nav>
+        <div className="end row">
+          <button className="ib" onClick={toggle} title={getLang() === 'ar' ? 'English' : 'العربية'}>
+            {getLang() === 'ar' ? 'EN' : 'ع'}
           </button>
+          <a
+            className="ib"
+            href="#v-saved"
+            aria-label={t('المفضلة', 'Favorites')}
+            aria-current={path === 'v-saved' ? 'page' : undefined}
+          >
+            <Icon k="heart" />
+          </a>
+          <nav>
+            <a
+              className="ib"
+              href="#v-map"
+              aria-label={t('الخريطة', 'Map')}
+              aria-current={touring ? 'page' : undefined}
+            >
+              <MapIcon name="layers" />
+            </a>
+          </nav>
+          <a
+            className="ib geo-help"
+            href={unread ? '#v-inbox' : '#v-support'}
+            aria-label={t('الدعم والإشعارات', 'Support and notifications')}
+          >
+            <StaffIcon name="support" size={23} />
+            {unread > 0 && <span>{unread}</span>}
+          </a>
+          <a
+            className="ib"
+            href="#v-settings"
+            aria-label={t('الإعدادات', 'Settings')}
+            aria-current={privacy ? 'page' : undefined}
+          >
+            <Icon k="cog" />
+          </a>
         </div>
-      )}
-      {assisting && (
-        <Suspense fallback={loading()}>
-          <Agent key={base + getLang()} base={base} expired={expired} j={j} />
-        </Suspense>
-      )}
-      {shopping && (
-        <Suspense fallback={loading()}>
-          <VisitorCatalog key={base + id} base={base} storeId={id} expired={expired} j={j} />
-        </Suspense>
-      )}
-      {!planning && !assisting && !shopping && !result && !issue && loading()}
-      {!planning &&
-        !assisting &&
-        !shopping &&
-        result &&
-        !issue &&
-        (touring ? (
-          stopId && (!j.data || outdated || invalid || j.issue) ? (
-            <section className="visit-arrival">
-              <p role="status">
-                {j.issue ||
-                  (!j.data || outdated
-                    ? t('تحديث المسار…', 'Updating route…')
-                    : t('تغيّرت المحطة. راجع خطتك للمتابعة.', 'Stop changed. Review your plan.'))}
-              </p>
-              <a className="geo-chip" href="#v-visit">
-                {t('مراجعة الخطة', 'Review plan')}
-              </a>
-            </section>
-          ) : (
-            <MapScreen
-              j={j}
-              stopId={stopId}
-              key={
-                route +
-                result.map.id +
-                result.map.revision +
-                result.location?.nodeId +
-                (stopId ? [j.active?.revision, j.data?.origin].join('/') : '')
-              }
-              data={result}
-              manual={
-                stopId ? (origin?.stop === stopId ? origin.node : '') : manual || requested.get('from') || ''
-              }
-              setManual={stopId ? (node) => locate({ stop: stopId, node }) : setManual}
-              base={base}
-              id={id}
-              refresh={reset}
-              initialFloor={requested.get('floor')}
-              initialPlace={requested.get('place')}
-            />
-          )
-        ) : (
+      </header>
+      <main id="main" tabIndex={-1}>
+        {landing && (
           <>
-            <h1>{t('اكتشف المحلات', 'Explore stores')}</h1>
-            {result.location && (
-              <p className="geo-here">
-                {result.location.arrival
-                  ? t('آخر وصول مؤكد', 'Last confirmed arrival')
-                  : t('موقع الرمز', 'QR location')}{' '}
-                · {name(result.location.floorId)} · {n(result.location.name)}
-              </p>
-            )}
-            <div className="geo-filters">
-              <label>
-                <MapIcon name="search" />
-                <input
-                  className="inp"
-                  type="search"
-                  placeholder={t('ابحث عن محل أو فئة', 'Find a store or category')}
-                  aria-label={t('بحث', 'Search')}
-                  maxLength={100}
-                  value={q}
-                  onChange={(e) => {
-                    search(e.target.value);
-                    more('');
+            <VisitorHero
+              place={visit.mallName}
+              location={
+                <a className="geo-chip" href="#v-visit">
+                  {t('خطة زيارتي', 'My visit')}
+                </a>
+              }
+              cover={
+                <TourCover
+                  onOpen={() => {
+                    location.hash = 'v-map';
                   }}
                 />
-              </label>
-              <select
-                className="inp"
-                aria-label={t('الطابق', 'Floor')}
-                value={floorId}
-                onChange={(e) => {
-                  floor(e.target.value);
-                  more('');
-                }}
-              >
-                <option value="">{t('كل الطوابق', 'All floors')}</option>
-                {result.floors.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {n(f.name)}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="inp"
-                aria-label={t('الفئة', 'Category')}
-                value={categoryId}
-                onChange={(e) => {
-                  category(e.target.value);
-                  more('');
-                }}
-              >
-                <option value="">{t('كل الفئات', 'All categories')}</option>
-                {result.categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {n(c.name)}
-                  </option>
-                ))}
-              </select>
+              }
+              onChoose={ask}
+              question={
+                <div className="hint-search">
+                  <form
+                    className="say"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      ask(String(new FormData(e.currentTarget).get('question') ?? ''));
+                    }}
+                  >
+                    <label className="vh" htmlFor="hq">
+                      {t('اسأل المساعد', 'Ask the assistant')}
+                    </label>
+                    <input
+                      id="hq"
+                      name="question"
+                      maxLength={400}
+                      autoComplete="off"
+                      enterKeyHint="send"
+                      placeholder={t('احكيلي شو بدك وكم معك', 'Ask about stores or offers')}
+                    />
+                    <button type="submit" aria-label={t('اسأل', 'Ask')}>
+                      <Icon k={getLang() === 'ar' ? 'send' : 'sendr'} />
+                    </button>
+                  </form>
+                </div>
+              }
+            />
+            <div className="sec wine on-wine">
+              <div className="vw">
+                <Suspense fallback={loading()}>
+                  <VisitorCatalog
+                    featured
+                    initialKind="offer"
+                    base={base}
+                    storeId=""
+                    expired={expired}
+                    j={j}
+                  />
+                </Suspense>
+              </div>
             </div>
-            <div className="geo-heading">
-              <b>
-                {result.total} {t('محل', 'stores')}
-              </b>
-              {(q || categoryId || floorId) && (
-                <button
-                  className="geo-chip"
-                  onClick={() => {
-                    search('');
-                    category('');
-                    floor('');
-                    more('');
-                  }}
-                >
-                  {t('مسح الفلاتر', 'Clear filters')}
-                </button>
-              )}
-            </div>
-            <div className="geo-list" aria-busy={pending}>
-              {result.directory.map((s) => (
-                <article key={s.id}>
-                  <div>
-                    <b dir="auto">{n(s.name)}</b>
-                    <p>
-                      {name(s.floorId)} · {t('وحدة', 'Unit')} {s.unit}
-                    </p>
-                    {n(s.way) && <small>{n(s.way)}</small>}
-                    {personal.button(s.id, s.name)}
-                    <AddStop j={j} add={[{ source: 'directory', storeId: s.id }]} />
-                    {s.hasCatalog && (
-                      <a className="geo-chip" href={'#v-catalog/' + s.id}>
-                        {t('المنتجات والعروض', 'Products & offers')}
-                      </a>
-                    )}
-                  </div>
-                  {s.shapeId ? (
-                    <a className="geo-chip" href={'#v-map/' + s.id}>
-                      <MapIcon name="layers" size={18} />
-                      {t('الخريطة', 'Map')}
-                    </a>
-                  ) : (
-                    <small>{t('غير محدد على الخريطة', 'Unmapped')}</small>
-                  )}
-                </article>
-              ))}
-            </div>
-            {!result.total && <p role="status">{t('لا توجد نتائج مطابقة.', 'No matching stores.')}</p>}
-            {result.nextCursor && (
-              <button className="btn" disabled={pending} onClick={() => more(result.nextCursor!)}>
-                {t('عرض المزيد', 'Load more')}
-              </button>
-            )}
           </>
-        ))}
-      <footer>
-        <small>{t('جلستك كزائر فعّالة.', 'Your guest session is active.')}</small>
-        <button className="geo-chip" disabled={busy} onClick={finish}>
-          {j.active ? t('خروج من الجلسة', 'Sign out of session') : t('إنهاء الزيارة', 'End visit')}
-        </button>
-        {!home && <a href="#v-privacy">{t('الخصوصية', 'Privacy')}</a>}
-        <a href="#login">{t('دخول الموظفين', 'Staff login')}</a>
-      </footer>
-    </main>
+        )}
+        <div className="geo">
+          {offline && (
+            <p role="status" className="card" data-offline>
+              {t(
+                'انقطع الاتصال. قد تكون البيانات قديمة. لم نُعد إرسال أي عملية تلقائيًا.',
+                'Offline. Data may be stale. No actions have been resubmitted.',
+              )}
+            </p>
+          )}
+          {(home || path === 'v-stores') && personal.issue}
+          {(landing || path === 'v-info') && (
+            <MallInfo
+              base={base}
+              expired={expired}
+              choose={(id) => {
+                category(id);
+                search('');
+                floor('');
+                more('');
+                location.hash = 'v-stores';
+              }}
+            />
+          )}
+          {home && path !== 'v-info' && (
+            <Personal
+              key={path}
+              clearedLocation={() => {
+                setManual('');
+                refresh((i) => i + 1);
+              }}
+              model={personal}
+              privacy={privacy}
+            />
+          )}
+          {support ? (
+            <Suspense fallback={loading()}>
+              <Operations
+                base={base}
+                portal="v"
+                key={path}
+                ticket={id}
+                view={path === 'v-inbox' ? 'inbox' : 'support'}
+                sync={expired}
+              />
+            </Suspense>
+          ) : wallet ? (
+            <Suspense fallback={loading()}>
+              <Wallet
+                key={route}
+                quantity={Number(requested.get('qty') ?? 1)}
+                base={base}
+                offer={id}
+                cancel={path.startsWith('v-cancel/')}
+                expired={expired}
+              />
+            </Suspense>
+          ) : planning && !home ? (
+            <JourneyPage j={j} />
+          ) : (
+            <VisitLink j={j} />
+          )}
+          {(error || (!planning && !shopping && issue)) && (
+            <div role="alert">
+              {error || issue}{' '}
+              <button className="geo-chip" onClick={reset}>
+                {t('تحديث', 'Refresh')}
+              </button>
+            </div>
+          )}
+          {assisting && (
+            <Suspense fallback={loading()}>
+              <Agent homeDraft={draft} key={base + getLang()} base={base} expired={expired} j={j} />
+            </Suspense>
+          )}
+          {shopping && (
+            <Suspense fallback={loading()}>
+              <VisitorCatalog
+                key={base + path}
+                base={base}
+                storeId={detail ? '' : id}
+                itemId={detail ? id : undefined}
+                initialKind={
+                  path === 'v-offers' || path.startsWith('v-offer/')
+                    ? 'offer'
+                    : path.startsWith('v-product/')
+                      ? 'product'
+                      : ''
+                }
+                expired={expired}
+                j={j}
+              />
+            </Suspense>
+          )}
+          {!planning && !assisting && !shopping && !result && !issue && loading()}
+          {!planning &&
+            !assisting &&
+            !shopping &&
+            result &&
+            !issue &&
+            (touring ? (
+              loadedMap !== mapPath ? (
+                loading()
+              ) : stopId && (!j.data || outdated || invalid || j.issue) ? (
+                <section className="visit-arrival">
+                  <p role="status">
+                    {j.issue ||
+                      (!j.data || outdated
+                        ? t('تحديث المسار…', 'Updating route…')
+                        : t('تغيّرت المحطة. راجع خطتك للمتابعة.', 'Stop changed. Review your plan.'))}
+                  </p>
+                  <a className="geo-chip" href="#v-visit">
+                    {t('مراجعة الخطة', 'Review plan')}
+                  </a>
+                </section>
+              ) : (
+                <MapScreen
+                  j={j}
+                  stopId={stopId}
+                  key={
+                    route +
+                    result.map.id +
+                    result.map.revision +
+                    result.location?.nodeId +
+                    (stopId ? [j.active?.revision, j.data?.origin].join('/') : '')
+                  }
+                  data={result}
+                  manual={
+                    stopId
+                      ? origin?.stop === stopId
+                        ? origin.node
+                        : ''
+                      : manual || requested.get('from') || ''
+                  }
+                  setManual={stopId ? (node) => locate({ stop: stopId, node }) : setManual}
+                  base={base}
+                  id={id}
+                  refresh={reset}
+                  initialFloor={requested.get('floor')}
+                  initialPlace={requested.get('place')}
+                />
+              )
+            ) : (
+              <>
+                <h1>{t('اكتشف المحلات', 'Explore stores')}</h1>
+                {result.location && (
+                  <p className="geo-here">
+                    {result.location.arrival
+                      ? t('آخر وصول مؤكد', 'Last confirmed arrival')
+                      : t('موقع الرمز', 'QR location')}{' '}
+                    · {name(result.location.floorId)} · {n(result.location.name)}
+                  </p>
+                )}
+                <div className="geo-filters">
+                  <label>
+                    <MapIcon name="search" />
+                    <input
+                      className="inp"
+                      type="search"
+                      placeholder={t('ابحث عن محل أو فئة', 'Find a store or category')}
+                      aria-label={t('بحث', 'Search')}
+                      maxLength={100}
+                      value={q}
+                      onChange={(e) => {
+                        search(e.target.value);
+                        more('');
+                      }}
+                    />
+                  </label>
+                  <select
+                    className="inp"
+                    aria-label={t('الطابق', 'Floor')}
+                    value={floorId}
+                    onChange={(e) => {
+                      floor(e.target.value);
+                      more('');
+                    }}
+                  >
+                    <option value="">{t('كل الطوابق', 'All floors')}</option>
+                    {result.floors.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {n(f.name)}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="inp"
+                    aria-label={t('الفئة', 'Category')}
+                    value={categoryId}
+                    onChange={(e) => {
+                      category(e.target.value);
+                      more('');
+                    }}
+                  >
+                    <option value="">{t('كل الفئات', 'All categories')}</option>
+                    {result.categories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {n(c.name)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="geo-heading">
+                  <b>
+                    {result.total} {t('محل', 'stores')}
+                  </b>
+                  {(q || categoryId || floorId) && (
+                    <button
+                      className="geo-chip"
+                      onClick={() => {
+                        search('');
+                        category('');
+                        floor('');
+                        more('');
+                      }}
+                    >
+                      {t('مسح الفلاتر', 'Clear filters')}
+                    </button>
+                  )}
+                </div>
+                <div className="geo-list" aria-busy={pending}>
+                  {result.directory.map((s) => (
+                    <article key={s.id}>
+                      <div>
+                        <b dir="auto">{n(s.name)}</b>
+                        <p>
+                          {name(s.floorId)} · {t('وحدة', 'Unit')} {s.unit}
+                        </p>
+                        {n(s.way) && <small>{n(s.way)}</small>}
+                        {personal.button(s.id, s.name)}
+                        <AddStop j={j} add={[{ source: 'directory', storeId: s.id }]} />
+                        {s.hasCatalog && (
+                          <a className="geo-chip" href={'#v-catalog/' + s.id}>
+                            {t('المنتجات والعروض', 'Products & offers')}
+                          </a>
+                        )}
+                      </div>
+                      {s.shapeId ? (
+                        <a className="geo-chip" href={'#v-map/' + s.id}>
+                          <MapIcon name="layers" size={18} />
+                          {t('الخريطة', 'Map')}
+                        </a>
+                      ) : (
+                        <small>{t('غير محدد على الخريطة', 'Unmapped')}</small>
+                      )}
+                    </article>
+                  ))}
+                </div>
+                {!result.total && <p role="status">{t('لا توجد نتائج مطابقة.', 'No matching stores.')}</p>}
+                {result.nextCursor && (
+                  <button className="btn" disabled={pending} onClick={() => more(result.nextCursor!)}>
+                    {t('عرض المزيد', 'Load more')}
+                  </button>
+                )}
+              </>
+            ))}
+          <footer>
+            <small>{t('جلستك كزائر فعّالة.', 'Your guest session is active.')}</small>
+            <button className="geo-chip" disabled={busy} onClick={finish}>
+              {j.active ? t('خروج من الجلسة', 'Sign out of session') : t('إنهاء الزيارة', 'End visit')}
+            </button>
+            {(!home || path === 'v-info') && <a href="#v-privacy">{t('الخصوصية', 'Privacy')}</a>}
+            <a href="#login">{t('دخول الموظفين', 'Staff login')}</a>
+          </footer>
+        </div>
+      </main>
+    </div>
   );
 }

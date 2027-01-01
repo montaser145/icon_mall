@@ -1,3 +1,4 @@
+import { policy } from './agentSettings.ts';
 import { agentRoutes } from './agent.ts';
 import type { Engine } from './agentProvider.ts';
 import { catalogVisitor } from './catalog.ts';
@@ -55,7 +56,7 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
   });
   const cache = mapCache();
   const endpoint = '/v1/visitor/:mallId/session';
-  for (const view of ['directory', 'route', 'catalog'] as const) {
+  for (const view of ['directory', 'route', 'catalog', 'home'] as const) {
     // Isolate each public read path so refreshes do not consume the shared sign-in and write limit.
     const options = { config: { rateLimit: { max: 120, timeWindow: 60000 } } };
     app.get('/v1/visitor/:mallId/' + view, options, async (r) => {
@@ -72,6 +73,24 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
             sql`select g.id, set_config('icon.visit',g.id::text,true) from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active and (x.saas_end is null or x.saas_end>now())`,
           );
           requireAccess(visit, 401);
+          if (view === 'home') {
+            z.strictObject({}).parse(r.query);
+            const {
+              rows: [clock],
+            } = await tx.execute<{ asOf: number; timezone: string }>(
+              sql`select timezone,floor(extract(epoch from now())*1000)::float8 as "asOf" from mall where id=${mallId}`,
+            );
+            const { rows: categories } = await tx.execute(
+              sql`select id,name from directory_category where mall_id=${mallId} order by name->>'ar',id`,
+            );
+            const { settings } = await policy(tx);
+            // Public fields only. Never expose inference policy, overrides or spending limits.
+            const events = settings.events
+              .filter((e) => e.from <= clock.asOf && e.until > clock.asOf)
+              .map(({ name, location, until }) => ({ name, location, until }))
+              .sort((a, b) => a.until - b.until);
+            return { ...clock, categories, hours: settings.hours, events };
+          }
           if (view === 'catalog') return catalogVisitor(tx, r.query, visit.id, config.secret);
           return view === 'directory'
             ? directory(tx, visit.id, r.query, config.secret, cache)

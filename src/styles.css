@@ -95,7 +95,7 @@ textarea.inp{min-height:96px;resize:vertical;line-height:1.6}select.inp{appearan
 .vt{display:flex;align-items:center;gap:4px;padding:6px clamp(16px,4vw,48px);min-height:58px;position:sticky;top:0;z-index:20;background:var(--yellow)}
 .vw{max-width:1280px;margin:0 auto;padding-inline:clamp(16px,4vw,48px)}
 .vn{position:fixed;inset-inline:0;bottom:0;z-index:30;background:var(--wine);color:#fff;display:grid;grid-template-columns:repeat(5,1fr);height:68px}
-.vn button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px;font-weight:500}.vn button{position:relative}.vn [aria-current]{color:var(--yellow);font-weight:600}.vn [aria-current]::before{content:'';position:absolute;top:0;inset-inline:18%;height:4px;background:var(--yellow)}.vn .ai[aria-current]::before{inset-inline:0;height:6px}.vn .ai{background:var(--red);color:var(--ink);height:84px;margin-top:-16px;font:900 18px/1 var(--disp)}
+.vn :is(button,a){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:13px;font-weight:500}.vn :is(button,a){position:relative}.vn [aria-current]{color:var(--yellow);font-weight:600}.vn [aria-current]::before{content:'';position:absolute;top:0;inset-inline:18%;height:4px;background:var(--yellow)}.vn .ai[aria-current]::before{inset-inline:0;height:6px}.vn .ai{background:var(--red);color:var(--ink);height:84px;margin-top:-16px;font:900 18px/1 var(--disp)}
 .vtop{display:none}
 @media(min-width:960px){.vn{display:none}.v{padding-bottom:0}.vtop{display:flex;gap:6px;margin-inline:auto}.vtop button{min-height:44px;padding:0 14px;font:700 20px/1 var(--disp)}.vtop [aria-current]{box-shadow:inset 0 -3px var(--wine);font-weight:900}.vtop .ai{background:var(--red);color:var(--ink);font-weight:900}.toasts{bottom:24px}}
 .hero{display:grid;align-items:center;grid-template-columns:minmax(0,1fr) 39%;grid-template-areas:"place place" "title model" "input input" "prompts prompts";gap:10px 12px;padding-block:2px 22px}
@@ -201,8 +201,8 @@ textarea.inp{min-height:96px;resize:vertical;line-height:1.6}select.inp{appearan
   .offer-search{max-width:none}
   .v .sec{padding-block:22px}
   .v .rail .offer-card .pic{height:126px}
-  .vn button:not(.ai){font-size:0.875rem}
-  :lang(en) .vn button{text-align:center;font-size:0.875rem}
+  .vn :is(button,a):not(.ai){font-size:0.875rem}
+  :lang(en) .vn :is(button,a){text-align:center;font-size:0.875rem}
   :lang(en) .hero h1{font-size:clamp(2rem,10vw,3.75rem)}
   :lang(en) .sugg button{font-size:1.125rem}
   .hero .say input{padding-inline:12px}

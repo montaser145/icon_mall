@@ -8,6 +8,13 @@ import '../styles.css';
 import '../staff.css';
 import './style.css';
 
+// Optional single-mall entry. Never overwrite an explicit QR, mall or staff link.
+const defaultMall = import.meta.env.VITE_MALL_ID;
+if (defaultMall && !location.search && (!location.hash || location.hash.startsWith('#v-'))) {
+  const entry = new URL(location.href);
+  entry.searchParams.set('mall', defaultMall);
+  history.replaceState(null, '', entry);
+}
 const route = () => location.hash.slice(1);
 const channels = typeof BroadcastChannel === 'function' ? new BroadcastChannel('icon.identity') : null;
 const initialLink = () => (/^(admin|shop|platform)-/.test(route()) ? route() : '');

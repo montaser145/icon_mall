@@ -146,10 +146,20 @@ function Controls({
     </div>
   );
 }
-export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<void>) => void }) {
+export default function Catalog({
+  s,
+  run,
+  initialKind = '',
+  initialState,
+}: {
+  initialKind?: string;
+  initialState?: string;
+  s: Active;
+  run: (f: () => Promise<void>) => void;
+}) {
   const merchant = !!s.storeId;
-  const [state, filter] = useState(merchant ? '' : 'pending'),
-    [kind, pick] = useState('');
+  const [state, filter] = useState(initialState ?? (merchant ? '' : 'pending')),
+    [kind, pick] = useState(initialKind);
   const [stack, move] = useState<string[]>([]),
     [version, refresh] = useState(0);
   const [edit, change] = useState<Editing>(),

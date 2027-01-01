@@ -29,7 +29,7 @@ try {
       let bytes = 0;
       for (const file of files) {
         assert.match(file, /^index-[\w-]+\.js$/);
-        bytes += gzipSync(await readFile(new URL('../dist/assets/' + file, import.meta.url))).length;
+        bytes += gzipSync(await readFile(new URL('../dist-demo/assets/' + file, import.meta.url))).length;
       }
       assert.ok(bytes <= 150000, 'Initial JS over budget: ' + bytes);
       console.log(path || 'Home', bytes, 'gzip bytes');

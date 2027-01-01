@@ -323,7 +323,7 @@ async function mobile(otherVisitors) {
     }));
     let bytes = 0;
     for (const script of initial.scripts)
-      bytes += gzipSync(await readFile(new URL('../dist-identity' + script, import.meta.url))).length;
+      bytes += gzipSync(await readFile(new URL('../dist' + script, import.meta.url))).length;
     console.log('mobile', width, 'QR to ready ms', initial.ready, 'gzip bytes', bytes);
     assert.ok(bytes > 0 && bytes <= 150000);
     assert.doesNotMatch(initial.scripts.join(' '), /three-|Workspace-|SignIn-|LiveModel-/);

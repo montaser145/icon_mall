@@ -9,7 +9,11 @@ import { launch } from './lib.mjs';
 const outDir = await mkdtemp(join(tmpdir(), 'icon-p0-'));
 let server, browser;
 try {
-  const options = { logLevel: 'silent', build: { outDir } };
+  const live = await build({ logLevel: 'silent', build: { write: false } });
+  const modules = live.output.flatMap(file => Object.keys(file.modules ?? {}));
+  assert.ok(modules.some(m => m.endsWith('/src/identity/api.ts')));
+  assert.deepEqual(modules.filter(m => /\/src\/(demo\.tsx|data\/store\.ts|App\.tsx)$/.test(m)), []);
+  const options = { mode: 'demo', logLevel: 'silent', build: { outDir } };
   process.env.VITE_DATA_SOURCE = 'remote';
   await assert.rejects(build(options), /Unavailable data source: remote/);
   process.env.VITE_DATA_SOURCE = 'isolated';

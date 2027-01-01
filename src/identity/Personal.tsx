@@ -177,15 +177,6 @@ export function Personal({
     );
   return (
     <section className="col" data-visitor-home>
-      <div className="personal-hero">
-        <h1>{t('شو حاب تلاقي اليوم؟', 'What are you looking for?')}</h1>
-        <a className="geo-chip" href="#v-agent">
-          {t('اسأل المساعد', 'Ask the assistant')}
-        </a>
-        <a className="geo-chip" href="#v-visit">
-          {t('خطة زيارتي', 'My visit')}
-        </a>
-      </div>
       <div className="geo-heading">
         <h2>
           {t('محلاتي المفضلة', 'Favorite stores')} · {data.favorites.length}

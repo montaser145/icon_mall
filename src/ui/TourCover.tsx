@@ -1,14 +1,14 @@
 import { useId } from 'react';
 import { t } from '../i18n';
-import { go } from './nav';
+
 
 // A lightweight poster; the renderer is loaded only after the visitor opens the tour.
-export function TourCover({ floor = 2 }: { floor?: number }) {
+export function TourCover({ floor = 2, onOpen }: { onOpen: () => void; floor?: number }) {
   const id = useId(),
     active = Math.max(0, Math.min(5, floor));
   const cab = 311 - active * 43;
   return (
-    <button type="button" className="tour-cover" onClick={() => go('v-tour')}>
+    <button type="button" className="tour-cover" onClick={onOpen}>
       <svg viewBox="0 -27 340 369" aria-hidden="true" direction="ltr">
         <defs>
           <linearGradient id={id + 'glass'} x2="1" y2=".8">

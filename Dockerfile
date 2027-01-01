@@ -7,11 +7,12 @@ COPY src ./src
 COPY contracts ./contracts
 COPY tests/*.ts ./tests/
 COPY public ./public
-RUN npm run build:identity
+ARG VITE_MALL_ID
+RUN npm run build
 
 FROM caddy:2.11.9-alpine AS web
 COPY Caddyfile /etc/caddy/Caddyfile
-COPY --from=ui /app/dist-identity /srv
+COPY --from=ui /app/dist /srv
 
 FROM node:24-bookworm-slim AS api
 WORKDIR /app/server

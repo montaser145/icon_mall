@@ -1,3 +1,4 @@
+import { NAV, VisitorHero } from '../ui/VisitorHome';
 import {readVisit,useJourney,startAsk,takePending} from './journey';
 import {Suspense} from 'react';
 import { slotFor } from '../ui/tour/tenants';
@@ -34,7 +35,6 @@ function CardView({ c, db }: { c: Card; db: DB }) {
 }
 
 /* ---------- الهيكل ---------- */
-const NAV = (): [string, string, string][] => [['home', t('الرئيسية', 'Home'), 'home'], ['offers', t('العروض', 'Offers'), 'tag'], ['chat', t('المساعد', 'Assistant'), 'chat'], ['stores', t('الدليل', 'Directory'), 'map'], ['coupons', t('كوبوناتي', 'Coupons'), 'ticket']];
 const mallOf = (db: DB, page: string, id: string) => (page === 'store' || page === 'way' ? db.stores : page === 'offer' ? db.offers : page === 'product' ? db.products : page === 'event' ? db.events : []).find((x) => x.id === id)?.mallId;
 export function VisitorApp({ page, id, dev }: { page: string; id: string; dev: React.ReactNode }) {
   useRouteFocus(page, id);
@@ -51,17 +51,6 @@ export function VisitorApp({ page, id, dev }: { page: string; id: string; dev: R
     {session.offline && <div className="banner" role="status">{t('النت فصل. الدليل وكوبوناتك محفوظة، والباقي يرجع مع النت.', 'You are offline. The directory and your coupons still work.')}</div>}
     <main id="main" tabIndex={-1} style={{ outline: 'none' }} key={page + id}><Load><Deferred>{page === 'chat' ? <Chat /> : page === 'home' ? <Home /> : <VisitorPages page={page} id={id} startAsk={startAsk} fallback={<Home />} />}</Deferred></Load></main>
     <nav className="vn" aria-label={t('التنقل السفلي', 'Bottom navigation')}>{NAV().map(([k, l, i]) => <button key={k} type="button" className={k === 'chat' ? 'ai' : ''} aria-current={cur === k ? 'page' : undefined} onClick={() => go(`v-${k}`)}><Icon k={i} s={k === 'chat' ? 28 : 22} />{l}</button>)}</nav></div>;
-}
-
-const SUGG = () => [t('أكل لشخصين بأقل من 80 شيكل', 'Lunch for two under 80 ILS'), t('معي 200، بدي حذاء رياضي', 'Running shoes under 200 ILS'), t('شو في للأولاد اليوم؟', 'What is there for kids today?')];
-
-function Suggestions({ onChoose }: { onChoose: (question: string) => void }) {
-  return <div className="sugg">{SUGG().map((question, i) =>
-    <button type="button" key={question} onClick={() => onChoose(question)}>
-      <Art k={['pizza', 'shoes', 'kids'][i]} w={40} />
-      <span>{question}</span>
-    </button>
-  )}</div>;
 }
 
 function HomeQuestion() {
@@ -101,16 +90,7 @@ function Home() {
   const recent = v.recent.map((r) => (r.kind === 'offer' ? offers.find((o) => o.id === r.id) : stores.find((s) => s.id === r.id))).filter(Boolean).slice(0, 4), today = todayOffers(db, mall.id, now).slice(0, 6), trend = [...offers].sort((a, b) => (views.get(b.id) ?? 0) - (views.get(a.id) ?? 0)).slice(0, 5);
   return <>
     {!!journey?.stops.length&&<div className="vw"><Suspense fallback={null}><VisitBar open={()=>openAgent('plan',t('خطة الزيارة','Visit plan'),startAsk)}/></Suspense></div>}
-    <section className="vw hero">
-      <div className="hero-place">
-        <span><Icon k="map" s={18} />{n(mall.name)}{t('، ', ', ')}{n(mall.city)}</span>
-        <Here />
-      </div>
-      <h1>{t('شو بدك اليوم؟', 'What do you need?')}</h1>
-      <div className="m">{mall.id==='m1'?<TourCover floor={spot ? lvl(spot.floorId) : 2}/>: <MallModel lit={litOf(pro, lvl)} floor={spot ? lvl(spot.floorId) : 2} />}</div>
-      <HomeQuestion />
-      <Suggestions onChoose={startAsk} />
-    </section>
+    <VisitorHero place={n(mall.name)+t('، ', ', ')+n(mall.city)} location={<Here />} cover={mall.id==='m1'?<TourCover onOpen={() => go('v-tour')} floor={spot ? lvl(spot.floorId) : 2}/>: <MallModel lit={litOf(pro, lvl)} floor={spot ? lvl(spot.floorId) : 2} />} question={<HomeQuestion />} onChoose={startAsk} />
     <section className="sec wine on-wine"><div className="vw"><div className="row between"><h2>{t('عروض اليوم', "Today's offers")}</h2><Btn sm onClick={() => go('v-offers')}>{t(`كل العروض (${offers.length})`, `All offers (${offers.length})`)}</Btn></div>{today.length ? <div className="rail today-rail">{today.map((o) => <OfferTile key={o.id} o={o} db={db} saved={mall.flags.favorites ? v.favOffers.includes(o.id) : undefined} />)}</div> : <Empty title={t('لا عروض الآن', 'No offers right now')} body={t('العروض الجديدة تظهر هنا فور نشرها.', 'New offers appear here as soon as they are published.')} />}</div></section>
     <section className="sec paper"><div className="vw"><h2 style={{ marginBottom: 14 }}>{t('شو بتدوّر عليه؟', 'What are you looking for?')}</h2><div className="tiles" style={{ gridTemplateColumns: 'repeat(auto-fill,minmax(134px,1fr))' }}>{cats.map((c) => <button type="button" key={c.id} style={{ background: 'var(--yellow)', padding: 12, textAlign: 'center' }} onClick={() => go(`v-stores-cat-${c.id}`)}><Art k={c.icon} w="100%" /><h3>{n(c.name)}</h3><span className="mute">{shops(stores.filter((s) => s.catId === c.id).length)}</span></button>)}</div></div></section>
     <section className="sec paper" style={{ paddingTop: 0 }}><div className="vw cols"><div><h2 style={{ marginBottom: 12 }}>{t('الأكثر مشاهدة هذا الأسبوع', 'Trending this week')}</h2><div className="lines">{trend.map((o) => <button type="button" className="li" key={o.id} onClick={() => go(`v-offer-${o.id}`)}><span style={{ width: 74, flex: 'none' }}><Art k={o.image} w={74} /></span><span className="grow"><h3>{n(o.title)}</h3><span className="mute">{n(stores.find((s) => s.id === o.storeId)?.name)}</span></span><b className="d n" style={{ fontSize: 28 }}>{num(o.after, 2)}</b></button>)}</div></div>

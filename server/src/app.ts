@@ -292,6 +292,32 @@ export async function buildApp(
     z.strictObject({}).parse(r.query);
     return scoped(r, async (tx, c) => activity(tx, await resolve(tx, c)));
   });
+  app.get('/v1/views/dashboard', (r) =>
+    scoped(r, async (tx, c) => {
+      const a = await resolve(tx, c);
+      if (a.permissions.includes('platform')) {
+        const { rows } = await tx.execute(sql`select count(*)::int as malls,
+          count(*) filter (where active and (saas_end is null or saas_end>now()))::int as active
+          from mall`);
+        return rows[0];
+      }
+      requireAccess(
+        a.mallId &&
+          a.permissions.some((p) =>
+            ['m.offers', 'm.products', 'm.store', 'moderation', 'content'].includes(p),
+          ),
+      );
+      // Counts follow the same draft visibility and store boundary as catalogStaff.
+      const { rows } = await tx.execute(sql`select
+        count(*) filter (where kind='offer')::int as offers,
+        count(*) filter (where kind='product')::int as products,
+        count(*) filter (where state='pending')::int as pending,
+        count(*) filter (where state='rejected')::int as rejected
+        from catalog_item where mall_id=${a.mallId}
+        and ${a.storeId ? sql`store_id=${a.storeId}` : sql`(state<>'draft' or approved is not null)`}`);
+      return rows[0];
+    }),
+  );
   app.get('/v1/views/catalog', { config: { rateLimit: { max: 120, timeWindow: 60000 } } }, (r) =>
     scoped(r, async (tx, c) => catalogStaff(tx, await resolve(tx, c), r.query, config.secret)),
   );

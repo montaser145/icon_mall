@@ -184,3 +184,22 @@
   border-radius: 14px;
   font-weight: 700;
 }
+
+.live-v .ag-welcome {
+  padding:0;
+  border:0;
+  background:transparent;
+  box-shadow:none;
+}
+.live-v .ag-welcome .agent-greeting {margin-bottom:0}
+.live-v .ag-welcome .agent-greeting p,
+.live-v .ag-welcome .agent-greeting small {color:var(--wine)}
+.live-v .ag-welcome .agent-tasks button {min-height:86px}
+.live-v .agent-live form > div {
+  border:2px solid var(--wine);
+  background:var(--paper);
+  box-shadow:0 4px var(--wine);
+  gap:0;
+}
+.live-v .agent-live form .inp {border:0;background:none}
+.live-v .agent-live form .btn {border-radius:0;background:var(--red);color:var(--ink);border-inline-start:2px solid var(--wine)}

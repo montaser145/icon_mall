@@ -175,7 +175,7 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
     HOME: temp,
     XDG_DATA_HOME: temp,
     XDG_CONFIG_HOME: temp,
-    PILOT_ROOT: process.cwd() + '/dist-identity',
+    PILOT_ROOT: process.cwd() + '/dist',
     PILOT_HOST: 'localhost:4443',
   });
   await once(proxy, 'spawn');
@@ -209,6 +209,25 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await offline.unroute('**/assets/Agent-*.js');
   await offline.locator('[data-retry-module]').tap();
   await offline.locator('.ag-welcome').waitFor();
+  // The restored task shortcuts must work against the HTTPS API, including after a chunk retry.
+  await offline.locator('[data-task=gift]').tap();
+  assert.match(await offline.locator('.agent-live input.inp').inputValue(), /هدية/);
+  await offline.locator('[data-task=save]').tap();
+  await offline.locator('.cat-panel .cp-claim').first().waitFor();
+  await offline.locator('nav a[href="#v-home"]').tap();
+  await offline.locator('.live-deals [data-item]').first().waitFor();
+  let turns = 0;
+  offline.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/agent')) turns++;
+  });
+  await offline.fill('#hq', 'عروض بيتزا');
+  await offline.locator('.hero .say button').tap();
+  await offline.locator('.ag-result .cp-claim').first().waitFor();
+  await offline.getByRole('button', { name: 'EN', exact: true }).tap();
+  await offline.locator('.agent-live input.inp:enabled').waitFor();
+  await offline.reload();
+  await offline.locator('.agent-live input.inp:enabled').waitFor();
+  assert.equal(turns, 1);
   await offline.close();
   const p = await page();
   await p.addInitScript(() => {
@@ -358,6 +377,8 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await a.locator('.setup input').check();
   await a.locator('#lc').fill(await createOTP(base32.decode(key)).totp());
   await submit();
+  await a.locator('[data-stat=pending]').waitFor();
+  assert.equal(await a.locator('[data-stat=pending] b').innerText(), '0');
   await a.locator('[data-key=pilot]').tap();
   await a.locator('.pilot-stores li').first().waitFor();
   assert.equal(await a.locator('[name=pilotZone] option').count(), 6);

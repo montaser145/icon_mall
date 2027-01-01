@@ -776,6 +776,7 @@ test('catalog defaults closed, limits access to active staff and validates integ
   await shop.login('p4shop');
   await otherShop.login('p4other');
   await reviewer.login('p4mod');
+  await buyer.request(guest(a) + '/home', undefined, 401);
   await buyer.request(guest(a) + '/catalog', undefined, 401);
   await buyer.request(guest(a) + '/session', {});
   await shop.request(commands + 'shop/product', { submit: true, data: productData }, 403);
@@ -800,6 +801,13 @@ test('merchant submit, once-only decision, tenant isolation and public projectio
   assert.deepEqual(await published(), []);
   assert.equal((await reviewer.request(catalog + '?state=pending')).items[0].id, productId);
   assert.equal((await otherShop.request(catalog)).items.length, 0);
+  assert.equal((await shop.request('/v1/views/dashboard')).pending, 1);
+  assert.equal((await otherShop.request('/v1/views/dashboard')).pending, 0);
+  assert.equal((await reviewer.request('/v1/views/dashboard')).pending, 1);
+  assert.deepEqual((await buyer.request(guest(a) + '/catalog?itemId=' + productId)).items, []);
+  const publicInfo = await buyer.request(guest(a) + '/home');
+  assert.deepEqual(Object.keys(publicInfo).sort(), ['asOf','categories','events','hours','timezone']);
+  await buyer.request(guest(b) + '/home', undefined, 401);
   await otherShop.request(commands + 'shop/stock', { id: productId, stock: 'out' }, 404, match(1));
   const review = { id: productId, kind: 'product', ok: true };
   await shop.request(commands + 'admin/review', review, 403, match(1));
@@ -808,10 +816,13 @@ test('merchant submit, once-only decision, tenant isolation and public projectio
   await reviewer.request(commands + 'admin/review', review, 409, match(1));
   const [p] = await published();
   assert.equal(p.data.priceMinor, 1250);
+  assert.equal((await shop.request('/v1/views/dashboard')).pending, 0);
+  assert.deepEqual((await buyer.request(guest(a) + '/catalog?itemId=' + productId)).items, [p]);
   assert.ok(!p.history && !p.candidate);
   const v = client();
   await v.request(guest(b) + '/session', {});
   assert.deepEqual((await v.request(guest(b) + '/catalog')).items, []);
+  assert.deepEqual((await v.request(guest(b) + '/catalog?itemId=' + productId)).items, []);
 });
 test('linked discounts use approved price, block overrides, expire and follow stock', async () => {
   const data = {
@@ -1000,6 +1011,7 @@ test('catalog excludes suspended malls, expired grants and restricted staff even
   assert.deepEqual((await shop.request(catalog + '?kind=product')).items, []);
   await shop.request(commands + 'shop/stock', { id: productId, stock: 'out' }, 403, match(16));
   await owner.query('update mall set active=false where id=$1', [a]);
+  await buyer.request(guest(a) + '/home', undefined, 401);
   await buyer.request(guest(a) + '/catalog', undefined, 401);
   await reviewer.request('/v1/session');
   await reviewer.request(
@@ -1193,6 +1205,7 @@ test('suspension preserves directory, resume restores promotions, renewal schedu
 });
 test('expired mall is read-only until platform renewal, SaaS USD documents are isolated', async () => {
   await owner.query("update mall set saas_end=now()-interval '1 day' where id=$1", [a]);
+  await buyer.request(guest(a) + '/home', undefined, 401);
   await buyer.request(guest(a) + '/catalog', undefined, 401);
   assert.equal((await finance5.request('/v1/session')).readOnly, true);
   await finance5.request(
@@ -3225,6 +3238,7 @@ test('P13 all staff data views remain closed in preview, even against a differen
       box11,
       cases11,
       catalog,
+      '/v1/views/dashboard',
       '/v1/staff',
     ])
       await root.request(path, undefined, 403);

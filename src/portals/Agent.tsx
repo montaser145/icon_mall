@@ -1,3 +1,4 @@
+import {AgentTasks, AgentGuide} from '../ui/AgentTasks';
 import { queryFor } from './requestSummary';
 import { visitor } from '../data/visitorServices';
 import { lazy, useLayoutEffect, useRef, useState } from 'react';
@@ -18,35 +19,11 @@ export const openAgent = (task: string, title: string, finish: Run) =>
       <Panel task={task} finish={finish} />
     </Deferred>,
   );
-const labels = () => ({
-  food: t('شو آكل؟', 'Find food'),
-  shop: t('تسوّق', 'Shopping'),
-  gift: t('اختار هدية', 'Find a gift'),
-  way: t('خذني لمكان', 'Directions'),
-  save: t('وفّر عليّ', 'Find deals'),
-  plan: t('خطّط زيارتي', 'Plan a visit'),
-});
 export function TaskGrid({ send, inSheet = false }: { send: Run; inSheet?: boolean }) {
-  return (
-    <div className="agent-tasks">
-      {Object.entries(labels()).map(([task, label]) => (
-        <button
-          type="button"
-          data-task={task}
-          key={task}
-          onClick={() => {
-            if (inSheet) ui.close();
-            openAgent(task, label, send);
-          }}
-        >
-          <svg fill="none" viewBox="0 0 64 58" aria-hidden="true">
-            <use href={'./agent.svg#' + task} />
-          </svg>
-          {label}
-        </button>
-      ))}
-    </div>
-  );
+  return <AgentTasks choose={(task,label)=>{
+    if(inSheet) ui.close();
+    openAgent(task,label,send);
+  }}/>;
 }
 export function AgentStart({ send }: { send: Run }) {
   const { db, v, now, mall } = useV(),
@@ -74,9 +51,7 @@ export function AgentStart({ send }: { send: Run }) {
             {spot ? t('أنت عند ', 'You’re at ') + n(spot.label) : t('أنا مساعدك في ', 'Your guide to ') + n(mall.name)}
           </small>
         </div>
-        <svg className="agent-guide" fill="none" viewBox="0 0 170 150" aria-hidden="true">
-          <use href="./agent.svg#guide" />
-        </svg>
+        <AgentGuide />
       </div>
       {v.savedRequest && <div className="saved-pref">
         <button onClick={()=>send(queryFor(v.savedRequest!))}>{t('تفضيلاتي','My preferences')} · {queryFor(v.savedRequest)}</button>

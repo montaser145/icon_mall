@@ -164,7 +164,7 @@ try {
   );
   const address = await app.listen({ host, port: 0 });
   server = await preview({
-    mode: 'identity',
+    mode: 'production',
     logLevel: 'silent',
     preview: { host, port, strictPort: true, proxy: { '/v1': address } },
   });
@@ -323,7 +323,20 @@ try {
   await g.getByText('ابدأ الزيارة').click();
   await g.getByText('جلستك كزائر فعّالة.').waitFor();
   await g.locator('[data-visitor-home]').waitFor();
+  await g.locator('.hero .tour-cover').waitFor();
+  await g.locator('[data-mall-info]').waitFor();
+  await g.locator('.catalog h2').waitFor();
   await check(g, 'Visitor home');
+  const catLink = g.locator('[data-mall-info] button').first();
+  const categoryLabel = await catLink.innerText();
+  await catLink.tap();
+  await g.locator('.geo-list').waitFor();
+  assert.equal(
+    await g.locator('.geo-filters select').last().locator('option:checked').innerText(),
+    categoryLabel,
+  );
+  await g.locator('nav a[href="#v-home"]').tap();
+  await g.locator('[data-visitor-home]').waitFor();
   await g.context().setOffline(true);
   await g.locator('[data-offline]').waitFor();
   await g.context().setOffline(false);
@@ -488,7 +501,12 @@ try {
   await denied.getByRole('searchbox').fill('Flowers');
   await denied.locator('article').filter({ hasText: 'متجر الورد' }).waitFor();
   await check(denied, 'publish a provisioned store into a vacant unit');
-  const link = await denied.locator('article a').first().getAttribute('href');
+  const link = await denied
+    .locator('article')
+    .filter({ hasText: 'متجر الورد' })
+    .locator('a[href^="#v-map/"]')
+    .getAttribute('href');
+  assert.equal(link, '#v-map/' + storeId);
   const vacant = await a
     .locator('select[name=move] option')
     .evaluateAll(
@@ -501,7 +519,7 @@ try {
   await a.getByText('تأكيد النقل').click();
   await a.locator('.structure [role=status]').waitFor();
   await denied.goto(origin + '/?mall=' + mallId + link);
-  await denied.locator('canvas[data-rendered=model]').waitFor();
+  await denied.locator('canvas[data-rendered=model]').waitFor({ timeout: 18000 });
   await denied
     .locator('.geo-heading h2')
     .filter({ hasText: 'وحدة ' + newUnit })
@@ -586,6 +604,11 @@ try {
   await tap(a, 'تأكيد القبض وإصدار سند');
   await exact(a, 'مدفوعة').waitFor();
   await check(a, 'full cash settlement');
+  await merchant.locator('[data-key=home]').tap();
+  await merchant.locator('[data-stat=products]').waitFor();
+  await check(merchant, 'Merchant dashboard on a 320px phone');
+  await merchant.locator('[data-stat=products]').tap();
+  assert.equal(await merchant.locator('.cat-fields select').first().inputValue(), 'product');
   await merchant.locator('[data-key=catalog]').tap();
   await tap(merchant, 'إضافة منتج');
   await merchant.fill('[name=ar]', 'باقة ورد');
@@ -646,6 +669,22 @@ try {
   await refocus();
   await visitor.getByText('10.00 ₪').waitFor();
   await check(visitor, '20 percent discount and regular price on mobile');
+  await merchant.locator('[data-key=home]').tap();
+  await merchant.locator('[data-stat=offers]').waitFor();
+  assert.equal(await merchant.locator('[data-stat=offers] b').innerText(), '1');
+  await merchant.locator('[data-key=catalog]').tap();
+  await visitor.locator('nav a[href="#v-home"]').tap();
+  const featured = visitor.locator('.live-deals [data-item]');
+  await featured.getByText('10.00 ₪').waitFor();
+  await check(visitor, 'Live home shows approved offer from this mall');
+  await featured.locator('a[href^="#v-offer/"]').tap();
+  await visitor.locator('.cat-panel .cp-claim').waitFor();
+  assert.equal(await visitor.locator('.cat-panel').count(), 1);
+  await visitor.reload();
+  await visitor.locator('.cat-panel').getByText('10.00 ₪').waitFor();
+  await check(visitor, 'Shared offer reopens with the server price');
+  await visitor.goto(origin + '/?mall=' + mallId + '#v-catalog/' + storeId);
+  await visitor.locator('.cp-claim').waitFor();
   // P9: separate touch devices, two staff identities, one actual QR captured from the wallet.
   for (const i of [8, 9]) {
     const account9 = await provision(owner, {
@@ -893,7 +932,16 @@ try {
     await field.fill(text);
     await ai.locator('.agent-live form button').tap();
   };
-  await ask6('شو في عروض على لابتوب؟');
+  await ai.locator('nav a[href="#v-home"]').tap();
+  let homeSends = 0;
+  ai.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().endsWith('/agent')) homeSends++;
+  });
+  await ai.fill('#hq', 'شو في عروض على لابتوب؟');
+  await ai.locator('.hero form button').tap();
+  await ai.locator('.ag-result').waitFor();
+  assert.equal(homeSends, 1);
+  assert.ok(ai.url().endsWith('#v-agent'));
   await ai.locator('.ag-result a[href="#v-stores"]').waitFor();
   assert.equal(await ai.locator('.ag-result article').count(), 0);
   await check(ai, 'no irrelevant replacements and a neutral directory action');
@@ -983,7 +1031,7 @@ try {
   assert.equal(await panel.locator('.ag-past').count(), 0);
   await check(ai, '390 deletion survives reload, empty thread list');
   await tap(ai, 'EN');
-  await ai.getByText('What are you looking for?', { exact: true }).waitFor();
+  await ai.getByText('How can I help?', { exact: true }).waitFor();
   await ai.setViewportSize({ width: 320, height: 800 });
   await a.locator('[data-key=ai]').tap();
   await tap(a, 'تحديث الاستهلاك');

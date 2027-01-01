@@ -15,20 +15,28 @@ type Page = {
 export default function VisitorCatalog({
   base,
   storeId,
+  itemId,
+  initialKind = '',
+  featured = false,
   j,
   expired,
 }: {
   base: string;
   j: Journey;
   storeId: string;
+  itemId?: string;
+  initialKind?: string;
+  featured?: boolean;
   expired: () => void;
 }) {
   const [term, search] = useState(''),
     [q, filter] = useState(''),
-    [kind, pick] = useState('');
+    [kind, pick] = useState(initialKind);
   const [stack, move] = useState<string[]>([]),
     [version, reload] = useState(0);
   const query = new URLSearchParams({
+    ...(featured ? { limit: '6' } : {}),
+    ...(itemId ? { itemId } : {}),
     ...(storeId ? { storeId } : {}),
     ...(kind ? { kind } : {}),
     q,
@@ -103,47 +111,60 @@ export default function VisitorCatalog({
   }, [page, base]);
   return (
     <section className="catalog">
-      <h1>{t('المنتجات والعروض', 'Products & offers')}</h1>
-      {storeId && (
+      {featured ? (
+        <div className="row between">
+          <h2>{t('عروض اليوم', "Today's offers")}</h2>
+          <a href="#v-offers">{t('كل العروض', 'All offers')}</a>
+        </div>
+      ) : itemId ? (
         <a href="#v-catalog" className="geo-chip">
-          {t('كل المحلات', 'All stores')}
+          {t('كل المنتجات والعروض', 'All products & offers')}
         </a>
-      )}
-      <form
-        className="cat-actions"
-        onSubmit={(e) => {
-          e.preventDefault();
-          move([]);
-          filter(term.trim());
-          reload((v) => v + 1);
-        }}
-      >
-        <input
-          className="inp"
-          type="search"
-          maxLength={100}
-          aria-label={t('بحث في الكتالوج', 'Search catalog')}
-          placeholder={t('منتج، عرض أو محل', 'Product, offer or store')}
-          value={term}
-          onChange={(e) => search(e.target.value)}
-        />
-        <button className="btn main">{t('بحث', 'Search')}</button>
-      </form>
-      <div className="cat-actions">
-        {['', 'offer', 'product', 'profile'].map((k) => (
-          <button
-            className="btn"
-            aria-pressed={k === kind}
-            key={k}
-            onClick={() => {
-              pick(k);
+      ) : (
+        <>
+          <h1>{t('المنتجات والعروض', 'Products & offers')}</h1>
+          {storeId && (
+            <a href="#v-catalog" className="geo-chip">
+              {t('كل المحلات', 'All stores')}
+            </a>
+          )}
+          <form
+            className="cat-actions"
+            onSubmit={(e) => {
+              e.preventDefault();
               move([]);
+              filter(term.trim());
+              reload((v) => v + 1);
             }}
           >
-            {k ? caption(k) : t('الكل', 'All')}
-          </button>
-        ))}
-      </div>
+            <input
+              className="inp"
+              type="search"
+              maxLength={100}
+              aria-label={t('بحث في الكتالوج', 'Search catalog')}
+              placeholder={t('منتج، عرض أو محل', 'Product, offer or store')}
+              value={term}
+              onChange={(e) => search(e.target.value)}
+            />
+            <button className="btn main">{t('بحث', 'Search')}</button>
+          </form>
+          <div className="cat-actions">
+            {['', 'offer', 'product', 'profile'].map((k) => (
+              <button
+                className="btn"
+                aria-pressed={k === kind}
+                key={k}
+                onClick={() => {
+                  pick(k);
+                  move([]);
+                }}
+              >
+                {k ? caption(k) : t('الكل', 'All')}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       {view?.error ? (
         <div role="alert">
           {view.error}{' '}
@@ -158,7 +179,7 @@ export default function VisitorCatalog({
           {!page.items.length && (
             <p role="status">{t('لا توجد نتائج متاحة حاليًا.', 'Nothing available right now.')}</p>
           )}
-          <div className="cat-grid" ref={grid}>
+          <div className={featured ? 'live-deals' : 'cat-grid'} ref={grid}>
             {page.items.map((i) => (
               <article data-item={i.id} key={i.id} className="cat-panel">
                 <div className="cat-actions">
@@ -166,6 +187,23 @@ export default function VisitorCatalog({
                   <b dir="auto">{n(i.storeName)}</b>
                 </div>
                 <Details data={i.data} zone={page.timezone} />
+                {!itemId && i.kind !== 'profile' && (
+                  <a className="geo-chip" href={'#v-' + i.kind + '/' + i.id}>
+                    {t('التفاصيل والمشاركة', 'Details & sharing')}
+                  </a>
+                )}
+                {itemId && typeof navigator.share === 'function' && (
+                  <button
+                    className="geo-chip"
+                    onClick={() => {
+                      const link = new URL(location.href);
+                      link.search = new URLSearchParams({ mall: base.split('/').at(-1)! }).toString();
+                      void navigator.share({ url: link.href }).catch(() => {});
+                    }}
+                  >
+                    {t('مشاركة', 'Share')}
+                  </button>
+                )}
                 {i.data.claimable && (
                   <a className="geo-chip cp-claim" href={'#v-coupons/' + i.id}>
                     {t('خذ الكوبون', 'Claim coupon')}
@@ -186,7 +224,7 @@ export default function VisitorCatalog({
                 {t('السابق', 'Previous')}
               </button>
             )}
-            {page.after && (
+            {!featured && page.after && (
               <button className="btn" onClick={() => move([...stack, page.after!])}>
                 {t('التالي', 'Next')}
               </button>

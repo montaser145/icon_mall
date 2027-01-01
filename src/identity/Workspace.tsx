@@ -300,7 +300,42 @@ export function Workspace(props: Props) {
   const selected = s.memberships.find((m) => m.id === s.selection);
   const start = home(s).split('-')[1];
   const rawPage = route.startsWith(portal + '-') ? route.slice(portal.length + 1) : 'denied';
-  const page = rawPage.startsWith('support/') ? 'support' : rawPage;
+  // Resolve bookmarked portal routes before applying the same permission checks as navigation.
+  const aliases = new Map<string, string>(
+    portal === 'shop'
+      ? [
+          ['offers', 'catalog'],
+          ['products', 'catalog'],
+          ['store', 'catalog'],
+          ['offer', 'catalog'],
+          ['product', 'catalog'],
+        ]
+      : portal === 'admin'
+        ? [
+            ['moderation', 'catalog'],
+            ['content', 'catalog'],
+            ['subs', 'billing'],
+            ['finance', 'billing'],
+            ['categories', 'structure'],
+            ['stores', 'manage'],
+            ['store', 'manage'],
+            ['knowledge', 'ai'],
+          ]
+        : [['mall', 'malls']],
+  );
+  const [slug, query] = rawPage.split('?');
+  const page = slug.startsWith('support/') ? 'support' : (aliases.get(slug) ?? slug);
+  const filter = new URLSearchParams(query).get('state');
+  const initialState =
+    filter === 'pending' || filter === 'rejected' ? filter : slug === 'content' ? '' : undefined;
+  const initialKind =
+    slug === 'offers' || slug === 'offer'
+      ? 'offer'
+      : slug === 'products' || slug === 'product'
+        ? 'product'
+        : slug === 'store'
+          ? 'profile'
+          : '';
   const unread = useUnread(s.preview ? '' : '/views', s.context);
   const items = [{ k: start, label: start === 'redeem' ? t('الكاشير', 'Cashier') : t('الرئيسية', 'Home') }];
   if (start !== 'redeem' && s.permissions.includes('m.redeem'))
@@ -352,6 +387,26 @@ export function Workspace(props: Props) {
     items.push({ k: 'reports', label: t('التقارير', 'Reports') });
   if (!s.preview) items.push({ k: 'account', label: t('حسابي', 'Account') });
   const current = items.find((x) => x.k === page);
+  const visible = (key: string) => items.some((i) => i.k === key);
+  const groups = [
+    { label: '', keys: ['home', 'redeem', 'pilot', 'inbox'] },
+    {
+      label: s.storeId ? t('شو بتبيع', 'Selling') : t('التشغيل', 'Operations'),
+      keys: ['catalog', 'coupons', 'campaigns', 'manage', 'structure', 'malls'],
+    },
+    { label: t('الإدارة', 'Management'), keys: ['billing', 'ai', 'reports', 'usage', 'staff', 'audit'] },
+    { label: t('الحساب', 'Account'), keys: ['support', 'switch', 'account'] },
+  ]
+    .map(({ label, keys }) => ({ label, items: items.filter((item) => keys.includes(item.k)) }))
+    .filter((group) => group.items.length);
+  const shortcuts = items.filter((i) =>
+    ['redeem', 'catalog', 'billing', 'manage', 'structure', 'ai', 'malls', 'reports', 'usage'].includes(i.k),
+  );
+  const heroTitle = s.storeId
+    ? t('محلك اليوم', 'Your store today')
+    : portal === 'platform'
+      ? t('منصتك اليوم', 'Platform overview')
+      : t('المول اليوم', 'Mall overview');
   useEffect(() => {
     document
       .querySelector('.staff-dock:has([data-key="inbox"]) [aria-current]')
@@ -367,7 +422,7 @@ export function Workspace(props: Props) {
       id={s.context}
       cur={page}
       brand={label}
-      links={[{ label: roleName(s.role), items }]}
+      links={groups}
       dock={items}
       go={go}
       home={home(s)}
@@ -401,7 +456,11 @@ export function Workspace(props: Props) {
       )}
       <main key={route} tabIndex={-1} id="main">
         <div className="head">
-          <h1>{current?.label ?? t('لا تملك صلاحية فتح هذه الصفحة', 'No access')}</h1>
+          <h1>
+            {page === 'home' && current
+              ? heroTitle
+              : (current?.label ?? t('لا تملك صلاحية فتح هذه الصفحة', 'No access'))}
+          </h1>
           <p className="sub">{[selected?.mallName, selected?.storeName].filter(Boolean).join(' · ')}</p>
         </div>
         <div className="body">
@@ -465,7 +524,62 @@ export function Workspace(props: Props) {
                     </Read>
                   ) : (
                     <>
-                      {items.some((i) => i.k === 'pilot') && (
+                      {(visible('catalog') || visible('malls')) && (
+                        <Read<Record<string, number>> s={s} sync={sync} url="/views/dashboard">
+                          {(data) => (
+                            <div className="stats store-snapshot" data-dashboard>
+                              {(visible('malls')
+                                ? [
+                                    ['malls', t('المولات', 'Malls'), 'malls'],
+                                    ['active', t('اشتراكات فعّالة', 'Active malls'), 'malls'],
+                                  ]
+                                : [
+                                    [
+                                      'pending',
+                                      t('بانتظار الموافقة', 'Pending review'),
+                                      'catalog?state=pending',
+                                    ],
+                                    ['rejected', t('مرفوضة', 'Rejected'), 'catalog?state=rejected'],
+                                    ...(s.storeId
+                                      ? [
+                                          ['offers', t('عروضي', 'Offers'), 'offers'],
+                                          ['products', t('منتجاتي', 'Products'), 'products'],
+                                        ]
+                                      : []),
+                                  ]
+                              ).map(([k, label, target]) => (
+                                <button
+                                  className="stat"
+                                  key={k}
+                                  data-stat={k}
+                                  onClick={() => go(portal + '-' + target)}
+                                >
+                                  <b>{data[k]}</b>
+                                  <small>{label}</small>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </Read>
+                      )}
+                      <div className="row" data-shortcuts>
+                        {shortcuts.map((i) => (
+                          <button className="btn" key={i.k} onClick={() => go(portal + '-' + i.k)}>
+                            {i.label}
+                          </button>
+                        ))}
+                        {visible('catalog') && s.permissions.includes('m.store') && (
+                          <button className="btn" onClick={() => go('shop-store')}>
+                            {t('صفحة المحل', 'Storefront')}
+                          </button>
+                        )}
+                        {visible('catalog') && s.permissions.includes('content') && (
+                          <button className="btn" onClick={() => go('admin-content')}>
+                            {t('المحتوى', 'Content')}
+                          </button>
+                        )}
+                      </div>
+                      {visible('pilot') && (
                         <a href="#admin-pilot" className="btn main">
                           {t('فحص جاهزية التجربة', 'Check pilot readiness')}
                         </a>
@@ -514,7 +628,13 @@ export function Workspace(props: Props) {
               )}
               {page === 'catalog' && (
                 <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
-                  <Catalog key={s.context} s={s} run={run} />
+                  <Catalog
+                    key={s.context + route}
+                    initialKind={initialKind}
+                    initialState={initialState}
+                    s={s}
+                    run={run}
+                  />
                 </Suspense>
               )}
               {page === 'structure' && (

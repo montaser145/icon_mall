@@ -1,3 +1,4 @@
+import { AgentTasks, AgentGuide } from '../ui/AgentTasks';
 import { AddStop, type Journey } from './Journey';
 import { useState, useEffect, useRef } from 'react';
 import { getLang, t } from '../i18n';
@@ -80,8 +81,22 @@ async function stream(
     }
   });
 }
-export default function Agent({ base, expired, j }: { j: Journey; base: string; expired: () => void }) {
-  const [input, edit] = useState(''),
+export default function Agent({
+  base,
+  expired,
+  j,
+  homeDraft,
+}: {
+  homeDraft: { current: string };
+  j: Journey;
+  base: string;
+  expired: () => void;
+}) {
+  const [initial] = useState(() => homeDraft.current);
+  useEffect(() => {
+    homeDraft.current = '';
+  }, [homeDraft]);
+  const [input, edit] = useState(initial),
     [consent, allow] = useState(false),
     [memory, update] = useState<Memory>(),
     [review, inspect] = useState<Review>(),
@@ -232,6 +247,13 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
       document.removeEventListener('visibilitychange', resume);
     };
   }, [base, expired, work, lang]);
+  // Only a new tap on Home can enqueue a question. Never replay a paid turn on reload or retry.
+  const pendingHome = useRef(!!initial);
+  useEffect(() => {
+    if (busy || !pendingHome.current) return;
+    pendingHome.current = false;
+    if (memory && !review && !issue && input === initial) ask(initial);
+  });
   const items = (cards: Card[]) =>
     cards.flatMap((c) =>
       c.storeId && c.itemId && active
@@ -270,14 +292,41 @@ export default function Agent({ base, expired, j }: { j: Journey; base: string; 
       )}
       {!question && !data && !busy && !issue && !review && (
         <div className="ag-welcome">
-          <b dir="ltr">ICON AI</b>
-          <h2>{t('شو بتدور عليه اليوم؟', 'What are you looking for?')}</h2>
-          <p>
-            {t(
-              'احكيلي شو بدك وكم ميزانيتك، وبفرجيك الخيارات ومكانها.',
-              'Tell me what you need and your budget. I’ll show you matching options and where to go.',
-            )}
-          </p>
+          <div className="agent-greeting">
+            <div>
+              <p>{t('أهلًا فيك', 'Welcome')}</p>
+              <h2>{t('كيف بقدر أساعدك؟', 'How can I help?')}</h2>
+              <small>{t('احكيلي شو بدك وكم ميزانيتك', 'Tell me what you need and your budget')}</small>
+            </div>
+            <AgentGuide />
+          </div>
+          <AgentTasks
+            choose={(task) => {
+              if (task === 'way') {
+                location.hash = 'v-map';
+                return;
+              }
+              if (task === 'shop') {
+                location.hash = 'v-stores';
+                return;
+              }
+              if (task === 'plan') {
+                location.hash = 'v-visit';
+                return;
+              }
+              if (task === 'save') {
+                location.hash = 'v-offers';
+                return;
+              }
+              edit(
+                task === 'food'
+                  ? t('بدي أكل بميزانية ', 'Find food under ')
+                  : t('بدي هدية بميزانية ', 'Find a gift under '),
+              );
+              field.current?.focus();
+            }}
+          />
+          <h2>{t('جرّب تسألني', 'Try asking')}</h2>
           <div className="ag-chips">
             {prompts.map((x) => (
               <button key={x} className="geo-chip" onClick={() => ask(x)}>

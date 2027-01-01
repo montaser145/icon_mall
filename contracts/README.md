@@ -2,7 +2,7 @@
 
 Target decisions for P1 onward, based on UI-08.1. P1 adds a separate [identity API](../server/src/app.ts) and [PostgreSQL migrations](../server/sql). P2 connects login, guest sessions, membership switching, account settings, staff and read-only platform preview to this API. The default demo remains isolated from live identity. The contracts below describe the target, including later phases.
 
-With Node 24 and the migrated API running on loopback port 3000, set the API’s `APP_ORIGIN` to the exact Vite origin. Run `npm run dev:identity` or build `dist-identity` with `npm run build:identity` and proxy `/v1` on the same origin. The session response supplies `context` for `X-Icon-Context` on scoped requests. On conflict refresh the session and review before resubmitting. `npm run test:identity` uses a local `TEST_ADMIN_URL`, Chromium and a disposable database. The demo and identity builds do not share accounts or fall back to each other.
+With Node 24 and the migrated API running on loopback port 3000, set the API’s `APP_ORIGIN` to the exact Vite origin. Run `npm run dev` or build `dist` with `npm run build` and proxy `/v1` on the same origin. Open `/?mall=<mall-uuid>#v-home` for visitors or `/#login` for staff. Set the optional public `VITE_MALL_ID` at build time for a single-mall root. The session response supplies `context` for `X-Icon-Context` on scoped requests. On conflict refresh the session and review before resubmitting. `npm run test:identity` uses a local `TEST_ADMIN_URL`, Chromium and a disposable database. The demo and identity builds do not share accounts or fall back to each other.
 
 ## Boundaries and delivery order
 
@@ -91,7 +91,7 @@ Dynamic gates resolve from the fetched entity. Content-kind selects m.products o
 
 ## Rollout and verification
 
-Run `npm ci`, `npm run dev` for the normal demo or `npm run dev:isolated` in a POSIX shell for a separate test namespace. Set CHROME_PATH to a compatible browser and run `npm run test:p0`, `npm test`, `npm run lint`, `npm run build`. Run browser suites serially on the default port. The isolated build test uses a temporary directory and verifies the five original keys survive. No client secrets in VITE variables. CI should block a non-mock data source until a scoped adapter exists.
+Run `npm ci`, `npm run dev:demo` for the standalone demo or `npm run dev:isolated` in a POSIX shell for a separate test namespace. Set CHROME_PATH to a compatible browser and run `npm run test:p0`, `npm test`, `npm run lint`, `npm run build`. Run browser suites serially on the default port. The isolated build test uses a temporary directory and verifies the five original keys survive. No client secrets in VITE variables. Only `npm run build:demo` writes the standalone demo to `dist-demo`.
 
 ### Integration gaps
 
