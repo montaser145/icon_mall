@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, type FormEvent } from 'react';
-import { api, ApiFault, digits, errorText, type Active, type Mall } from './api';
+import { api, ApiFault, digits, errorText, type Active, type Mall, uuid } from './api';
 import { n, t } from '../i18n';
 import type { Label } from './directoryTypes';
 import { HoursEditor } from './AgentSettings';
@@ -323,7 +323,7 @@ export default function Manage({ s, sync }: { s: Active; sync: () => void }) {
     [error, warn] = useState(''),
     [notice, saved] = useState('');
   const [probe, result] = useState<{ model: string; ok: boolean }[]>();
-  const key = useRef(crypto.randomUUID());
+  const key = useRef(uuid());
   const context = s.context;
   const update = () => refresh((x) => x + 1);
   useEffect(() => {
@@ -367,7 +367,7 @@ export default function Manage({ s, sync }: { s: Active; sync: () => void }) {
         body,
         nonce: key.current,
       });
-      key.current = crypto.randomUUID();
+      key.current = uuid();
       if (isProbe) {
         result(r.models ?? []);
         return;
@@ -380,7 +380,7 @@ export default function Manage({ s, sync }: { s: Active; sync: () => void }) {
     } catch (e) {
       warn(errorText(e));
       if (e instanceof ApiFault && e.status < 500) {
-        key.current = crypto.randomUUID();
+        key.current = uuid();
         if (e.status === 401 || e.status === 403) sync();
       }
     } finally {

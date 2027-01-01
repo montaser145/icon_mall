@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiFault, digits, errorText, type Active } from './api';
+import { api, ApiFault, digits, errorText, type Active, uuid } from './api';
 import { description, PromiseDetails, type Outcome, type Quote } from './Coupon';
 import { n, t } from '../i18n';
 import { toLocal } from './mallTime';
@@ -119,7 +119,7 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
       scan(false);
       warn('');
       if (op === 'check') {
-        key.current = crypto.randomUUID();
+        key.current = uuid();
         set(undefined);
       }
       try {

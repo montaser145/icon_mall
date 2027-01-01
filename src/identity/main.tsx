@@ -1,6 +1,6 @@
 import { Component, type ReactNode, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiFault, errorText, type Identity, type Guest } from './api';
+import { api, ApiFault, errorText, type Identity, type Guest, uuid } from './api';
 import { getLang, setLangValue, t } from '../i18n';
 import { Logo } from '../ui/art';
 import { home } from './portal';
@@ -28,7 +28,7 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
   const [error, fail] = useState('');
   const [busy, wait] = useState(valid);
   const [attempt, retry] = useState(0);
-  const [scanKey] = useState(() => (zone === null ? undefined : crypto.randomUUID()));
+  const [scanKey] = useState(() => (zone === null ? undefined : uuid()));
   const [retryable, canRetry] = useState(false);
   const [ended, end] = useState(false);
   useEffect(() => {

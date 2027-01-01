@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { t, getLang } from '../i18n';
-import { api, ApiFault, errorText, type Active } from './api';
+import { api, ApiFault, errorText, type Active, uuid } from './api';
 import './catalog.css';
 import './operations.css';
 
@@ -217,7 +217,7 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
   async function send(op: string, body: object, revision?: number) {
     if (busy || (!write && op !== 'system/read')) return;
     const payload = JSON.stringify([op, body, revision]);
-    if (last.current?.payload !== payload) last.current = { payload, nonce: crypto.randomUUID() };
+    if (last.current?.payload !== payload) last.current = { payload, nonce: uuid() };
     lock(true);
     say('');
     try {

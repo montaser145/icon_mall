@@ -4,6 +4,8 @@ Target decisions for P1 onward, based on UI-08.1. P1 adds a separate [identity A
 
 With Node 24 and the migrated API running on loopback port 3000, set the API’s `APP_ORIGIN` to the exact Vite origin. Run `npm run dev:identity` or build `dist-identity` with `npm run build:identity` and proxy `/v1` on the same origin. The session response supplies `context` for `X-Icon-Context` on scoped requests. On conflict refresh the session and review before resubmitting. `npm run test:identity` uses a local `TEST_ADMIN_URL`, Chromium and a disposable database. The demo and identity builds do not share accounts or fall back to each other.
 
+To try the visitor on a phone, start a second `vite --mode identity --host <LAN address> --port 5174 --strictPort` with the same `APP_ORIGIN` as the API. Keep the API on loopback. Other devices reach `/v1/visitor/` only, and their own origin is exchanged for `APP_ORIGIN` in the development server. Staff sign-in and the camera need HTTPS or loopback.
+
 ## Boundaries and delivery order
 
 Keep React, Vite and Three.js. Build one modular Node.js application in TypeScript with Fastify, PostgreSQL, Drizzle and Better Auth. Use Zod for strict request validation. Separate modules own their writes. Use an internal call inside the transaction for consistency, then deliver notices and derived metrics after commit. Start with PostgreSQL and scheduled work. Add Redis/BullMQ for measured queue pressure, pgvector only after measuring Arabic retrieval misses. Use private R2 objects with scoped uploads. Keep the model provider replaceable behind the assistant. Start with Responses API tool calls. Route requests through Cloudflare and Caddy. Redact private data before sending errors to Sentry. The API has its own dependency lockfile.
