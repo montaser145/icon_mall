@@ -26,9 +26,13 @@ export const description = (result: Outcome) =>
 export function PromiseDetails({ q }: { q: Quote }) {
   return (
     <div className="cp-details">
-      <strong dir="auto">{n(q.store)}</strong>
+      <strong>
+        <bdi>{n(q.store)}</bdi>
+      </strong>
       <div className="cp-line">
-        <b dir="auto">{n(q.title)}</b>
+        <b>
+          <bdi>{n(q.title)}</bdi>
+        </b>
         <bdi dir="ltr">
           {(q.priceMinor / 100).toFixed(2)} {q.currency}
         </bdi>

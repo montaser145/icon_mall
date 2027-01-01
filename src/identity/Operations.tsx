@@ -41,7 +41,7 @@ type Audit = {
 type List<T> = { items: T[]; after: string | null; unread?: number };
 type Entry = Case | Notice | Audit;
 const date = (ms: number) =>
-  new Intl.DateTimeFormat(getLang() === 'ar' ? 'ar-PS' : 'en-GB', {
+  new Intl.DateTimeFormat(getLang() === 'ar' ? 'ar-u-nu-latn-ca-gregory' : 'en-GB', {
     dateStyle: 'medium',
     timeStyle: 'short',
   }).format(ms);
@@ -283,6 +283,9 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
   return (
     <section className="catalog ops" aria-busy={busy}>
       {guest && (
+        <h1>{view === 'inbox' ? t('شو الجديد؟', "What's new?") : t('محتاج مساعدة؟', 'Need help?')}</h1>
+      )}
+      {guest && (
         <div className="cat-actions">
           <a className="btn" href={href} aria-current={view === 'support' ? 'page' : undefined}>
             {t('الدعم', 'Support')}
@@ -373,7 +376,9 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
       {details && (
         <article className="cat-panel">
           <div className="cat-actions">
-            <span className="cat-tag">{details.done ? t('مغلقة', 'Closed') : t('مفتوحة', 'Open')}</span>
+            <span className={details.done ? 'badge' : 'badge warn'}>
+              {details.done ? t('مغلقة', 'Closed') : t('مفتوحة', 'Open')}
+            </span>
             {title('support.' + details.kind)} · {details.store || details.mall}
           </div>
           <h2 dir="auto">{details.subject}</h2>
@@ -494,68 +499,81 @@ export default function Operations({ s, base, view, portal, ticket, sync }: Prop
           )}
         </div>
       )}
-      {!ticket &&
-        data?.items.map((row) => {
-          if ('event' in row)
-            return (
-              <article className="cat-panel" key={row.id}>
-                <strong>
-                  {title(row.event)} {row.n > 1 && <bdi>×{row.n}</bdi>}
-                </strong>
-                <small>{date(row.at)}</small>
-                <div className="cat-actions">
-                  <a href={link(row, portal)} className="btn">
-                    {t('فتح', 'Open')}
-                  </a>
-                  {!row.read && (
-                    <button disabled={busy} className="btn main" onClick={() => void mark([row.id])}>
-                      {t('تحديد كمقروء', 'Mark read')}
-                    </button>
-                  )}
-                </div>
-              </article>
-            );
-          if ('action' in row)
-            return (
-              <article className="cat-panel" key={row.id}>
-                <b>{title(row.action)}</b>
-                <small>
-                  {date(row.at)} · {title(row.role)} ·{' '}
-                  {row.who ? <bdi>{row.who}</bdi> : row.actor && <bdi>#{row.actor}</bdi>}
-                </small>
-                <div className="cat-actions">
-                  <code dir="ltr">{row.action}</code>
-                  {row.reference && <bdi>#{row.reference}</bdi>}
-                </div>
-                {!!Object.keys(row.change).length && (
-                  <div>
-                    {Object.entries(row.change)
-                      .map(
-                        ([k, v]) =>
-                          title(k) +
-                          ' · ' +
-                          (typeof v === 'boolean' ? (v ? t('نعم', 'Yes') : t('لا', 'No')) : title(String(v))),
-                      )
-                      .join(' · ')}
+      {!ticket && !!data?.items.length && (
+        <div className="ops-list">
+          {data.items.map((row) => {
+            if ('event' in row)
+              return (
+                <article className="cat-panel" key={row.id}>
+                  <strong>
+                    {title(row.event)} {row.n > 1 && <bdi>×{row.n}</bdi>}
+                  </strong>
+                  <small>{date(row.at)}</small>
+                  <div className="cat-actions">
+                    <a href={link(row, portal)} className="btn">
+                      {t('فتح', 'Open')}
+                    </a>
+                    {!row.read && (
+                      <button disabled={busy} className="btn main" onClick={() => void mark([row.id])}>
+                        {t('تحديد كمقروء', 'Mark read')}
+                      </button>
+                    )}
                   </div>
-                )}
-              </article>
+                </article>
+              );
+            if ('action' in row)
+              return (
+                <article className="cat-panel" key={row.id}>
+                  <h3>{title(row.action)}</h3>
+                  <small>
+                    {date(row.at)} · {title(row.role)} ·{' '}
+                    {row.who ? <bdi>{row.who}</bdi> : row.actor && <bdi>#{row.actor}</bdi>}
+                  </small>
+                  <div className="cat-actions">
+                    <code dir="ltr">{row.action}</code>
+                    {row.reference && <bdi>#{row.reference}</bdi>}
+                  </div>
+                  {!!Object.keys(row.change).length && (
+                    <div>
+                      {Object.entries(row.change)
+                        .map(
+                          ([k, v]) =>
+                            title(k) +
+                            ' · ' +
+                            (typeof v === 'boolean'
+                              ? v
+                                ? t('نعم', 'Yes')
+                                : t('لا', 'No')
+                              : title(String(v))),
+                        )
+                        .join(' · ')}
+                    </div>
+                  )}
+                </article>
+              );
+            return (
+              <a href={href + '/' + row.id} key={row.id} className="cat-panel ops-ticket">
+                <div className="cat-actions">
+                  <span className={row.done ? 'badge' : 'badge warn'}>
+                    {row.done ? t('مغلقة', 'Closed') : t('مفتوحة', 'Open')}
+                  </span>
+                  {title('support.' + row.kind)}
+                </div>
+                <strong dir="auto">{row.subject}</strong>
+                <small>
+                  {row.store || row.mall} · {date(row.updated)}
+                </small>
+              </a>
             );
-          return (
-            <a href={href + '/' + row.id} key={row.id} className="cat-panel ops-ticket">
-              <div className="cat-actions">
-                <span className="cat-tag">{row.done ? t('مغلقة', 'Closed') : t('مفتوحة', 'Open')}</span>
-                {title('support.' + row.kind)}
-              </div>
-              <strong dir="auto">{row.subject}</strong>
-              <small>
-                {row.store || row.mall} · {date(row.updated)}
-              </small>
-            </a>
-          );
-        })}
+          })}
+        </div>
+      )}
       {!data && !error && <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}
-      {data && !data.items.length && <p>{t('لا توجد نتائج هنا.', 'Nothing here yet.')}</p>}
+      {data && !data.items.length && (
+        <div className="empty">
+          <h2>{t('لا توجد نتائج هنا.', 'Nothing here yet.')}</h2>
+        </div>
+      )}
       {data?.after && (
         <button className="btn" onClick={() => page(data.after!)}>
           {t('الصفحة التالية', 'Next page')}

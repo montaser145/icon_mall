@@ -58,6 +58,9 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
+    // Screens are loaded on demand. Without this the first visit to a screen finds a new package, restarts the
+    // bundle and leaves the open page with files that no longer exist.
+    optimizeDeps: identity ? { include: ['jsqr', 'qrcode-generator', 'three', 'three/addons/utils/BufferGeometryUtils.js'] } : undefined,
     server: identity ? { proxy: { '/v1': 'http://127.0.0.1:3000' } } : undefined,
     build: {
       outDir: identity ? 'dist-identity' : 'dist',

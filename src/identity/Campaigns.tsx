@@ -261,11 +261,11 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
       </section>
       {!platform && (
         <>
-          <div className="promo-counts">
+          <div className="stats store-snapshot">
             {counts.map((x) => (
-              <div key={x.k}>
-                <strong>{x.v}</strong>
-                {x.k}
+              <div className="stat" key={x.k}>
+                <b className="n">{x.v}</b>
+                <span>{x.k}</span>
               </div>
             ))}
           </div>

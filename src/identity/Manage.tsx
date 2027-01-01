@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef, type FormEvent } from 'react';
 import { api, ApiFault, digits, errorText, type Active, type Mall, uuid } from './api';
-import { n, t } from '../i18n';
+import { getLang, n, t, when } from '../i18n';
 import type { Label } from './directoryTypes';
 import { HoursEditor } from './AgentSettings';
 import './manage.css';
@@ -173,7 +173,10 @@ function Merchant({ v, send }: { v: View; send: Run }) {
               {closed
                 ? t('مغلق حتى', 'Closed until') +
                   ' ' +
-                  new Date(v.closedUntil!).toLocaleString(undefined, { timeZone: v.zone })
+                  new Date(v.closedUntil!).toLocaleString(
+                    getLang() === 'ar' ? 'ar-u-nu-latn-ca-gregory' : 'en-GB',
+                    { timeZone: v.zone },
+                  )
                 : t('حسب الدوام', 'Follow hours')}
             </option>
             {closed ? <option value="0">{t('إلغاء الإغلاق الآن', 'End closure now')}</option> : null}
@@ -254,7 +257,7 @@ function Settle({ p, send }: { p: Pending; send: Run }) {
   return (
     <details className="mg-item">
       <summary>
-        {p.model} · {usd(p.reserved)} · {new Date(p.started).toLocaleString()}
+        {p.model} · {usd(p.reserved)} · {when(Date.parse(String(p.started)))}
       </summary>
       <small dir="ltr">{p.id}</small>
       {p.ready ? (

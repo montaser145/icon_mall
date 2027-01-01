@@ -21,10 +21,6 @@ fieldset {
   padding: 10px 0;
   font-weight: 600;
 }
-.person {
-  padding: 6px 0;
-  border-top: 1px solid var(--rule);
-}
 .person .chk {
   min-height: 44px;
 }
@@ -54,36 +50,12 @@ fieldset .f {
   margin-top: auto;
 }
 @media (max-width: 860px) {
-  .login > div:first-child > div:last-child {
-    max-height: 17dvh;
-    display: flex;
-    justify-content: center;
-  }
-  .login > div:first-child > div:last-child svg {
-    max-height: 17dvh;
-  }
-  .login > div:first-child h1 {
-    font-size: clamp(32px, 8vw, 46px) !important;
-    margin-top: 8px !important;
-  }
   .login:has(.setup) > div:first-child > div:last-child {
     display: none;
   }
 }
 .login .err {
   background: var(--pink);
-  color: var(--wine);
-}
-.shell .body .btn.main,
-.shell .body .btn.main:hover:not(:disabled):not(.off) {
-  background: var(--wine);
-  border-color: var(--wine);
-  color: white;
-}
-.login .btn.main:hover:not(:disabled):not(.off),
-.entry .btn.main:hover:not(:disabled):not(.off) {
-  background: var(--yellow);
-  border-color: var(--yellow);
   color: var(--wine);
 }
 .structure .cols {
@@ -121,22 +93,251 @@ fieldset .f {
     color: black;
   }
 }
-@media (max-width: 480px) {
-  .shell .staff-dock:has([data-key="ai"]) {overflow-x: auto}
-  .shell .staff-dock:has([data-key="ai"]) button {min-width: 48px; padding-inline: 1px; font-size: 12px}
+/* Every staff form and filter: the preview's fields, switches and segmented buttons. */
+.shell fieldset.col {
+  gap: var(--gutter);
 }
-
-/* Keep full labels and touch targets on the longer operations dock. */
-@media (max-width: 1023px) {
-  .shell .workspace .staff-dock:has([data-key="inbox"]) {
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-  }
-  .shell .workspace .staff-dock:has([data-key="inbox"]) button {
-    flex: 1 0 auto;
-    min-width: 64px;
-    font-size: 13px;
-    white-space: nowrap;
-    padding-inline: 8px;
-  }
+:is(.shell, .live)
+  :is(.catalog, .mg-grid, .pilot)
+  :is(input:not([type='checkbox'], [type='file']), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 50px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 7px;
+  background-color: #fff;
+  color: var(--wine);
+  font-size: 16px;
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+.live .catalog :is(input, select, textarea) {
+  border-radius: 0;
+}
+:is(.shell, .live) :is(.catalog, .mg-grid, .pilot) :is(input:not([type='checkbox']), select, textarea):focus {
+  outline: none;
+  box-shadow: inset 0 0 0 3px var(--red);
+}
+:is(.shell, .live) :is(.catalog, .mg-grid) textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+:is(.shell, .live) :is(.catalog, .mg-grid, .pilot) select {
+  appearance: none;
+  padding-inline-end: 36px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--wine) 50%),
+    linear-gradient(-45deg, transparent 50%, var(--wine) 50%);
+  background-size: 7px 7px;
+  background-repeat: no-repeat;
+  background-position:
+    left 14px center,
+    left 21px center;
+}
+[dir='ltr'] :is(.shell, .live) :is(.catalog, .mg-grid, .pilot) select {
+  background-position:
+    right 21px center,
+    right 14px center;
+}
+:is(.shell, .live) :is(.cat-check, .mg-check, .chk) input[type='checkbox'] {
+  appearance: none;
+  flex: none;
+  width: 46px;
+  height: 26px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: #d9b8c0;
+  position: relative;
+  cursor: pointer;
+}
+:is(.shell, .live) :is(.cat-check, .mg-check, .chk) input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: 3px;
+  top: 3px;
+  width: 20px;
+  height: 20px;
+  background: #fff;
+  transition: inset-inline-start 0.15s;
+}
+:is(.shell, .live) :is(.cat-check, .mg-check, .chk) input[type='checkbox']:checked {
+  background: #1f6b57;
+}
+:is(.shell, .live) :is(.cat-check, .mg-check, .chk) input[type='checkbox']:checked::after {
+  inset-inline-start: 23px;
+}
+input::file-selector-button {
+  min-height: 44px;
+  margin-inline-end: 10px;
+  padding: 4px 14px;
+  border: 2px solid var(--wine);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wine);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btn[aria-pressed='true'],
+.btn[aria-current] {
+  background: var(--wine);
+  border-color: var(--wine);
+  color: #fff;
+}
+.btn[aria-pressed='false'] {
+  border-width: 1.5px;
+}
+/* Home pages */
+.home-offer {
+  text-decoration: none;
+}
+.home-offer .cat-pic {
+  flex: none;
+  width: 74px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--pink);
+}
+.home-offer .cat-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.shell a.stat {
+  text-decoration: none;
+}
+.shell a.stat:hover {
+  background: var(--tone);
+}
+.home-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: clamp(14px, 1.6vw, 22px);
+}
+.home-list .li {
+  color: inherit;
+  text-decoration: none;
+}
+.home-list .lines > :first-child {
+  border-top: 0;
+}
+.figures-dark {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.figures-dark div {
+  padding: 12px;
+  border-radius: 8px;
+  background: #ffffff14;
+}
+.figures-dark b {
+  display: block;
+  color: var(--yellow);
+  font: 900 1.9rem/1.15 var(--disp);
+}
+.mall-figure {
+  color: var(--wine);
+  text-decoration: none;
+}
+/* People */
+.team {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.team > * {
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: 16px;
+}
+.person summary {
+  list-style: none;
+}
+.person summary::-webkit-details-marker {
+  display: none;
+}
+.person[open] summary {
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--rule);
+}
+.person .more-hint {
+  display: inline-flex;
+  margin-top: 8px;
+}
+.person[open] .more-hint {
+  display: none;
+}
+/* Cashier: a 12-character code in the preview's keypad panel. */
+.register #cp-input {
+  font:
+    700 clamp(1.35rem, 6vw, 2.1rem)/1.2 ui-monospace,
+    monospace;
+  text-align: center;
+  letter-spacing: 0.1em;
+  height: 70px;
+}
+.register #cp-input:focus {
+  box-shadow: inset 0 0 0 3px var(--yellow);
+}
+.register video {
+  width: 100%;
+  max-height: 360px;
+  border-radius: 10px;
+  background: var(--ink);
+}
+.register .result-message h2 {
+  font-size: clamp(1.7rem, 3vw, 2.4rem);
+}
+.check-result.is-valid .btn.main {
+  background: var(--yellow);
+  border-color: var(--yellow);
+  color: var(--wine);
+}
+.register .cp-line > bdi {
+  order: -1;
+  flex: 1 0 100%;
+  color: var(--yellow);
+  font: 900 clamp(2.75rem, 12vw, 4rem)/1.1 var(--disp);
+}
+.register .pad:not(.abc) button:last-child {
+  grid-column: 2;
+}
+.on-wine .period-switch button[aria-pressed='false'] {
+  color: var(--wine);
+}
+.on-wine .period-switch {
+  background: var(--pink);
+}
+/* A tap leaves the button hovered. The preview's darker red is too close to its text, so hover goes lighter here. */
+:is(.shell .body, .live, .login, .entry) .btn.main:hover:not(:disabled):not(.off) {
+  background: #ff5a3c;
+  border-color: #ff5a3c;
+  color: var(--ink);
+}
+.shell .check-result.is-valid .btn.main:hover:not(:disabled),
+.shell .register-actions .btn.main:hover:not(:disabled):not(.off) {
+  background: #ffe68f;
+  border-color: #ffe68f;
+  color: var(--wine);
+}
+.shell .is-valid .result-message {
+  background: var(--yellow);
+}
+.shell .is-done .result-message {
+  background: var(--mint);
+}
+[dir='rtl'] .register :is(.cp-line > bdi, .cp-code) {
+  text-align: right;
 }

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { t } from '../i18n';
 import { api, errorText, type Active } from './api';
 import { caption, Details, stamp, type Kind, type Snapshot, type Item } from './catalogView';
+import { Badge } from './parts';
 import CatalogEditor, { type Editing } from './CatalogEditor';
 
 const permission = { product: 'm.products', offer: 'm.offers', profile: 'm.store' } as const;
@@ -228,8 +229,8 @@ export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<
               !s.readOnly &&
               allowed
                 .filter((k) => k !== 'profile' || !page.profile)
-                .map((k) => (
-                  <button className="btn main" key={k} onClick={() => open({ kind: k })}>
+                .map((k, i) => (
+                  <button className={i ? 'btn' : 'btn main'} key={k} onClick={() => open({ kind: k })}>
                     {k === 'product'
                       ? t('إضافة منتج', 'Add product')
                       : k === 'offer'
@@ -320,38 +321,38 @@ export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<
             {page.items.map((i) => (
               <article className="cat-panel" key={i.id + ':' + i.revision} data-kind={i.kind}>
                 <div className="cat-actions">
-                  <span className="cat-tag">{caption(i.kind)}</span>
-                  <b>{i.storeName}</b>
-                  <span>{caption(i.state)}</span>
-                  {i.held && <b>{caption('hold')}</b>}
-                  {i.kind === 'product' && <span>{caption(i.stock)}</span>}
-                  {i.inventory && (
-                    <small data-inventory>
-                      {t('محجوز', 'Reserved')} {i.inventory.held} · {t('متاح', 'Available')}{' '}
-                      {i.inventory.available ?? t('غير محدد', 'Untracked')}
-                    </small>
-                  )}
-                  {i.units != null && (
-                    <span>
-                      {t('القطع', 'Units')} · {i.units}
-                    </span>
-                  )}
-                  {i.approved && i.pub !== 'active' && <span>{caption(i.pub)}</span>}
+                  <Badge>{caption(i.kind)}</Badge>
+                  <Badge state={i.state}>{caption(i.state)}</Badge>
+                  {i.held && <Badge state="hold">{caption('hold')}</Badge>}
+                  {i.kind === 'product' && <Badge state={i.stock}>{caption(i.stock)}</Badge>}
+                  {i.approved && i.pub !== 'active' && <Badge>{caption(i.pub)}</Badge>}
                   {i.approved?.end && i.approved.end <= page.asOf && (
-                    <span>{t('انتهت مدة العرض', 'Offer expired')}</span>
-                  )}
-                  {i.priceChanged && (
-                    <b>
-                      {t(
-                        'مخفي عن الزوار: تغيّر سعر المنتج. عدّل العرض وأعد إرساله.',
-                        'Hidden from visitors: the product price changed. Edit and resubmit this offer.',
-                      )}
-                    </b>
+                    <Badge>{t('انتهت مدة العرض', 'Offer expired')}</Badge>
                   )}
                   {i.approved?.start && i.approved.start > page.asOf && (
-                    <span>{t('مجدول', 'Scheduled')}</span>
+                    <Badge tone="warn">{t('مجدول', 'Scheduled')}</Badge>
                   )}
                 </div>
+                {!merchant && <span className="mute">{i.storeName}</span>}
+                {i.units != null && (
+                  <span>
+                    {t('القطع', 'Units')} · {i.units}
+                  </span>
+                )}
+                {i.inventory && (
+                  <small data-inventory>
+                    {t('محجوز', 'Reserved')} {i.inventory.held} · {t('متاح', 'Available')}{' '}
+                    {i.inventory.available ?? t('غير محدد', 'Untracked')}
+                  </small>
+                )}
+                {i.priceChanged && (
+                  <b>
+                    {t(
+                      'مخفي عن الزوار: تغيّر سعر المنتج. عدّل العرض وأعد إرساله.',
+                      'Hidden from visitors: the product price changed. Edit and resubmit this offer.',
+                    )}
+                  </b>
+                )}
                 {i.approved && i.state !== 'approved' && (
                   <>
                     <b>{t('النسخة المعتمدة', 'Approved version')}</b>
@@ -372,7 +373,7 @@ export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<
                   categories={page.categories}
                   staff
                 />
-                {i.history[0]?.reason && <p>{i.history[0].reason}</p>}
+                {i.history?.[0]?.reason && <p>{i.history[0].reason}</p>}
                 {!s.readOnly &&
                   (merchant ? (
                     <Controls i={i} enabled={allowed.includes(i.kind)} edit={open} send={send} />
@@ -391,7 +392,7 @@ export default function Catalog({ s, run }: { s: Active; run: (f: () => Promise<
                   ))}
                 <details>
                   <summary>{t('سجل المراجعة', 'Review history')}</summary>
-                  {i.history.map((h) => (
+                  {i.history?.map((h) => (
                     <p key={h.revision}>
                       {caption(h.action)} · {stamp(h.at, page.timezone)} {h.reason}
                     </p>

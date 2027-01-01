@@ -110,6 +110,7 @@ export function StaffFrame({
               key={x.k}
               type="button"
               className="nav"
+              data-nav={x.k}
               aria-current={cur === x.k ? 'page' : undefined}
               onClick={() => navigate(x.k)}
             >

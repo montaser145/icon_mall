@@ -43,7 +43,7 @@ function Directory({ id, startAsk }: { id: string; startAsk: Ask }) {
     {landmarks.length>0&&<section className="lines" aria-label={t('وجهات الخريطة','Map locations')}><h3 style={{paddingBlock:14}}>{t('وجهات الخريطة','Map locations')} · {landmarks.length}</h3>
       {landmarks.map(d=><button key={tourLink(d.level,d.place)} className="row between" style={{width:'100%',paddingBlock:12,textAlign:'start',gap:10}} onClick={()=>go(tourLink(d.level,d.place))}><bdi>{d.title}</bdi><small>{names[d.level]} · {t('الخريطة','Map')}</small></button>)}
     </section>}</div>
-    <div style={{ maxWidth: 480, justifySelf: 'center', width: '100%' }}>{mall.id==='m1'?<TourCover floor={fl ? selectedLevel : list[0] && any ? lvl(list[0].floorId) : 1}/>: <MallModel lit={any ? litOf(list, lvl) : []} floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1} />}</div></div></div>;
+    <div style={{ maxWidth: 480, justifySelf: 'center', width: '100%' }}>{mall.id==='m1'?<TourCover floor={fl ? selectedLevel : list[0] && any ? lvl(list[0].floorId) : 1} open={() => go('v-tour')}/>: <MallModel lit={any ? litOf(list, lvl) : []} floor={fl ? lvl(fl) : list[0] && any ? lvl(list[0].floorId) : 1} />}</div></div></div>;
 }
 function Way({ s }: { s: Store }) {
   const { v, db, mall } = useV(), peek = useContext(Peek), spot = visitorSpot(db, v), from = spot ?? defaultSpot(db, mall.id);

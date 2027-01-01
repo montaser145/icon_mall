@@ -1,14 +1,22 @@
+import type { ReactNode } from 'react';
 import { useId } from 'react';
 import { t } from '../i18n';
-import { go } from './nav';
 
+const Cover = ({ open, children }: { open?: () => void; children: ReactNode }) =>
+  open ? (
+    <button type="button" className="tour-cover" onClick={open}>
+      {children}
+    </button>
+  ) : (
+    <div className="tour-cover">{children}</div>
+  );
 // A lightweight poster; the renderer is loaded only after the visitor opens the tour.
-export function TourCover({ floor = 2 }: { floor?: number }) {
+export function TourCover({ floor = 2, open }: { floor?: number; open?: () => void }) {
   const id = useId(),
     active = Math.max(0, Math.min(5, floor));
   const cab = 311 - active * 43;
   return (
-    <button type="button" className="tour-cover" onClick={() => go('v-tour')}>
+    <Cover open={open}>
       <svg viewBox="0 -27 340 369" aria-hidden="true" direction="ltr">
         <defs>
           <linearGradient id={id + 'glass'} x2="1" y2=".8">
@@ -28,7 +36,11 @@ export function TourCover({ floor = 2 }: { floor?: number }) {
         {[0, 1, 2, 3, 4, 5].map((k) => {
           const bright = k === active;
           return (
-            <g key={k} data-deck={k} transform={'translate(0 ' + (259 - k * 43 - (k > active ? 19 : 0)) + ')'}>
+            <g
+              key={k}
+              data-deck={k}
+              transform={'translate(0 ' + (259 - k * 43 - (k > active ? 19 : 0)) + ')'}
+            >
               <path d="M31 13L177 66L321 13V22L177 76L31 22Z" fill="#561127" />
               <path d="M31 13L177 -40L321 13L177 66Z" fill={bright ? '#fff9d7' : '#fff3ea'} />
               <path d="M81 13L177 -22L272 13L177 49Z" fill={bright ? '#ffce50' : '#f7d5d2'} />
@@ -38,7 +50,10 @@ export function TourCover({ floor = 2 }: { floor?: number }) {
                     <g key={i} transform={'translate(' + i * 46 + ' -35) scale(.85 1)'}>
                       <path d="M0 0L9 -10H62L53 0Z" fill={bright ? '#ff9353' : '#ef999f'} />
                       <path d="M53 0L62 -10V24L53 34Z" fill="#8e2e44" />
-                      <use href={'#' + id + 'front'} color={bright ? '#e44323' : (i + k) % 3 ? '#b95669' : '#ec5b38'} />
+                      <use
+                        href={'#' + id + 'front'}
+                        color={bright ? '#e44323' : (i + k) % 3 ? '#b95669' : '#ec5b38'}
+                      />
                     </g>
                   ))}
                   <g transform="translate(2 28) skewY(-36)">
@@ -50,7 +65,14 @@ export function TourCover({ floor = 2 }: { floor?: number }) {
                 </g>
               ))}
               <circle cx="17" cy="12" r="12" fill={bright ? '#4b0d22' : '#fff5d2'} />
-              <text x="17" y="18" fontSize="17" fontWeight="bold" textAnchor="middle" fill={bright ? 'white' : '#55102b'}>
+              <text
+                x="17"
+                y="18"
+                fontSize="17"
+                fontWeight="bold"
+                textAnchor="middle"
+                fill={bright ? 'white' : '#55102b'}
+              >
                 {k || 'G'}
               </text>
             </g>
@@ -69,9 +91,11 @@ export function TourCover({ floor = 2 }: { floor?: number }) {
           fill="#ed4221"
         />
       </svg>
-      <span>
-        {t('استكشف المول', 'Explore mall')} <bdi>3D</bdi>
-      </span>
-    </button>
+      {open && (
+        <span>
+          {t('استكشف المول', 'Explore mall')} <bdi>3D</bdi>
+        </span>
+      )}
+    </Cover>
   );
 }

@@ -61,6 +61,15 @@ async function check(p, title) {
     await p.screenshot({
       path: process.env.IDENTITY_SNAPSHOTS + '/' + (checks + 1) + '.png',
     });
+  // Measure colours after short entrance effects, not in the middle of one.
+  await p.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((x) => x.effect?.getTiming().iterations !== Infinity)
+        .map((x) => x.finished),
+    ),
+  );
   if (!(await p.evaluate(() => !!window.axe)))
     await p.addScriptTag({ path: 'node_modules/axe-core/axe.min.js' });
   const failures = await p.evaluate(async () =>
@@ -72,6 +81,13 @@ async function check(p, title) {
   );
   assert.deepEqual(failures, [], title);
   console.log('ok', ++checks, title);
+}
+// The dock holds four shortcuts. The menu holds every screen this person may open.
+async function menu(p, key) {
+  const wide = p.locator('.shell > div > .side [data-nav=' + key + ']');
+  if (await wide.isVisible()) return wide.click();
+  await p.locator('.top .menu').click();
+  await p.locator('.drawer [data-nav=' + key + ']').click();
 }
 const submit = async (p) => p.locator('form button[type=submit]').first().click();
 async function login(p, i) {
@@ -204,7 +220,7 @@ try {
   await p.locator('[role=alert]').first().waitFor({ state: 'detached' });
   assert.equal(await p.inputValue('input[name=name]'), 'تعديل لم يُحفظ');
   await check(p, 'a dropped connection keeps unsaved edits');
-  await p.click('[data-key=staff]');
+  await menu(p, 'staff');
   await p.locator('summary').filter({ hasText: 'Staff 2' }).click();
   const edit = p.locator('.person[open]');
   await edit.locator('[value="m.offers"]').uncheck();
@@ -251,14 +267,14 @@ try {
   const more = p.getByText('عرض المزيد');
   for (const count of [30, 60, 90]) {
     await p
-      .locator('main .card b')
+      .locator('.team h3')
       .nth(count - 1)
       .waitFor();
-    assert.equal(await p.locator('main .card b').count(), count);
+    assert.equal(await p.locator('.team h3').count(), count);
     await more.click();
   }
   await more.waitFor({ state: 'hidden' });
-  const names = await p.locator('main .card b').allTextContents();
+  const names = await p.locator('.team h3').allTextContents();
   assert.equal(names.length, 104);
   assert.equal(new Set(names).size, 104);
   await check(p, 'team pagination beyond 100 with no duplicates');
@@ -266,6 +282,7 @@ try {
   tab.setDefaultTimeout(6000);
   await tab.goto(origin + '/#shop-account');
   await tab.locator('[name=name]').waitFor();
+  await p.locator('.top [aria-label="حسابي"]').click();
   await p.getByRole('button', { name: 'تسجيل الخروج' }).click();
   await tab.locator('#lp').waitFor();
   assert.equal(await tab.locator('input[name=name]').count(), 0);
@@ -279,9 +296,10 @@ try {
   await cashier.fill('#lc', sms.get(phone(1)));
   await submit(cashier);
   await cashier.locator('[data-page=redeem]').waitFor();
-  assert.equal(await cashier.locator('[data-key=staff]').count(), 0);
+  assert.equal(await cashier.locator('[data-nav=staff]').count(), 0);
   await check(cashier, 'cashier via simulated SMS');
   await cashier.locator('.top .ib').filter({ hasText: 'EN' }).click();
+  await cashier.locator('.top [aria-label="My account"]').click();
   await cashier.getByRole('button', { name: 'Sign out' }).click();
   await cashier.locator('#lp').waitFor();
   await check(cashier, 'English sign out');
@@ -299,7 +317,7 @@ try {
   await submit(cashier);
   await cashier.locator('[data-page=redeem]').waitFor();
   await check(cashier, 'recovery via simulated delivery and login with new password');
-  await cashier.click('[data-key=account]');
+  await menu(cashier, 'account');
   await cashier.fill('[name=old]', replacement);
   await cashier.fill('[name=next]', pw);
   await cashier.fill('[name=confirm]', pw);
@@ -314,7 +332,7 @@ try {
   await m.locator('.choice').filter({ hasText: 'Mall B' }).click();
   await m.locator('[data-page=home]').waitFor();
   await m.locator('.sub').filter({ hasText: 'Mall B' }).waitFor();
-  await m.click('[data-key=switch]');
+  await menu(m, 'switch');
   await m.locator('.choice').filter({ hasText: 'أيقون' }).click();
   await m.locator('.sub').filter({ hasText: 'أيقون' }).waitFor();
   await check(m, 'explicit membership switching');
@@ -324,7 +342,7 @@ try {
   await a.getByText('ربط التطبيق', { exact: true }).waitFor();
   await enroll(a);
   await a.locator('[data-portal=admin]').waitFor();
-  await a.click('[data-key=staff]');
+  await menu(a, 'staff');
   await a.locator('summary').first().waitFor();
   assert.ok(!(await a.locator('main').innerText()).includes('Staff 1'));
   await check(a, 'admin authenticator enrollment and scoped staff');
@@ -348,7 +366,6 @@ try {
   const g = await page(375);
   await g.goto(origin + '/?mall=' + mallId + '#v-home');
   await g.getByText('ابدأ الزيارة').click();
-  await g.getByText('جلستك كزائر فعّالة.').waitFor();
   await g.locator('[data-visitor-home]').waitFor();
   await check(g, 'Visitor home');
   await g.context().setOffline(true);
@@ -357,6 +374,7 @@ try {
   await g.locator('[data-offline]').waitFor({ state: 'hidden' });
   await g.locator('a[href="#v-privacy"]').tap();
   await g.locator('[data-privacy]').waitFor();
+  await g.getByText('جلستك كزائر فعّالة.').waitFor();
   await check(g, 'Offline recovery and privacy');
   await g.reload();
   await g.getByText('إنهاء الزيارة').click();
@@ -383,9 +401,9 @@ try {
   assert.equal(scans.length, 2);
   assert.ok(scans[0] && scans[0] === scans[1]);
   assert.ok(!new URL(interrupted.url()).searchParams.has('zone'));
-  await interrupted.locator('nav a[href="#v-agent"]').tap();
+  await interrupted.locator('.vn a[href="#v-agent"]').tap();
   await interrupted.locator('.ag-welcome').waitFor();
-  const draft = interrupted.locator('.agent-live input.inp');
+  const draft = interrupted.locator('.agent-compose input');
   await draft.fill('وين بيتزا؟');
   let sends = 0;
   const agentPattern = '**/v1/visitor/*/agent';
@@ -393,7 +411,7 @@ try {
     sends++;
     return r.abort('internetdisconnected');
   });
-  await interrupted.locator('.agent-live form button').tap();
+  await interrupted.locator('.agent-send').tap();
   const again = interrupted.locator('.agent-live [role=alert] button');
   await again.waitFor();
   assert.equal(await draft.inputValue(), 'وين بيتزا؟');
@@ -430,7 +448,7 @@ try {
   await live.evaluate(() => window.dispatchEvent(new Event('focus')));
   await live.getByRole('alert').waitFor({ state: 'detached' });
   await check(live, 'a dropped connection keeps the active route');
-  await a.click('[data-key=structure]');
+  await menu(a, 'structure');
   await a.getByText('إضافة فئة', { exact: true }).click();
   const category = a.locator('details[open] form');
   await category.locator('[name=ar]').fill('كتب');
@@ -458,7 +476,7 @@ try {
   await live.getByText('متابعة دون الرمز').click();
   await live.locator('.geo-here').filter({ hasText: 'الأرضي' }).waitFor();
   await check(live, 'invalid QR retains the previous location');
-  await live.locator('nav a[href="#v-map"]').tap();
+  await live.locator('.directory a[href="#v-map"]').tap();
   await live.locator('canvas[data-exploded=true]').waitFor();
   await live.locator('.geo-levels button').filter({ hasText: 'الثاني' }).tap();
   await live.locator('canvas[data-exploded=false]').waitFor();
@@ -466,7 +484,7 @@ try {
   await live.evaluate(() => document.querySelector('canvas').dispatchEvent(new Event('webglcontextlost')));
   await live.locator('.geo-stage[data-mode=plan]').waitFor();
   await check(live, 'WebGL loss automatically opens a flat plan');
-  await a.click('[data-key=pilot]');
+  await menu(a, 'pilot');
   await a.locator('.pilot .print-qr svg').waitFor();
   const viewport = a.viewportSize();
   await a.setViewportSize({ ...viewport, width: 320 });
@@ -507,7 +525,7 @@ try {
   await opened.locator('.ag-welcome').waitFor();
   await check(opened, 'P15 downloaded QR leads to assistant');
   await opened.context().close();
-  await a.click('[data-key=structure]');
+  await menu(a, 'structure');
   await a.locator('.print-qr svg').waitFor();
   await check(a, 'QR management for a mall admin');
   const slug = 'lobby-east';
@@ -620,7 +638,7 @@ try {
   await a.getByText('المول موقوف. القراءة فقط.').waitFor();
   assert.ok((await redrawn).ok());
   await owner.query('update mall set active=true where id=$1', [mallId]);
-  await a.locator('[data-key=billing]').tap();
+  await menu(a, 'billing');
   await a.locator('[name=billingStore]').waitFor({ timeout: 1500 });
   await check(a, 'a page recovers by itself when the mall comes back');
   await a.selectOption('[name=billingStore]', storeId);
@@ -671,10 +689,10 @@ try {
   assert.ok(!printed.includes('تحديث البيانات'));
   assert.equal(await merchant.locator('[data-print]').count(), 0);
   await merchant.emulateMedia({ media: 'screen' });
-  await tap(merchant, 'EN');
+  await tap(merchant, 'EN · English');
   await exact(merchant, 'Partly paid').waitFor();
   await check(merchant, '320 English receipt');
-  await tap(merchant, 'ع');
+  await tap(merchant, 'ع · العربية');
   current = a;
   await exact(a, 'عكس الدفعة').tap();
   await a.fill('.bill-slip [name=reason]', 'تصحيح الحوالة');
@@ -701,7 +719,7 @@ try {
   await exact(a, 'مدفوعة').waitFor();
   assert.equal((await owner.query('select count(*)::int as n from billing_posting')).rows[0].n, before + 1);
   await check(a, 'full cash settlement, once, although the first answer was lost');
-  await merchant.locator('[data-key=catalog]').tap();
+  await menu(merchant, 'catalog');
   await tap(merchant, 'إضافة منتج');
   await merchant.fill('[name=ar]', 'باقة ورد');
   await merchant.fill('[name=en]', 'Roses');
@@ -722,7 +740,7 @@ try {
   await visitor.goto(origin + '/?mall=' + mallId + '&zone=' + slug + '#v-catalog/' + storeId);
   await visitor.getByText('لا توجد نتائج متاحة حاليًا.').waitFor();
   await check(visitor, 'unapproved product hidden from visitor');
-  await a.locator('[data-key=catalog]').tap();
+  await menu(a, 'catalog');
   await a.locator('article').getByText('باقة ورد').waitFor();
   assert.ok(await a.getByRole('button', { name: 'رفض', exact: true }).isDisabled());
   await a.locator('article input:not([type=checkbox])').fill('راجع الاسم');
@@ -796,7 +814,7 @@ try {
   await wallet9.locator('.cp-confirm').tap();
   await wallet9.locator('[data-state=cancelled]').waitFor();
   await check(wallet9, '320 cancel releases the visitor quota');
-  await wallet9.locator('nav a[href="#v-catalog"]').tap();
+  await wallet9.locator('.vn a[href="#v-catalog"]').tap();
   await wallet9.locator('.cp-claim').tap();
   await wallet9.locator('.cp-confirm').tap();
   await wallet9.locator('.cp-code').waitFor();
@@ -961,7 +979,7 @@ try {
   await product.getByText('متوفر', { exact: true }).waitFor();
   await refocus();
   await visitor.getByText('10.00 ₪').waitFor();
-  await tap(visitor, 'EN');
+  await tap(visitor, 'EN · English');
   await visitor.getByText('Rose deal').waitFor();
   await check(visitor, 'English catalog and store link');
   // Move the database boundary close, then leave the rendered page untouched.
@@ -983,7 +1001,7 @@ try {
   await check(visitor, 'catalog links to mapped store');
 
   current = a;
-  await a.locator('[data-key=billing]').tap();
+  await menu(a, 'billing');
   await a.selectOption('[name=billingStore]', storeId);
   await tap(a, 'إيقاف مؤقت');
   await a.fill('.bill-term [name=reason]', 'مراجعة');
@@ -993,7 +1011,7 @@ try {
   await visitor.getByText(/Nothing available|لا توجد نتائج/).waitFor();
   await check(visitor, 'suspension removes paid cards');
   current = visitor;
-  await visitor.locator('a[href="#v-stores"]').tap();
+  await visitor.locator('.vn a[href="#v-stores"]').tap();
   const freeResult = visitor.waitForResponse(
     (r) => r.url().includes('/directory?') && r.url().includes('Flowers') && r.ok(),
   );
@@ -1017,7 +1035,7 @@ try {
   await check(visitor, 'resuming restores the previously approved catalog');
   current = s;
   await s.setViewportSize({ width: 375, height: 812 });
-  await s.locator('[data-key=ai]').click();
+  await menu(s, 'ai');
   await s.locator('[name=agentMall] option[value="' + mallId + '"]').waitFor({ state: 'attached' });
   await s.selectOption('[name=agentMall]', mallId);
   await s.fill('[name=allocation]', '0.25');
@@ -1026,7 +1044,7 @@ try {
   await s.getByText(/مخصص المول الشهري.*0.25/).waitFor();
   await check(s, '375 platform allocates a monthly model budget');
   current = a;
-  await a.locator('[data-key=ai]').tap();
+  await menu(a, 'ai');
   await a.check('[name=enabled]');
   await a.fill('[name=monthly]', '1');
   await a.fill('[name=daily]', '0.10');
@@ -1040,12 +1058,12 @@ try {
   await check(a, '390 admin configures opening hours, daily and session limits');
   const ai = await page(320);
   await ai.goto(origin + '/?mall=' + mallId + '&zone=' + slug + '#v-agent');
-  const field = ai.locator('.agent-live input.inp');
+  const field = ai.locator('.agent-compose input');
   await field.waitFor();
   await check(ai, '320 guest opens agent directly from QR');
   const ask6 = async (text) => {
     await field.fill(text);
-    await ai.locator('.agent-live form button').tap();
+    await ai.locator('.agent-send').tap();
   };
   await ask6('شو في عروض على لابتوب؟');
   await ai.locator('.ag-result a[href="#v-stores"]').waitFor();
@@ -1154,8 +1172,8 @@ try {
   await ai.locator('.geo-stage').waitFor();
   assert.ok(ai.url().includes(storeId));
   await check(ai, 'agent route uses a valid mapped store');
-  await ai.locator('a[href="#v-agent"]').tap();
-  await tap(ai, 'EN');
+  await ai.locator('.vn a[href="#v-agent"]').tap();
+  await tap(ai, 'EN · English');
   await ask6('Roses');
   await ai.getByText('12.50 ILS').waitFor();
   await ai.locator('.ag-current').getByText('Roses', { exact: true }).waitFor();
@@ -1179,10 +1197,10 @@ try {
   await openMemory();
   assert.equal(await panel.locator('.ag-past').count(), 0);
   await check(ai, '390 deletion survives reload, empty thread list');
-  await tap(ai, 'EN');
-  await ai.getByText('What are you looking for?', { exact: true }).waitFor();
+  await tap(ai, 'EN · English');
+  await ai.getByText('How can I help?', { exact: true }).waitFor();
   await ai.setViewportSize({ width: 320, height: 800 });
-  await a.locator('[data-key=ai]').tap();
+  await menu(a, 'ai');
   await tap(a, 'تحديث الاستهلاك');
   await a.getByText('fixture-model', { exact: true }).waitFor();
   await check(a, 'staff sees settled usage and token counts');
@@ -1202,7 +1220,7 @@ try {
   current = ai;
   ai.setDefaultTimeout(16000);
   await ai.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-agent');
-  await ai.locator('.agent-live input.inp').waitFor();
+  await ai.locator('.agent-compose input').waitFor();
   await ask6('رتبلي زيارة ورد وبيتزا بميزانية ٤٠ شيكل');
   await ai.getByText('خطة زيارة مقترحة').waitFor();
   await ai.getByText(/لم تتوفر ضمن الشروط/).waitFor();
@@ -1246,7 +1264,7 @@ try {
   await owner.query("update catalog_grant set state='active' where id=$1", [suspended8.rows[0].id]);
   await ai.evaluate(() => window.dispatchEvent(new Event('focus')));
   await ai.locator('.visit-route').waitFor();
-  await ai.locator('nav a[href="#v-stores"]').tap();
+  await ai.locator('.vn a[href="#v-stores"]').tap();
   await ai.locator('.geo-filters input').fill('بيتزا');
   await ai.locator('.geo-list article').filter({ hasText: 'بيتزا' }).locator('.journey-add').tap();
   await confirm8();
@@ -1286,12 +1304,12 @@ try {
   await ai.goto(staleMap);
   await ai.getByText(/تغيّرت المحطة/).waitFor();
   assert.equal(await ai.locator('.visit-arrive').count(), 0);
-  await ai.locator('.visit-link').tap();
+  await ai.locator('.visit-arrival a[href="#v-visit"]').tap();
   await ai.setViewportSize({ width: 390, height: 844 });
   await ai.locator('.visit-route').tap();
   await ai.locator('canvas[data-route]').waitFor();
   await check(ai, '390 route from explicit arrival to the second stop, stale route cannot re-arrive');
-  await ai.locator('.visit-link').tap();
+  await ai.locator('.visit-arrival a[href="#v-visit"]').tap();
   await tap(ai, 'تخطّي');
   await ai.getByText('تم التخطي', { exact: true }).waitFor();
   await ai.locator('header button').tap();
@@ -1302,8 +1320,8 @@ try {
   await ai.reload();
   await ai.getByText('شو حاب تزور اليوم؟').waitFor();
   await check(ai, '390 finish survives reload');
-  await ai.locator('nav a[href="#v-catalog"]').tap();
-  await ai.locator('.cat-panel .journey-add').first().tap();
+  await ai.locator('.vn a[href="#v-catalog"]').tap();
+  await ai.locator('.offer-card .journey-add').first().tap();
   await ai.locator('.visit-confirm').waitFor();
   await tap(ai, 'إلغاء');
   await ai.getByText('شو حاب تزور اليوم؟').waitFor();
@@ -1331,13 +1349,13 @@ try {
   );
   current = s;
   await s.setViewportSize({ width: 375, height: 812 });
-  await s.locator('[data-key=campaigns]').tap();
+  await menu(s, 'campaigns');
   await s.selectOption('[name=campaignMall]', mallId);
   await tap(s, 'السماح بالتمويل');
   await exact(s, 'تعطيل التمويل').waitFor();
   await check(s, 'P10 375 platform allows sponsorship only for selected mall');
   current = merchant;
-  await merchant.locator('[data-key=campaigns]').tap();
+  await menu(merchant, 'campaigns');
   await tap(merchant, 'طلب حملة');
   await merchant.selectOption('[name=promotionOffer]', promoItem.id);
   await merchant.fill('.promotions [name=note]', 'تجربة الحملة');
@@ -1351,7 +1369,7 @@ try {
   await exact(merchant, 'بانتظار الموافقة').waitFor();
   await check(merchant, 'P10 320 merchant sees pending request');
   current = a;
-  await a.locator('[data-key=campaigns]').tap();
+  await menu(a, 'campaigns');
   await tap(a, 'الموافقة');
   await exact(a, 'خانة المول متوقفة').waitFor();
   await tap(a, 'تشغيل الخانة');
@@ -1362,13 +1380,13 @@ try {
   const guest10 = await page(320);
   current = guest10;
   await guest10.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-agent');
-  await guest10.locator('.agent-live input.inp').fill('عروض زعفران');
-  await guest10.locator('.agent-live form button').tap();
+  await guest10.locator('.agent-compose input').fill('عروض زعفران');
+  await guest10.locator('.agent-send').tap();
   const sponsored = guest10.locator('.ag-result .ag-sponsored');
   await sponsored.waitFor();
   assert.equal(await sponsored.count(), 1);
   await check(guest10, 'P10 320 exactly one Arabic sponsored badge');
-  await tap(guest10, 'EN');
+  await tap(guest10, 'EN · English');
   await exact(guest10, 'Sponsored').waitFor();
   await check(guest10, 'P10 English disclosure and layout');
   current = a;
@@ -1418,7 +1436,7 @@ try {
     "update catalog_grant set features=array_remove(features,'analytics') where store_id=$1",
     [storeId],
   );
-  await merchant.locator('[data-key=reports]').tap();
+  await menu(merchant, 'reports');
   await exact(merchant, 'التقارير تحتاج اشتراكًا فعّالًا يشمل التحليلات.').waitFor();
   await check(merchant, 'P12 320 subscription required');
   await owner.query(
@@ -1443,7 +1461,7 @@ try {
   assert.ok((await metric12(merchant, 'ظهور في التوصيات')) > 0);
   assert.ok((await metric12(merchant, 'كوبونات مصروفة')) > 0);
   await check(merchant, 'P12 320 scoped demand');
-  await tap(merchant, 'EN');
+  await tap(merchant, 'EN · English');
   await exact(merchant, 'Demand and visibility').waitFor();
   await tap(merchant, 'Date range');
   await merchant.fill('.rp [name=from]', '2020-01-08');
@@ -1454,9 +1472,9 @@ try {
   await tap(merchant, 'Apply dates');
   await merchant.locator('[data-report-period]').filter({ hasText: '2020-01-01' }).waitFor();
   await check(merchant, 'P12 320 English custom dates and empty period');
-  await tap(merchant, 'ع');
+  await tap(merchant, 'ع · العربية');
   current = a;
-  await a.locator('[data-key=reports]').tap();
+  await menu(a, 'reports');
   await exact(a, 'الطلب والظهور').waitFor();
   await tap(a, '30 يومًا');
   await exact(a, 'الطلب حسب الفئة').waitFor();
@@ -1498,20 +1516,20 @@ try {
   assert.equal(await a.locator('.rp-cost strong').innerText(), bill12);
   await check(a, 'P12 390 tokens and daily totals');
   current = s;
-  await s.locator('[data-key=usage]').tap();
+  await menu(s, 'usage');
   await s.selectOption('[name=reportMall]', other);
   await exact(s, 'لا توجد أسئلة في هذه الفترة.').waitFor();
   assert.equal(await s.locator('.rp-cost strong').innerText(), '$0');
   await s.selectOption('[name=reportMall]', mallId);
   await s.locator('.rp-cost').waitFor();
-  await tap(s, 'EN');
+  await tap(s, 'EN · English');
   await exact(s, 'Token breakdown').waitFor();
   assert.equal(await metric12(s, 'Unique visitors'), visitors12);
   assert.equal(await s.locator('.rp-cost strong').innerText(), bill12);
   await s.locator('.rp summary').filter({ hasText: 'fixture-model' }).first().tap();
   await exact(s, 'Per 1M input').waitFor();
   await check(s, 'P12 375 English platform, no cross-mall results');
-  await tap(s, 'ع');
+  await tap(s, 'ع · العربية');
   // End P12
   // P11: four separate browser contexts. Only the summary typed by the mall is escalated.
   const submitCase = async (p, title, body) => {
@@ -1527,13 +1545,13 @@ try {
     await exact(p, text).waitFor();
   };
   current = merchant;
-  await merchant.locator('[data-key=support]').tap();
+  await menu(merchant, 'support');
   await tap(merchant, 'طلب جديد');
   await check(merchant, 'P11 320 new support ticket and subscription choices');
   await submitCase(merchant, 'دعم نقطة البيع', 'نص خاص بموظف المحل');
   await check(merchant, 'P11 320 merchant thread');
   current = a;
-  await a.locator('[data-key=inbox]').tap();
+  await menu(a, 'inbox');
   const newCase = a.locator('.ops article').filter({ hasText: 'طلب دعم جديد' }).first();
   await newCase.getByText('فتح', { exact: true }).tap();
   await exact(a, 'نص خاص بموظف المحل').waitFor();
@@ -1552,7 +1570,7 @@ try {
   await check(a, 'P11 390 scoped inbox link, separate escalation');
   await submitCase(a, 'مراجعة نظام التشغيل', 'رسالة مخصصة للمنصة');
   current = s;
-  await s.locator('[data-key=support]').tap();
+  await menu(s, 'support');
   await exact(s, 'مراجعة نظام التشغيل').tap();
   await exact(s, 'رسالة مخصصة للمنصة').waitFor();
   assert.equal(await s.getByText('نص خاص بموظف المحل').count(), 0);
@@ -1565,7 +1583,7 @@ try {
   await exact(a, 'دعم نقطة البيع').tap();
   await answerTicket(a, 'استأنف تشغيل الجهاز');
   current = merchant;
-  await merchant.locator('[data-key=inbox]').tap();
+  await menu(merchant, 'inbox');
   const closed = merchant.locator('.ops article').filter({ hasText: 'إغلاق التذكرة' }).first();
   await closed.getByText('تحديد كمقروء', { exact: true }).tap();
   await closed.getByText('تحديد كمقروء', { exact: true }).waitFor({ state: 'detached' });
@@ -1575,10 +1593,10 @@ try {
   await merchant.reload();
   await exact(merchant, 'استأنف تشغيل الجهاز').waitFor();
   assert.equal(await merchant.locator('.ops textarea').count(), 0);
-  await tap(merchant, 'EN');
+  await tap(merchant, 'EN · English');
   await exact(merchant, 'Closed').waitFor();
   await check(merchant, 'P11 320 English closed support deep link survives reload');
-  await tap(merchant, 'ع');
+  await tap(merchant, 'ع · العربية');
   const visitor11 = await page(320);
   current = visitor11;
   await visitor11.goto(origin + '/?mall=' + mallId + '&zone=floor-0-gate-a#v-agent');
@@ -1605,10 +1623,10 @@ try {
   await visitor11.waitForTimeout(400);
   await check(visitor11, 'P11 320 the visitor adds to an open complaint');
   current = a;
-  await a.locator('[data-key=support]').tap();
+  await menu(a, 'support');
   await exact(a, 'صيانة المصعد').tap();
   await answerTicket(a, 'تم إبلاغ فريق الصيانة');
-  await a.locator('[data-key=audit]').tap();
+  await menu(a, 'audit');
   await a.selectOption('.ops select', 'support.');
   await a.locator('.ops code').filter({ hasText: 'support.close' }).first().waitFor();
   assert.ok(!(await a.locator('.ops').innerText()).includes('صيانة المصعد'));
@@ -1629,7 +1647,7 @@ try {
     storeId,
   ]);
   await visitor.waitForTimeout(5200);
-  await visitor.locator('a[href="#v-stores"]').tap();
+  await visitor.locator('.vn a[href="#v-stores"]').tap();
   await visitor.locator('.geo-filters input').fill('Flowers');
   const promo = freeListing.locator('a[href^="#v-catalog"]');
   await promo.waitFor();
@@ -1638,7 +1656,7 @@ try {
   assert.equal(await promo.count(), 0);
   await check(visitor, 'subscription expiry removes directory promotion without a reload');
   await s.setViewportSize({ width: 375, height: 812 });
-  await s.locator('[data-key=billing]').click();
+  await menu(s, 'billing');
   await s.selectOption('[name=billingStore]', mallId);
   await s.fill('[name=annual]', '1500');
   await s.check('[name=trial]');
@@ -1654,7 +1672,7 @@ try {
   const enter16 = async (screen) => {
     current = screen;
     await screen.setViewportSize({ width: 320, height: 800 });
-    await screen.locator('[data-key=manage]').click();
+    await menu(screen, 'manage');
     await screen.locator('.mg-grid').waitFor();
   };
   const create16 = async (screen, name, number) => {
@@ -1731,7 +1749,7 @@ try {
     1,
   );
   await check(a, 'P16.2 320 mall administrator registers store and owner');
-  await a.locator('[data-key=structure]').click();
+  await menu(a, 'structure');
   const form16 = a.locator('[data-place]');
   await form16.locator('select[name=type]').selectOption('facility');
   await form16.locator('[name=ar]').fill('مكتب المعلومات');

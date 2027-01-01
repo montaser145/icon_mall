@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { api, errorText, type Active } from './api';
-import { n, t, getLang } from '../i18n';
+import { n, t, when } from '../i18n';
 import type { Label } from './directoryTypes';
 import { Qr } from '../ui/Qr';
 import './pilot.css';
@@ -114,7 +114,7 @@ export default function Pilot({ s }: { s: Active }) {
   }
   return (
     <div className="pilot col">
-      <section className="pilot-head col">
+      <section className="pilot-head panel on-wine col">
         <div className="row between">
           <b>{t('تجربة المول', 'Mall pilot')}</b>
           {refresh}
@@ -132,7 +132,7 @@ export default function Pilot({ s }: { s: Active }) {
           )}
         </p>
         <small>
-          {t('وقت الفحص', 'Checked')} · {new Date(report.checked).toLocaleString(getLang())}
+          {t('وقت الفحص', 'Checked')} · {when(Date.parse(report.checked))}
         </small>
       </section>
       <section className="card col">

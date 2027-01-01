@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api, ApiFault, errorText, type Identity, type Guest, uuid } from './api';
 import { getLang, setLangValue, t } from '../i18n';
 import { Logo } from '../ui/art';
+import { TourCover } from '../ui/TourCover';
 import { home } from './portal';
 import '../styles.css';
 import '../staff.css';
@@ -155,50 +156,66 @@ function GuestEntry({ toggle, page }: { toggle: () => void; page: string }) {
       </Suspense>
     );
   return (
-    <main className="entry card col">
-      <div className="row between">
-        <Logo />
-        <button className="ib" onClick={toggle}>
-          {getLang() === 'ar' ? 'EN' : 'ع'}
-        </button>
-      </div>
-      <h1>{t('زيارة المول', 'Mall visit')}</h1>
-      <small>
-        {t(
-          'يستخدم الموقع ملف تعريف لربط الزيارة والمفضلة والكوبونات بهذا المتصفح. يمكنك إدارة بياناتك من الرئيسية.',
-          'A cookie links visits, favorites and coupons to this browser. Manage data from Home.',
-        )}
-      </small>
-      {error && <p role="alert">{error}</p>}
-      {!busy && retryable && (
-        <button type="button" className="btn main" data-retry-entry onClick={() => retry((i) => i + 1)}>
-          {t('إعادة المحاولة', 'Retry')}
-        </button>
-      )}
-      {!valid ? (
-        <p>{t('افتح رابط المول لبدء الزيارة.', 'Open a valid mall link to begin.')}</p>
-      ) : busy ? (
-        <p role="status">{t('جارٍ التحقق من الموقع…', 'Checking location…')}</p>
-      ) : zone !== null && error ? (
-        <a className="btn" href={'?mall=' + mall + '#v-stores'}>
-          {t('متابعة دون الرمز', 'Continue without the code')}
-        </a>
-      ) : (
-        <>
-          <p>
-            {ended
-              ? t('انتهت زيارتك.', 'Your visit has ended.')
-              : t('يمكنك بدء الزيارة دون إنشاء حساب.', 'Start your visit without an account.')}
-          </p>
-          <button className="btn main" onClick={act}>
-            {t('ابدأ الزيارة', 'Start visit')}
+    <div className="v live">
+      <header className="vt">
+        <span className="brand">
+          <Logo />
+          <span className="ltr">ICON AI</span>
+        </span>
+        <span className="end">
+          <button
+            className="ib"
+            aria-label={getLang() === 'ar' ? 'EN · English' : 'ع · العربية'}
+            onClick={toggle}
+          >
+            {getLang() === 'ar' ? 'EN' : 'ع'}
           </button>
-        </>
-      )}
-      <a className="btn" href="#login">
-        {t('دخول الموظفين', 'Staff login')}
-      </a>
-    </main>
+        </span>
+      </header>
+      <main id="main" tabIndex={-1} className="vw entry-hero">
+        <h1>{t('أهلًا فيك بالمول', 'Welcome to the mall')}</h1>
+        <div className="m">
+          <TourCover />
+        </div>
+        <div className="col entry-start">
+          {error && <p role="alert">{error}</p>}
+          {!busy && retryable && (
+            <button type="button" className="btn main" data-retry-entry onClick={() => retry((i) => i + 1)}>
+              {t('إعادة المحاولة', 'Retry')}
+            </button>
+          )}
+          {!valid ? (
+            <p>{t('افتح رابط المول لبدء الزيارة.', 'Open a valid mall link to begin.')}</p>
+          ) : busy ? (
+            <p role="status">{t('جارٍ التحقق من الموقع…', 'Checking location…')}</p>
+          ) : zone !== null && error ? (
+            <a className="btn" href={'?mall=' + mall + '#v-stores'}>
+              {t('متابعة دون الرمز', 'Continue without the code')}
+            </a>
+          ) : (
+            <>
+              <p>
+                {ended
+                  ? t('انتهت زيارتك.', 'Your visit has ended.')
+                  : t('يمكنك بدء الزيارة دون إنشاء حساب.', 'Start your visit without an account.')}
+              </p>
+              <button className="btn main" onClick={act}>
+                {t('ابدأ الزيارة', 'Start visit')}
+              </button>
+            </>
+          )}
+          <small>
+            {t(
+              'يستخدم الموقع ملف تعريف لربط الزيارة والمفضلة والكوبونات بهذا المتصفح. يمكنك إدارة بياناتك من الإعدادات.',
+              'A cookie links visits, favorites and coupons to this browser. Manage data from Settings.',
+            )}
+          </small>
+          <a className="btn text v-start" href="#login">
+            {t('دخول الموظفين', 'Staff login')}
+          </a>
+        </div>
+      </main>
+    </div>
   );
 }
 function App() {
@@ -401,7 +418,7 @@ class ScreenBoundary extends Component<{ children: ReactNode }> {
             'Could not display this screen. Check your connection and try again.',
           )}
         </p>
-        <button type="button" className="geo-chip" data-retry-module onClick={() => location.reload()}>
+        <button type="button" className="btn" data-retry-module onClick={() => location.reload()}>
           {t('إعادة المحاولة', 'Retry')}
         </button>
       </main>

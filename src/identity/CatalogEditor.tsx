@@ -112,7 +112,7 @@ export default function CatalogEditor({
     }
   }
   return (
-    <form className="cat-panel" onSubmit={submit}>
+    <form className="cat-panel cat-edit" onSubmit={submit}>
       <h2>{caption(kind)}</h2>
       <div className="cat-fields">
         <label>

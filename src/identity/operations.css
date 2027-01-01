@@ -1,70 +1,51 @@
 .ops {
-  max-width: 740px;
-  margin-inline: auto;
   width: 100%;
+}
+.live .ops {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 10px clamp(16px, 4vw, 48px) 44px;
+}
+.live .ops h1 {
+  font-size: clamp(2.1rem, 9vw, 3.5rem);
+}
+.live .ops .cat-panel {
+  background: var(--paper);
+  border: 0;
+  border-radius: 0;
+}
+.ops .ops-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 12px;
+  align-items: start;
 }
 .ops article p {
   white-space: pre-wrap;
 }
-.ops .ops-ticket,
-.ops a.btn {
+.ops .ops-ticket {
   color: var(--wine);
   text-decoration: none;
 }
-.ops .ops-ticket:focus-visible,
-.ops .ops-ticket:hover {
-  border-color: var(--wine);
-}
-.ops .btn[aria-current] {
-  background: var(--yellow);
+.ops .ops-ticket:is(:focus-visible, :hover) {
+  background: var(--tone);
 }
 .ops .ops-answer {
   border-inline-start: 4px solid var(--yellow);
   padding: 10px 14px;
-  border-radius: 10px;
+  background: var(--paper);
+}
+.live .ops .ops-answer {
   background: #fff;
 }
 .ops small {
   font-size: 14px;
-  color: #694353;
+  color: var(--soft);
 }
 .ops code {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.ops .cat-actions {
-  min-width: 0;
-}
-.ops .cat-panel h2 {
-  font-size: 20px;
-}
-.ops .cat-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr));
-}
-.ops .cat-panel textarea {
-  resize: vertical;
-}
-
-.geo .ops a.btn {
-  background: #fae4e8;
-  color: var(--wine);
-}
-.geo .ops a.btn[aria-current] {
-  background: var(--yellow);
-}
-.ops .cat-actions .btn {
-  min-height: 44px;
-}
 .ops .ops-ticket strong {
-  font-size: 18px;
-}
-.ops .ops-ticket small,
-.ops article small {
-  line-height: 1.6;
-}
-/* A tap leaves the button hovered. The darker red is too close to its text. */
-.geo .ops .btn.main:hover:not(:disabled):not(.off) {
-  background: var(--red);
-  border-color: var(--red);
+  font: 800 1.3rem/1.2 var(--disp);
 }

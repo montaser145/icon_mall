@@ -147,8 +147,8 @@ function Period({ term: i, data, send, edit }: { term: Term; data: BillingData; 
   return (
     <article className="cat-panel bill-term">
       <div className="cat-actions">
-        <b>{i.name ? n(i.name) : t('صلاحيات سابقة', 'Prior access')}</b>
-        <span className="cat-tag">
+        <h3>{i.name ? n(i.name) : t('صلاحيات سابقة', 'Prior access')}</h3>
+        <span className={'badge ' + (stopped || ended || paused ? 'bad' : i.effective ? 'good' : 'warn')}>
           {stopped
             ? t('ملغى', 'Cancelled')
             : ended

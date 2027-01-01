@@ -284,7 +284,7 @@ function UsagePanel({ u, limits, tz }: { u: Usage; limits: Limits; tz: string })
           </details>
         ))}
       </section>
-      <section className="cat-panel">
+      <section className="panel on-wine col">
         <h2>{t('الأسئلة يوميًا', 'Daily questions')}</h2>
         {u.questions === 0 && <p>{t('لا توجد أسئلة في هذه الفترة.', 'No questions in this period.')}</p>}
         <div className="rp-chart" dir="ltr" aria-hidden="true">
@@ -428,13 +428,13 @@ function Panel({ mall, s, sync }: { mall: string; s: Active; sync: () => void })
   return (
     <>
       <div className="rp-row">
-        <h1>
+        <h2>
           {platform
             ? t('استهلاك المساعد', 'Assistant usage')
             : s.storeId
               ? t('أداء محلي', 'Store analytics')
               : t('تقارير المول', 'Mall reports')}
-        </h1>
+        </h2>
         <button
           className="btn"
           onClick={() => {

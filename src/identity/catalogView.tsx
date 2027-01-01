@@ -1,5 +1,7 @@
 import { t, n, getLang } from '../i18n';
 import type { Label, Named } from './directoryTypes';
+import { Badge, Rows } from './parts';
+import { Picture } from './picture';
 import './catalog.css';
 
 export type Kind = 'product' | 'offer' | 'profile';
@@ -41,7 +43,7 @@ export type Item = {
   pub: string;
   state: string;
   storeName: string;
-  history: { at: number; reason?: string; action: string; revision: number }[];
+  history: { at: number; reason?: string; action: string; revision: number }[] | null;
 };
 export type Snapshot = {
   profile: { id: string; state: string } | null;
@@ -86,7 +88,7 @@ export const caption = (key: string) =>
     }) as Record<string, string>
   )[key] ?? key;
 export const stamp = (at: number, timezone: string) =>
-  new Intl.DateTimeFormat(getLang() === 'ar' ? 'ar-PS' : 'en-GB', {
+  new Intl.DateTimeFormat(getLang() === 'ar' ? 'ar-u-nu-latn-ca-gregory' : 'en-GB', {
     timeZone: timezone,
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -104,61 +106,73 @@ export function Details({
   productName?: Label;
   categories?: Named[];
 }) {
+  const category = categories?.find((c) => c.id === d.catId);
   return (
     <div className="cat-info">
-      {d.image && <img loading="lazy" alt="" src={d.image} />}
-      <strong dir="auto">{n(d.name)}</strong>
-      {staff && d.name.ar !== d.name.en && (
-        <small dir="auto">{getLang() === 'ar' ? d.name.en : d.name.ar}</small>
-      )}
-      {staff && productName && (
-        <small>
-          {t('المنتج المرتبط', 'Linked product')} · {n(productName)}
-        </small>
-      )}
-      {d.catId &&
-        categories?.filter((c) => c.id === d.catId).map((c) => <small key={c.id}>{n(c.name)}</small>)}
-      {d.type && <span>{d.type === 'percent' ? d.value + '%' : caption(d.type)}</span>}
-      {d.priceMinor != null && (
-        <div className="cat-price" dir="ltr">
-          {d.beforeMinor && d.type !== 'bogo' && <del>{money(d.beforeMinor)} ₪</del>}{' '}
-          <b>{money(d.priceMinor)} ₪</b>
+      <div className="cat-name">
+        <span className="cat-pic">
+          <Picture image={d.image} names={[d.name, productName]} w={80} />
+        </span>
+        <div>
+          <strong>{n(d.name)}</strong>
+          {staff && d.name.ar !== d.name.en && (
+            <small dir="auto">{getLang() === 'ar' ? d.name.en : d.name.ar}</small>
+          )}
         </div>
-      )}
+      </div>
+      {d.desc && <p dir="auto">{d.desc}</p>}
+      <Rows
+        rows={[
+          [
+            t('السعر', 'Price'),
+            d.priceMinor != null && (
+              <span className="cat-price">
+                {!!d.beforeMinor && d.type !== 'bogo' && <del dir="ltr">{money(d.beforeMinor)} ₪</del>}
+                <b dir="ltr">{money(d.priceMinor)} ₪</b>
+              </span>
+            ),
+          ],
+          [
+            t('نوع العرض', 'Offer type'),
+            d.type && <Badge tone="warn">{d.type === 'percent' ? d.value + '%' : caption(d.type)}</Badge>,
+          ],
+          [t('المنتج المرتبط', 'Linked product'), staff && productName && n(productName)],
+          [t('الفئة', 'Category'), category && n(category.name)],
+          [t('يكفي لأشخاص بعدد', 'Serves'), d.serves],
+          [t('من', 'From'), staff && d.start && stamp(d.start, zone)],
+          [t('حتى', 'Until'), d.end && stamp(d.end, zone)],
+          [t('الكمية', 'Quantity'), d.qty],
+          [t('لكل زائر', 'Per visitor'), d.qty && d.perVisitor],
+          [
+            t('الهاتف', 'Phone'),
+            d.phone && (
+              <a href={'tel:' + d.phone} dir="ltr">
+                {d.phone}
+              </a>
+            ),
+          ],
+          [
+            t('لون الواجهة', 'Front colour'),
+            staff && d.color && (
+              <span
+                style={{ display: 'inline-block', width: 34, height: 20, background: d.color }}
+                role="img"
+                aria-label={d.color}
+              />
+            ),
+          ],
+          [t('كلمات البحث', 'Keywords'), staff && d.keywords?.join(' · ')],
+        ]}
+      />
+      {d.terms && <p dir="auto">{d.terms}</p>}
       {staff && d.type && d.type !== 'bogo' && !d.productId && (
         <small>
-          {t('السعر الأصلي أدخله المحل وغير مرتبط بمنتج معتمد.', 'The regular price was typed by the store, not taken from an approved product.')}
+          {t(
+            'السعر الأصلي أدخله المحل وغير مرتبط بمنتج معتمد.',
+            'The regular price was typed by the store, not taken from an approved product.',
+          )}
         </small>
       )}
-      {d.desc && <p dir="auto">{d.desc}</p>}
-      {d.phone && (
-        <a href={'tel:' + d.phone} dir="ltr">
-          {d.phone}
-        </a>
-      )}
-      {d.serves && (
-        <span>
-          {t('يكفي لأشخاص بعدد', 'Serves')} {d.serves}
-        </span>
-      )}
-      {d.terms && <p dir="auto">{d.terms}</p>}
-      {d.start && staff && (
-        <small>
-          {t('من', 'From')} {stamp(d.start, zone)}
-        </small>
-      )}
-      {d.end && (
-        <small>
-          {t('حتى', 'Until')} {stamp(d.end, zone)}
-        </small>
-      )}
-      {d.qty && (
-        <small>
-          {t('الكمية', 'Quantity')} {d.qty} · {t('لكل زائر', 'Per visitor')} {d.perVisitor}
-        </small>
-      )}
-      {staff && d.keywords?.length ? <small>{d.keywords.join(' · ')}</small> : null}
-      {staff && d.color && <small>{d.color}</small>}
     </div>
   );
 }

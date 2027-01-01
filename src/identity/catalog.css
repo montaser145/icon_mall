@@ -1,5 +1,5 @@
+/* Staff cards, fields and tabs. They follow staff.css, so every portal shares one look. */
 .catalog,
-.cat-panel,
 .cat-info,
 .catalog label {
   display: flex;
@@ -9,16 +9,24 @@
   overflow-wrap: anywhere;
 }
 .catalog {
-  gap: 16px;
-  padding-block: 4px 20px;
-  color: var(--wine);
+  gap: var(--gutter, 18px);
 }
-.catalog .cat-panel {
-  padding: 16px;
-  border-radius: 20px;
-  background: #fffaf4;
-  border: 1px solid #4b0d2226;
-  box-shadow: 0 4px 18px #4b0d2209;
+.catalog h2 {
+  font-size: 1.5rem;
+}
+.cat-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: clamp(14px, 1.6vw, 22px);
+  background: #fff;
+  border: 1px solid var(--rule, #e6d7da);
+  border-radius: 12px;
+}
+.cat-panel .cat-panel {
+  background: var(--paper);
 }
 .cat-fields,
 .cat-grid {
@@ -35,96 +43,107 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.catalog .cat-check input {
-  height: 20px;
-  width: 20px;
-  accent-color: var(--wine);
-}
 .catalog label {
-  gap: 6px;
-  font-weight: 600;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 500;
 }
-.catalog input:not([type='checkbox']),
-.catalog select,
-.catalog textarea {
-  font: inherit;
-  font-size: 16px;
-  min-width: 0;
-  width: 100%;
-  color: var(--wine);
-  background: white;
-  border: 1px solid #967c83;
-  border-radius: 12px;
-  padding: 9px;
-  min-height: 46px;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-.catalog .cat-actions input[type='search'] {
-  flex: 1 1 145px;
+.catalog label.cat-check {
+  flex-wrap: nowrap;
+  gap: 12px;
+  min-height: 44px;
+  font-size: 1rem;
+  cursor: pointer;
 }
 .catalog .btn,
 .catalog summary {
-  min-height: 44px;
+  min-height: 46px;
   max-width: 100%;
-  white-space: normal;
   cursor: pointer;
 }
 .catalog summary {
-  padding-block: 9px;
-  border-top: 1px solid #4b0d2226;
-}
-.catalog .btn[aria-pressed='true'],
-.cat-tag {
-  background: var(--yellow);
-  color: var(--wine);
-}
-.cat-tag {
-  padding: 4px 12px;
-  border-radius: 16px;
+  padding-block: 11px;
   font-weight: 700;
 }
+.cat-panel > details:not(:first-child) {
+  border-top: 1px solid var(--rule, #e6d7da);
+}
+.cat-tag {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 4px;
+  background: var(--yellow);
+  color: var(--wine);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+/* One item: picture beside its name, then label and value rows as in the preview. */
 .cat-info {
   gap: 6px;
 }
-.cat-info strong {
-  font-size: 21px;
+.cat-info .cat-name {
+  display: flex;
+  gap: 12px;
+  align-items: center;
 }
-.catalog img {
-  border-radius: 14px;
-  max-width: 100%;
+.cat-info .cat-pic {
+  flex: none;
+  width: 92px;
+  height: 72px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 7px;
+  background: var(--pink);
+}
+.cat-info .cat-pic img {
   width: 100%;
-  height: 160px;
-  object-fit: contain;
-  background: #f8ede4;
+  height: 100%;
+  object-fit: cover;
+}
+.cat-info strong {
+  display: block;
+  font: 800 1.3rem/1.2 var(--disp);
 }
 .cat-price {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 10px;
-  align-self: flex-start;
+  gap: 8px;
 }
 .cat-price b {
-  color: #11614e;
-  font-size: 23px;
+  font: 800 1.35rem/1.2 var(--disp);
 }
-.catalog .btn:disabled {
-  opacity: 0.6;
-  cursor: default;
+.cat-price del {
+  color: var(--soft);
+  font-size: 14px;
 }
-@media (max-width: 400px) {
-  .geo nav a {
-    font-size: 14px;
-    gap: 3px;
-  }
-  .geo nav a svg {
-    display: none;
-  }
-  .catalog .btn {
-    padding-inline: 12px;
-  }
-  .cat-panel {
-    padding: 12px;
-  }
+.kv-rows {
+  display: grid;
+  gap: 0;
+}
+.kv-rows > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  padding-block: 5px;
+}
+.kv-rows dt {
+  color: var(--soft);
+  font-size: 14px;
+  flex: none;
+}
+.kv-rows dd {
+  text-align: end;
+  font-weight: 500;
+}
+.cat-edit img {
+  border-radius: 10px;
+  max-width: 100%;
+  width: 100%;
+  height: 180px;
+  object-fit: contain;
+  background: #f8ede4;
 }

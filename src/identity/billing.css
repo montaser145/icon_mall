@@ -1,15 +1,8 @@
-.billing .bill-form,
-.bill-slip {
+.billing .bill-form {
   display: grid;
-  gap: 12px;
+  gap: 14px;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-}
-.billing summary {
-  font-weight: 700;
-  color: var(--wine);
-  padding: 10px 0;
-  cursor: pointer;
 }
 .billing .bill-pick {
   align-items: end;
@@ -22,38 +15,31 @@
   display: flex;
   gap: 10px;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
   flex-wrap: wrap;
 }
+.bill-line > :first-child {
+  color: var(--soft);
+}
 .billing .bill-line bdi {
-  color: #11614e;
   font-weight: 700;
 }
-.bill-note,
+.bill-note {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--mint);
+}
 .bill-slip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
   padding: 14px;
-  border-radius: 14px;
-  background: #e4f4ed;
-  color: #123f32;
-}
-.bill-slip {
-  background: white;
-  border: 1px dashed #946276;
-  color: var(--wine);
-}
-.billing .cat-tag {
-  font-size: 14px;
-}
-.billing .cat-check {
-  min-height: 44px;
+  border-radius: 8px;
+  background: var(--paper);
+  border: 1px dashed var(--line);
 }
 .billing .cat-panel summary {
   border: 0;
-}
-.shell .staff-dock:has([data-key='billing']) button {
-  min-width: 0;
-  padding-inline: 1px;
-  font-size: clamp(11px, 3.3vw, 14px);
 }
 @media print {
   body:has([data-print]) :is(.no-print, .staff-dock, .side, .top, .head) {

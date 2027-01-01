@@ -78,8 +78,7 @@ function topic(query: string, tool: string) {
 }
 function describe(f: Filters, currency: string) {
   return [
-    !!f.minMinor &&
-      t('من ', 'From ') + '\u2066' + (f.minMinor / 100).toFixed(2) + ' ' + currency + '\u2069',
+    !!f.minMinor && t('من ', 'From ') + '\u2066' + (f.minMinor / 100).toFixed(2) + ' ' + currency + '\u2069',
     f.maxMinor !== null &&
       t('حتى ', 'Up to ') + '\u2066' + (f.maxMinor / 100).toFixed(2) + ' ' + currency + '\u2069',
     f.people !== null && t('عدد الأشخاص ', 'Party of ') + f.people,
@@ -259,7 +258,10 @@ export function MemoryPanel({
               <div key={x.id} className="ag-past">
                 <b dir="auto">{topic(x.topic, x.tool)}</b>{' '}
                 <small>
-                  {new Date(x.at).toLocaleString(getLang(), { dateStyle: 'short', timeStyle: 'short' })}
+                  {new Date(x.at).toLocaleString(getLang() === 'ar' ? 'ar-u-nu-latn-ca-gregory' : 'en-GB', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })}
                 </small>
                 <div className="ag-chips">
                   {x.id !== active?.id && (

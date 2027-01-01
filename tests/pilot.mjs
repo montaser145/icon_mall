@@ -38,6 +38,13 @@ function start(program, args, env) {
   processes.push(proc);
   return proc;
 }
+// The dock holds four shortcuts. The menu holds every screen this person may open.
+async function menu(p, key) {
+  const wide = p.locator('.shell > div > .side [data-nav=' + key + ']');
+  if (await wide.isVisible()) return wide.click();
+  await p.locator('.top .menu').click();
+  await p.locator('.drawer [data-nav=' + key + ']').click();
+}
 try {
   const credentials = new Map();
   for (const r of [mgr, role]) {
@@ -222,13 +229,13 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   const activity = p.waitForResponse(
     (r) => r.url().endsWith('/session') && r.request().postData()?.includes('activity'),
   );
-  await p.locator('.agent-live input.inp').fill('عروض بيتزا');
-  await p.locator('.agent-live form button').tap();
+  await p.locator('.agent-compose input').fill('عروض بيتزا');
+  await p.locator('.agent-send').tap();
   await p.locator('.ag-result').waitFor();
   assert.match(await p.locator('.ag-result').innerText(), /6\.00 ILS/);
   const follow = async (q) => {
-    await p.locator('.agent-live input.inp').fill(q);
-    await p.locator('.agent-live form button').tap();
+    await p.locator('.agent-compose input').fill(q);
+    await p.locator('.agent-send').tap();
     await p.locator('.ag-question').filter({ hasText: q }).waitFor();
     await p.locator('.ag-result').waitFor();
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
@@ -270,8 +277,8 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await p.locator('[data-include]').tap();
   await p.locator('[data-include]').waitFor({ state: 'detached' });
   await matches16.nth(2).waitFor();
-  await p.locator('.agent-live input.inp').fill('احنا اتنين');
-  await p.locator('.agent-live form button').tap();
+  await p.locator('.agent-compose input').fill('احنا اتنين');
+  await p.locator('.agent-send').tap();
   await p.locator('.ag-result').getByText('12.00 ILS', { exact: true }).first().waitFor();
   await p.locator('.cp-claim').first().tap();
   await p.locator('.cp-details').getByText('12.00 ILS', { exact: true }).waitFor();
@@ -323,23 +330,23 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await p.reload();
   await p.locator('[data-state=used]').waitFor();
   assert.equal(await p.locator('.cp-qr').count(), 0);
-  await p.locator('nav a[href="#v-stores"]').tap();
+  await p.locator('.vn a[href="#v-stores"]').tap();
   await p.locator('[data-favorite]').first().tap();
   await p.locator('[data-favorite][aria-pressed=true]').waitFor();
-  await p.locator('nav a[href="#v-home"]').tap();
+  await p.locator('.vn a[href="#v-home"]').tap();
   await p.reload();
   await p.locator('[data-visitor-home] [data-favorite]').waitFor();
   await p.evaluate(() => window.dispatchEvent(new Event('offline')));
   await p.locator('[data-offline]').waitFor();
   await p.evaluate(() => window.dispatchEvent(new Event('online')));
   await p.locator('[data-offline]').waitFor({ state: 'detached' });
-  await p.locator('[data-visitor-home] a[href="#v-privacy"]').tap();
+  await p.locator('.vt a[href="#v-privacy"]').tap();
   await p.locator('[data-clear]').tap();
   await p.locator('[data-confirm-clear]').tap();
   await p.locator('[data-privacy] [role=status]').waitFor();
-  await p.locator('nav a[href="#v-home"]').tap();
-  await p.getByText(/اضغط على القلب/).waitFor();
-  await p.locator('a[href="#v-coupons"]').tap();
+  await p.locator('.vt a[href="#v-saved"]').tap();
+  await p.getByText(/اضغط القلب/).waitFor();
+  await p.locator('.vn a[href="#v-coupons"]').tap();
   await p.locator('[data-state=used]').waitFor();
   const a = await page();
   await a.goto(env.APP_ORIGIN);
@@ -353,7 +360,7 @@ select mall_id,store_id,'offer','approved',$1,$1 from catalog_grant`,
   await a.locator('.setup input').check();
   await a.locator('#lc').fill(await createOTP(base32.decode(key)).totp());
   await submit();
-  await a.locator('[data-key=pilot]').tap();
+  await menu(a, 'pilot');
   await a.locator('.pilot-stores li').first().waitFor();
   assert.equal(await a.locator('[name=pilotZone] option').count(), 6);
   assert.equal(await a.locator('.pilot-stores [data-pass=true]').count(), 5);

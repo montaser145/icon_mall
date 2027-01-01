@@ -1,7 +1,9 @@
-import { useEffect, useState, useRef } from 'react';
-import { n, t } from '../i18n';
+import { useEffect, useState, useRef, type ReactNode } from 'react';
+import { Icon } from '../ui/art';
+import { getLang, n, t } from '../i18n';
 import { api, errorText, ApiFault } from './api';
 import type { Label } from './directoryTypes';
+import { StoreRow } from './StoreRow';
 
 type Favorite = { id: string; name: Label; floorName: Label; unit: number; shapeId: string | null };
 type State = { revision: string; favorites: Favorite[]; days: number };
@@ -71,7 +73,7 @@ export function usePersonal(base: string, enabled: boolean, expired: () => void)
     return (
       <button
         type="button"
-        className="geo-chip fav"
+        className="ib fav"
         data-favorite
         disabled={!data || working}
         aria-pressed={active}
@@ -82,8 +84,7 @@ export function usePersonal(base: string, enabled: boolean, expired: () => void)
         }
         onClick={() => update({ op: 'favorite', storeId: id, save: !active })}
       >
-        <span aria-hidden>{active ? '♥' : '♡'}</span>
-        {active ? t('محفوظ', 'Saved') : t('حفظ', 'Save')}
+        <Icon k="heart" fill={active} />
       </button>
     );
   };
@@ -102,124 +103,137 @@ export function usePersonal(base: string, enabled: boolean, expired: () => void)
     ) : null,
   };
 }
-export function Personal({
+type Model = ReturnType<typeof usePersonal>;
+export function Saved({ model }: { model: Model }) {
+  const { data, button } = model;
+  return (
+    <section className="vw v-page" data-visitor-saved>
+      <h1>{t('المفضلة', 'Favourites')}</h1>
+      {!data ? (
+        !model.issue && <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>
+      ) : data.favorites.length ? (
+        <div className="lines geo-list">
+          {data.favorites.map((f) => (
+            <StoreRow key={f.id} store={f} floor={n(f.floorName)} heart={button(f.id, f.name)} />
+          ))}
+        </div>
+      ) : (
+        <div className="empty">
+          <h2>{t('ما حفظت شيئًا بعد', 'Nothing saved yet')}</h2>
+          <p>{t('اضغط القلب على أي محل في الدليل.', 'Tap the heart on any store in the directory.')}</p>
+          <a className="btn dark" href="#v-stores">
+            {t('شوف الدليل', 'Open directory')}
+          </a>
+        </div>
+      )}
+    </section>
+  );
+}
+export function Settings({
   model,
-  privacy,
+  toggle,
   clearedLocation,
+  children,
 }: {
   clearedLocation: () => void;
-  model: ReturnType<typeof usePersonal>;
-  privacy: boolean;
+  toggle: () => void;
+  model: Model;
+  children: ReactNode;
 }) {
   const [confirm, ask] = useState(''),
     [cleared, done] = useState(false);
-  const { data, working, button, update } = model;
-  if (!data) return model.issue ? null : <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>;
-  if (privacy)
-    return (
-      <section className="card col" data-privacy>
-        <h1>{t('الخصوصية وبيانات الجهاز', 'Privacy and device data')}</h1>
-        <p>
-          {t(
-            'ملف تعريف لهذا المتصفح يربطك بمفضلتك وكوبوناتك. يستخدم المساعد موقع الرمز لتحديد المسار، ولا يرسل سؤالك لمزوّد خارجي إلا بموافقتك.',
-            'A browser cookie links your favorites and coupons. The assistant uses the QR location for directions and only sends your question to an external model with consent.',
-          )}
-        </p>
-        <p>
-          {data.days
-            ? t('مدة حفظ ذاكرة المساعد بالأيام', 'Assistant memory retention in days') + ' · ' + data.days
-            : t('ذاكرة المساعد لهذه الجلسة فقط.', 'Assistant memory lasts for this session only.')}
-        </p>
-        <p>
-          {t(
-            'المسح يزيل المفضلة وسجل المساعد وتفضيلاتك وموقع الجلسة في هذا المول. تبقى الكوبونات وخطة الزيارة وتذاكر الدعم وسجلات العمليات.',
-            'Clearing removes favorites, assistant history, preferences and this session’s location for this mall. Coupons, visit plans, support and transaction records remain.',
-          )}
-        </p>
-        {cleared && <p role="status">{t('تم مسح البيانات المحددة.', 'Selected data cleared.')}</p>}
-        {confirm ? (
-          <>
-            <strong>{t('لا يمكن التراجع عن المسح.', 'This cannot be undone.')}</strong>
-            <button
-              className="btn main"
-              data-confirm-clear
-              disabled={working}
-              onClick={async () => {
-                if (await update({ op: 'clear', confirmed: true, revision: confirm })) {
-                  done(true);
-                  ask('');
-                  clearedLocation();
-                }
-              }}
-            >
-              {t('تأكيد المسح', 'Confirm clear')}
-            </button>
-            <button className="geo-chip" disabled={working} onClick={() => ask('')}>
-              {t('إلغاء', 'Cancel')}
-            </button>
-          </>
-        ) : (
-          <button
-            className="geo-chip"
-            data-clear
-            onClick={() => {
-              done(false);
-              ask(data.revision);
-            }}
-          >
-            {t('مسح بياناتي المحددة', 'Clear selected data')}
-          </button>
-        )}
-        <a href="#v-home" className="geo-chip">
-          {t('الرئيسية', 'Home')}
-        </a>
-      </section>
-    );
+  const { data, working, update } = model;
   return (
-    <section className="col" data-visitor-home>
-      <div className="personal-hero">
-        <h1>{t('شو حاب تلاقي اليوم؟', 'What are you looking for?')}</h1>
-        <a className="geo-chip" href="#v-agent">
-          {t('اسأل المساعد', 'Ask the assistant')}
-        </a>
-        <a className="geo-chip" href="#v-visit">
-          {t('خطة زيارتي', 'My visit')}
-        </a>
-      </div>
-      <div className="geo-heading">
-        <h2>
-          {t('محلاتي المفضلة', 'Favorite stores')} · {data.favorites.length}
-        </h2>
-      </div>
-      {!data.favorites.length && (
-        <p className="card">
-          {t(
-            'اضغط على القلب في الدليل لحفظ محلاتك هنا.',
-            'Tap the heart in the directory to save stores here.',
-          )}
-        </p>
-      )}
-      <div className="geo-list">
-        {data.favorites.map((f) => (
-          <article key={f.id}>
-            <div>
-              <b dir="auto">{n(f.name)}</b>
-              <p>
-                {n(f.floorName)} · {t('وحدة', 'Unit')} {f.unit}
+    <section className="vw v-page" data-privacy>
+      <h1>{t('إعداداتك', 'Your settings')}</h1>
+      <div className="lines">
+        <div>
+          <h3 className="grow">{t('اللغة', 'Language')}</h3>
+          <div className="picks">
+            {(['ar', 'en'] as const).map((l) => (
+              <button
+                type="button"
+                className="pick"
+                key={l}
+                aria-pressed={getLang() === l}
+                onClick={() => getLang() !== l && toggle()}
+              >
+                {l === 'ar' ? 'العربية' : 'English'}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <div className="grow">
+            <h3>{t('خصوصيتك', 'Your privacy')}</h3>
+            <p>
+              {t(
+                'ملف تعريف لهذا المتصفح يربطك بمفضلتك وكوبوناتك. يستخدم المساعد موقع الرمز لتحديد المسار، ولا يرسل سؤالك لمزوّد خارجي إلا بموافقتك.',
+                'A browser cookie links your favorites and coupons. The assistant uses the QR location for directions and only sends your question to an external model with consent.',
+              )}
+            </p>
+            {data && (
+              <p className="mute">
+                {data.days
+                  ? t('مدة حفظ ذاكرة المساعد بالأيام', 'Assistant memory retention in days') +
+                    ' · ' +
+                    data.days
+                  : t('ذاكرة المساعد لهذه الجلسة فقط.', 'Assistant memory lasts for this session only.')}
               </p>
-              {f.shapeId && (
-                <a className="geo-chip" href={'#v-map/' + f.id}>
-                  {t('الخريطة', 'Map')}
-                </a>
+            )}
+          </div>
+        </div>
+        {data && (
+          <div>
+            <div className="grow col">
+              <h3>{t('امسح بياناتي', 'Clear my data')}</h3>
+              <p>
+                {t(
+                  'المسح يزيل المفضلة وسجل المساعد وتفضيلاتك وموقع الجلسة في هذا المول. تبقى الكوبونات وخطة الزيارة وتذاكر الدعم وسجلات العمليات.',
+                  'Clearing removes favorites, assistant history, preferences and this session’s location for this mall. Coupons, visit plans, support and transaction records remain.',
+                )}
+              </p>
+              {cleared && <p role="status">{t('تم مسح البيانات المحددة.', 'Selected data cleared.')}</p>}
+              {confirm ? (
+                <>
+                  <strong>{t('لا يمكن التراجع عن المسح.', 'This cannot be undone.')}</strong>
+                  <div className="row">
+                    <button
+                      className="btn main"
+                      data-confirm-clear
+                      disabled={working}
+                      onClick={async () => {
+                        if (await update({ op: 'clear', confirmed: true, revision: confirm })) {
+                          done(true);
+                          ask('');
+                          clearedLocation();
+                        }
+                      }}
+                    >
+                      {t('تأكيد المسح', 'Confirm clear')}
+                    </button>
+                    <button className="btn" disabled={working} onClick={() => ask('')}>
+                      {t('إلغاء', 'Cancel')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  className="btn v-start"
+                  data-clear
+                  onClick={() => {
+                    done(false);
+                    ask(data.revision);
+                  }}
+                >
+                  {t('مسح بياناتي المحددة', 'Clear selected data')}
+                </button>
               )}
             </div>
-            {button(f.id, f.name)}
-          </article>
-        ))}
+          </div>
+        )}
+        {children}
       </div>
-      <a className="geo-chip" href="#v-privacy">
-        {t('الخصوصية وبيانات الجهاز', 'Privacy and device data')}
-      </a>
     </section>
   );
 }

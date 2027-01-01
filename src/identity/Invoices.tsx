@@ -70,7 +70,7 @@ function Document({
           <b>
             {t('فاتورة', 'Invoice')} <bdi>INV-{code(d.number)}</bdi>
           </b>
-          <span className="cat-tag">
+          <span className={'badge ' + (d.voidReason ? '' : due ? 'warn' : 'good')}>
             {d.voidReason
               ? t('ملغاة', 'Void')
               : !due
@@ -89,18 +89,18 @@ function Document({
           {t('الاستحقاق', 'Due')} · {stamp(d.due, zone)}
         </small>
         <div className="bill-line">
-          {t('الإجمالي', 'Total')}
+          <span>{t('الإجمالي', 'Total')}</span>
           {price(d.amountMinor)}
         </div>
         <div className="bill-line">
-          {t('صافي المدفوع', 'Net paid')}
+          <span>{t('صافي المدفوع', 'Net paid')}</span>
           {price(d.paidMinor)}
         </div>
         {d.voidReason ? (
           <p>{d.voidReason}</p>
         ) : (
           <b className="bill-line">
-            {t('المتبقي', 'Balance')}
+            <span>{t('المتبقي', 'Balance')}</span>
             {price(due)}
           </b>
         )}

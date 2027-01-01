@@ -4,14 +4,8 @@
 .rp :is(h1, h2, h3, p, dl, dd) {
   margin: 0;
 }
-.rp h1 {
-  font-size: 1.4rem;
-}
-.rp h2 {
-  font-size: 1.18rem;
-}
 .rp h3 {
-  font-size: 1.04rem;
+  font-size: 1.2rem;
 }
 .rp small {
   font-size: 0.88rem;
@@ -30,81 +24,73 @@
   padding: 8px 12px;
   font-size: 0.93rem;
 }
-.rp-options .btn[aria-pressed='true'] {
-  background: var(--wine);
-  color: #fff;
-}
 .rp-figures {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
   font-variant-numeric: tabular-nums;
 }
 .rp-figures > div {
-  background: #f6ece6;
-  padding: 12px;
-  border-radius: 13px;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   justify-content: space-between;
   gap: 6px;
+  min-height: 92px;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
 }
 .rp dt {
-  font-size: 0.9rem;
+  font-size: 0.94rem;
   line-height: 1.4;
 }
 .rp dd {
-  font-size: 1.06rem;
-  font-weight: 800;
+  font: 900 1.9rem/1.1 var(--disp);
 }
 [dir='rtl'] .rp dd {
   text-align: right;
 }
-.rp details {
-  border-top: 1px solid #e2ceca;
-}
 .rp summary {
   padding: 12px 0;
-  cursor: pointer;
-  font-weight: 700;
-  min-height: 46px;
-}
-.rp details[open] summary {
-  margin-bottom: 6px;
 }
 .rp-cost {
   background: var(--wine);
-  color: white;
-  border-radius: 15px;
-  padding: 16px;
+  color: #fff;
+  border-radius: 12px;
+  padding: clamp(16px, 2vw, 24px);
   display: flex;
   align-items: flex-start;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 .rp-cost strong {
-  color: #ffdf70;
-  font-size: 1.55rem;
+  color: var(--yellow);
+  font: 900 2.6rem/1.15 var(--disp);
   font-variant-numeric: tabular-nums;
 }
 .rp-track {
-  background: #f3e4dc;
-  height: 8px;
-  border-radius: 8px;
-  margin-top: 5px;
+  background: #f5eeee;
+  height: 10px;
+  border-radius: 20px;
+  overflow: hidden;
+  margin-top: 8px;
 }
-.rp-track > div,
+.rp-track > div {
+  height: 100%;
+  background: var(--red);
+}
 .rp-chart > div {
-  background: var(--wine);
-  border-radius: 6px;
+  background: var(--yellow);
+  border-radius: 4px 4px 0 0;
+  min-height: 2px;
 }
 .rp-chart {
   display: flex;
   align-items: end;
-  gap: 1px;
-  height: 94px;
-  border-bottom: 1px solid #ba9b9b;
-  background: linear-gradient(#f6ece6 1px, transparent 1px) 0 0/100% 33%;
+  gap: 4px;
+  height: 110px;
+  border-bottom: 1px solid var(--line);
 }
 .rp-chart > div {
   flex: 1 1 0;
@@ -112,7 +98,7 @@
 }
 .rp-days .rp-row {
   padding: 8px 0;
-  border-top: 1px solid #e2ceca;
+  border-top: 1px solid var(--rule);
 }
 @container (min-width:580px) {
   .rp-figures {
@@ -120,16 +106,16 @@
   }
 }
 @container (max-width:359px) {
-  .rp .cat-panel {
-    padding: 12px;
-  }
-  .rp-figures > div {
-    padding: 8px;
-  }
   .rp dd {
-    font-size: 0.91rem;
+    font-size: 1.5rem;
+  }
+}
+@container (max-width: 359px) {
+  .rp-figures > div {
+    padding: 10px;
   }
   .rp dt {
     font-size: 0.84rem;
+    overflow-wrap: normal;
   }
 }

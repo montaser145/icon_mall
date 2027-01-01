@@ -1,23 +1,17 @@
-.visit-link,
-.journey,
-.visit-arrival {
-  max-width: 640px;
-  margin: 12px auto;
-  line-height: 1.55;
-}
-.visit-link {
-  color: var(--wine);
+.live .visit-link {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  background: #fff4d5;
-  border: 1px solid #f1d27b;
-  border-radius: 16px;
-  padding: 8px 14px;
-  text-decoration: none;
+  gap: 10px;
   flex-wrap: wrap;
-  font-size: 15px;
+  min-height: 48px;
+  margin-block: 8px;
+  padding: 8px 16px;
+  background: var(--wine);
+  color: #fff;
+  text-decoration: none;
+}
+.visit-link b {
+  color: var(--yellow);
 }
 .visit-link span:last-child {
   margin-inline-start: auto;
@@ -34,23 +28,44 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
-.visit-card,
-.visit-arrival {
-  padding: 16px;
-  background: #fffaf6;
-  border: 1px solid #e4c9bf;
-  border-radius: 20px;
-  box-shadow: var(--lift);
+.journey {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 10px clamp(16px, 4vw, 48px) 44px;
+}
+.journey :is(h1, h2, p) {
+  margin: 0;
+}
+.visit-card {
+  padding: 18px;
+  background: var(--paper);
+  border-inline-start: 8px solid transparent;
 }
 .visit-card[data-current='true'] {
-  border: 2px solid #8a4c26;
+  border-color: var(--red);
 }
-.visit-total,
+.visit-card .ag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.visit-card.visit-total {
+  background: var(--wine);
+  color: #fff;
+}
+.visit-total bdi {
+  color: var(--yellow);
+  font: 800 1.25rem/1.2 var(--disp);
+}
+.visit-total :is(.btn, .geo-chip) {
+  border-color: var(--pink);
+  color: #fff;
+}
 .visit-arrival {
-  background: linear-gradient(125deg, #fff8e4, #ffe39a);
+  padding: 16px;
+  background: var(--yellow);
 }
 .visit-track,
-.journey .ag-chips,
 .visit-money {
   display: flex;
   align-items: center;
@@ -58,17 +73,15 @@
   flex-wrap: wrap;
 }
 .visit-track i {
-  height: 7px;
+  height: 10px;
   flex: 1;
-  background: #fff;
-  border-radius: 8px;
-  border: 1px solid #ba8f5b;
+  background: var(--line);
 }
 .visit-track [data-state='done'] {
-  background: #12624d;
+  background: var(--yellow);
 }
 .visit-track [data-state='skipped'] {
-  background: #714452;
+  background: var(--pink);
 }
 .visit-money {
   align-items: flex-end;
@@ -77,49 +90,24 @@
   flex: 1;
   min-width: 110px;
 }
-.journey small {
-  font-size: 14px;
-}
-.journey :is(h1, h2, p) {
-  margin: 0;
-}
-.journey .geo-heading {
-  flex-wrap: wrap;
-}
 .journey summary {
   cursor: pointer;
   min-height: 44px;
   padding-block: 10px;
   font-weight: 600;
 }
-.geo .journey .btn,
-.geo .visit-arrival .btn {
-  color: #fff;
-  background: var(--wine);
-}
-.geo .journey .geo-chip,
-.geo .journey-add {
-  background: white;
-  color: var(--wine);
-  border: 1px solid #cfadb2;
-}
-.geo-list .journey-add {
-  margin-top: 8px;
+.journey :is(.visit-route, .visit-confirm),
+.visit-arrival .visit-arrive {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--ink);
 }
 .journey button,
 .journey a,
 .journey input {
   max-width: 100%;
 }
-.visit-money .inp {
-  background: white;
-}
-.journey [role='alert'] {
-  padding: 12px;
-  border-radius: 14px;
-  background: #fee4df;
-}
 .journey .visit-stop .geo-heading small {
-  color: #5d2531;
-  font-weight: bold;
+  color: var(--soft);
+  font-weight: 700;
 }

@@ -333,14 +333,14 @@ async function mobile(otherVisitors) {
       if (lang === 'en') {
         await page.getByText('EN', { exact: true }).first().tap();
         await page
-          .locator('.agent-live form button:enabled, .agent-live input.inp:enabled')
+          .locator('.agent-send:enabled, .agent-compose input:enabled')
           .first()
           .waitFor();
       }
       const feedback = [],
         answers = [];
       for (let i = 0; i < 5; i++) {
-        const input = page.locator('.agent-live input.inp');
+        const input = page.locator('.agent-compose input');
         await input.fill(lang === 'ar' ? 'بدي قهوة' : 'coffee');
         await page.evaluate(() => {
           const section = document.querySelector('.agent-live');
@@ -370,7 +370,7 @@ async function mobile(otherVisitors) {
         await Promise.all([
           concurrent,
           page
-            .locator('.agent-live form button')
+            .locator('.agent-send')
             .tap()
             .then(() => page.waitForFunction(() => window.sample.answer)),
         ]);

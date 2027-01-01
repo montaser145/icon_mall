@@ -76,7 +76,7 @@ export function SignIn({ identity, toggle, busy, error, sms, clear, run, accept,
             ? t('رمز الدخول', 'Sign-in code')
             : mode === 'reset' || mode === 'ticket'
               ? t('استعادة الحساب', 'Reset password')
-              : t('تسجيل الدخول', 'Sign in');
+              : t('افتح محلك', 'Sign in');
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fields = new FormData(e.currentTarget);

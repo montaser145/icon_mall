@@ -17,7 +17,8 @@ import { roleName } from '../ui/labels';
 import { homeOf } from '../access';
 import { Here, locate } from './places';
 import { useV, OfferTile, ProductTile, StoreLine, StoreTile, ClaimBtn } from './visitorCards';
-import { openAgent, TaskGrid, AgentStart, AgentInput, AgentIcon, useChatViewport } from './Agent';
+import { openAgent, TaskGrid, AgentStart, AgentInput, AgentIcon } from './Agent';
+import { useChatViewport } from '../ui/useChatViewport';
 import { describeCard } from '../domain/request';
 import { answer, searchTerms } from '../domain/assistant';
 import { Deferred } from '../ui/Deferred';
@@ -107,7 +108,7 @@ function Home() {
         <Here />
       </div>
       <h1>{t('شو بدك اليوم؟', 'What do you need?')}</h1>
-      <div className="m">{mall.id==='m1'?<TourCover floor={spot ? lvl(spot.floorId) : 2}/>: <MallModel lit={litOf(pro, lvl)} floor={spot ? lvl(spot.floorId) : 2} />}</div>
+      <div className="m">{mall.id==='m1'?<TourCover floor={spot ? lvl(spot.floorId) : 2} open={() => go('v-tour')}/>: <MallModel lit={litOf(pro, lvl)} floor={spot ? lvl(spot.floorId) : 2} />}</div>
       <HomeQuestion />
       <Suggestions onChoose={startAsk} />
     </section>

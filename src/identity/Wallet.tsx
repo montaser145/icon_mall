@@ -142,6 +142,14 @@ export default function Wallet({
       wait(false);
     }
   }
+  const [tab, show] = useState('');
+  const groups: [string, string, (c: Ticket) => boolean][] = [
+    ['', t('الكل', 'All'), () => true],
+    ['ready', t('جاهزة', 'Ready'), (c) => c.state === 'ready'],
+    ['used', t('استخدمتها', 'Used'), (c) => c.state === 'used'],
+    ['ended', t('انتهت', 'Ended'), (c) => c.state !== 'ready' && c.state !== 'used'],
+  ];
+  const list = data?.coupons.filter(groups.find((g) => g[0] === tab)![2]) ?? [];
   const shown = selected || data?.coupons.find((c) => c.code)?.id;
   return (
     <section className="cp-shell">
@@ -180,55 +188,65 @@ export default function Wallet({
         </article>
       )}
       {offer ? (
-        <a href="#v-coupons" className="geo-chip">
+        <a href="#v-coupons" className="btn">
           {t('العودة إلى كوبوناتي', 'Back to wallet')}
         </a>
       ) : (
         data && (
           <>
-            {!data.coupons.length && (
-              <p>
-                {t('ما عندك كوبونات بعد. اختر عرضاً من التسوّق.', 'No coupons yet. Pick an offer in Shop.')}
-              </p>
+            <div className="tabs" role="group" aria-label={t('الكوبونات', 'Coupons')}>
+              {groups.map(([k, label]) => (
+                <button type="button" key={k} aria-pressed={tab === k} onClick={() => show(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {!list.length && (
+              <div className="empty">
+                <h2>{tab ? t('لا شيء هنا', 'Nothing here') : t('ما عندك كوبونات بعد', 'No coupons yet')}</h2>
+                <p>{t('خذ كوبونًا من أي عرض، وتلاقيه هون.', 'Claim one from any offer and find it here.')}</p>
+                <a className="btn dark" href="#v-catalog">
+                  {t('شوف العروض', 'See offers')}
+                </a>
+              </div>
             )}
-            {data.coupons.map((c) => (
-              <article className="cp-card" key={c.id} data-state={c.state}>
-                <strong role="status">
-                  {c.state === 'ready' ? t('جاهز للصرف', 'Ready to use') : description(c.state)}
-                </strong>
-                <PromiseDetails q={c} />
-                {c.code && (
-                  <>
-                    {shown === c.id ? (
-                      <>
-                        <div className="cp-qr">
-                          <Qr text={c.code} size={184} label={t('رمز الكوبون', 'Coupon QR')} />
-                        </div>
-                        <bdi className="cp-code" dir="ltr">
-                          {c.code.match(/.{4}/g)?.join(' ')}
-                        </bdi>
-                        <small>{t('اعرض الرمز للكاشير فقط.', 'Show this code only to the cashier.')}</small>
-                        <div className="cp-line">
-                          <a className="geo-chip" href={'#v-map/' + c.storeId}>
-                            {t('موقع المحل', 'Store map')}
-                          </a>
-                          <a className="geo-chip" href={'#v-cancel/' + c.id}>
-                            {t('إلغاء الكوبون', 'Cancel coupon')}
-                          </a>
-                        </div>
-                      </>
-                    ) : (
-                      <button className="btn" onClick={() => choose(c.id)}>
-                        {t('عرض الرمز', 'Show code')}
-                      </button>
-                    )}
-                  </>
-                )}
-              </article>
-            ))}
-            <a className="geo-chip" href="#v-catalog">
-              {t('تصفّح العروض', 'Browse offers')}
-            </a>
+            <div className="cp-list">
+              {list.map((c) => (
+                <article className="cp-card" key={c.id} data-state={c.state}>
+                  <strong role="status" className={'badge ' + (c.state === 'ready' ? 'good' : '')}>
+                    {c.state === 'ready' ? t('جاهز للصرف', 'Ready to use') : description(c.state)}
+                  </strong>
+                  <PromiseDetails q={c} />
+                  {c.code && (
+                    <>
+                      {shown === c.id ? (
+                        <>
+                          <div className="cp-qr">
+                            <Qr text={c.code} size={184} label={t('رمز الكوبون', 'Coupon QR')} />
+                          </div>
+                          <bdi className="cp-code" dir="ltr">
+                            {c.code.match(/.{4}/g)?.join(' ')}
+                          </bdi>
+                          <small>{t('اعرض الرمز للكاشير فقط.', 'Show this code only to the cashier.')}</small>
+                          <div className="cp-line">
+                            <a className="geo-chip" href={'#v-map/' + c.storeId}>
+                              {t('موقع المحل', 'Store map')}
+                            </a>
+                            <a className="geo-chip" href={'#v-cancel/' + c.id}>
+                              {t('إلغاء الكوبون', 'Cancel coupon')}
+                            </a>
+                          </div>
+                        </>
+                      ) : (
+                        <button className="btn" onClick={() => choose(c.id)}>
+                          {t('عرض الرمز', 'Show code')}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </article>
+              ))}
+            </div>
           </>
         )
       )}

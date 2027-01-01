@@ -94,6 +94,7 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
   const [code, fill] = useState(''),
     [result, set] = useState<Result>(),
     [error, warn] = useState('');
+  const [letters, keys] = useState(true);
   const [camera, scan] = useState(false),
     [busy, wait] = useState(false),
     [retry, uncertain] = useState(false);
@@ -198,26 +199,62 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
     set(undefined);
     uncertain(false);
   }
+  const press = (k: string) => {
+    fill((v) => normalize(v + k).slice(0, 12));
+    warn('');
+  };
+  const pad = letters ? [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'] : [...'1234567890'];
   return (
-    <section className="cp-shell">
-      <fieldset disabled={s.readOnly || busy} className="cp-card">
-        {error && <div role="alert">{error}</div>}
+    <section className="checkout cols">
+      <fieldset
+        disabled={s.readOnly || busy}
+        className={
+          'panel on-wine col register' +
+          (result ? ' check-result' : '') +
+          (checked ? ' is-valid' : result?.result === 'valid' ? ' is-done' : '')
+        }
+      >
+        {error && (
+          <div role="alert" className="err">
+            {error}
+          </div>
+        )}
         {busy && <p role="status">{t('لحظة…', 'Please wait…')}</p>}
         {camera ? (
           <Camera read={read} stop={stop} />
         ) : result ? (
           <>
-            <strong className="cp-outcome" data-result={checked ? 'checked' : result.result} role="status">
-              {checked
-                ? description('valid')
-                : result.result === 'valid'
-                  ? result.replayed
-                    ? t('تم تأكيد الصرف السابق', 'Previous redemption confirmed')
-                    : t('تم الصرف بنجاح', 'Redeemed successfully')
-                  : description(result.result)}
-            </strong>
+            <div className="result-message">
+              <h2 className="cp-outcome" data-result={checked ? 'checked' : result.result} role="status">
+                {checked
+                  ? description('valid')
+                  : result.result === 'valid'
+                    ? result.replayed
+                      ? t('تم تأكيد الصرف السابق', 'Previous redemption confirmed')
+                      : t('تم الصرف بنجاح', 'Redeemed successfully')
+                    : description(result.result)}
+              </h2>
+              {result.result === 'used' && result.usedAt && (
+                <p className="cp-used">
+                  <b dir="auto">{n(result.title)}</b> ·{' '}
+                  <bdi dir="ltr">{toLocal(result.usedAt, result.timezone!).replace('T', ' ')}</bdi>
+                  <br />
+                  {result.mine
+                    ? t('صُرف من حسابك أنت.', 'Redeemed from your own account.')
+                    : t('صُرف من حساب موظف آخر.', 'Redeemed from another staff account.')}
+                </p>
+              )}
+            </div>
+            {checked && (
+              <>
+                <PromiseDetails q={checked} />
+                <bdi dir="ltr" className="cp-code">
+                  {code}
+                </bdi>
+              </>
+            )}
             {result.inventory && (
-              <div className="cp-details" data-inventory>
+              <div className="cp-details mute" data-inventory>
                 <span>
                   {t('المخزون الفعلي', 'On hand')} · {result.inventory.physical ?? t('غير محدد', 'Untracked')}
                 </span>
@@ -230,94 +267,126 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
                 </strong>
               </div>
             )}
-            {checked && (
-              <>
-                <PromiseDetails q={checked} />
-                <bdi dir="ltr" className="cp-code">
-                  {code}
-                </bdi>
+            <div className="row result-actions">
+              {checked && (
                 <button className="btn main cp-redeem" onClick={() => request('redeem', code)}>
                   {retry
                     ? t('تحقّق من نتيجة الصرف', 'Reconcile redemption')
                     : t('تأكيد الصرف', 'Confirm redemption')}
                 </button>
-              </>
-            )}
-            {result.result === 'used' && result.usedAt && (
-              <p className="cp-used">
-                <b dir="auto">{n(result.title)}</b> ·{' '}
-                <bdi dir="ltr">{toLocal(result.usedAt, result.timezone!).replace('T', ' ')}</bdi>
-                <br />
-                {result.mine
-                  ? t('صُرف من حسابك أنت.', 'Redeemed from your own account.')
-                  : t('صُرف من حساب موظف آخر.', 'Redeemed from another staff account.')}
-              </p>
-            )}
-            {!retry && (
-              <button className="btn cp-reset" onClick={reset}>
-                {checked ? t('تراجع', 'Back') : t('الزبون التالي', 'Next customer')}
-              </button>
-            )}
+              )}
+              {!retry && (
+                <button className="btn cp-reset" onClick={reset}>
+                  {checked ? t('تراجع', 'Back') : t('الزبون التالي', 'Next customer')}
+                </button>
+              )}
+            </div>
           </>
         ) : (
-          <>
-            <form
-              className="cp-details"
-              onSubmit={(e) => {
-                e.preventDefault();
-                read(code);
+          <form
+            className="col"
+            onSubmit={(e) => {
+              e.preventDefault();
+              read(code);
+            }}
+          >
+            <label htmlFor="cp-input">{t('رمز الكوبون، 12 خانة', 'Coupon code, 12 characters')}</label>
+            <input
+              id="cp-input"
+              className="inp"
+              dir="ltr"
+              autoComplete="off"
+              spellCheck={false}
+              autoCapitalize="characters"
+              placeholder="XXXXXXXXXXXX"
+              maxLength={16}
+              value={code}
+              onChange={(e) => {
+                fill(normalize(e.target.value));
+                warn('');
               }}
-            >
-              <label htmlFor="cp-input">{t('رمز الكوبون', 'Coupon code')}</label>
-              <input
-                id="cp-input"
-                className="inp cp-code"
-                dir="ltr"
-                autoComplete="off"
-                spellCheck={false}
-                autoCapitalize="characters"
-                placeholder="XXXX XXXX XXXX"
-                maxLength={16}
-                value={code}
-                onChange={(e) => {
-                  fill(normalize(e.target.value));
-                  warn('');
-                }}
-              />
-              <button type="submit" className="btn main cp-check" disabled={!valid(code)}>
+            />
+            <div className="code-steps" aria-hidden="true">
+              {Array.from({ length: 12 }, (_, i) => (
+                <i key={i} className={i < code.length ? 'filled' : ''} />
+              ))}
+            </div>
+            <div className="row between">
+              <div className="picks">
+                <button type="button" className="pick" aria-pressed={letters} onClick={() => keys(true)}>
+                  {t('أحرف', 'Letters')}
+                </button>
+                <button type="button" className="pick" aria-pressed={!letters} onClick={() => keys(false)}>
+                  {t('أرقام', 'Numbers')}
+                </button>
+              </div>
+              <div className="picks">
+                <button
+                  type="button"
+                  className="pick"
+                  aria-label={t('احذف آخر خانة', 'Delete last character')}
+                  onClick={() => fill((v) => v.slice(0, -1))}
+                >
+                  ⌫
+                </button>
+                <button type="button" className="pick" onClick={() => fill('')}>
+                  {t('امسح', 'Clear')}
+                </button>
+              </div>
+            </div>
+            <div className={letters ? 'pad abc' : 'pad'} dir="ltr">
+              {pad.map((k) => (
+                <button type="button" key={k} onClick={() => press(k)}>
+                  {k}
+                </button>
+              ))}
+            </div>
+            <div className="row register-actions">
+              <button
+                type="submit"
+                className={'btn main cp-check grow' + (valid(code) ? '' : ' off')}
+                disabled={!valid(code)}
+              >
                 {t('تحقّق من الكوبون', 'Check coupon')}
               </button>
-            </form>
-            <button
-              className="btn cp-scan"
-              onClick={() => {
-                warn('');
-                scan(true);
-              }}
-            >
-              {t('مسح بالكاميرا', 'Scan with camera')}
-            </button>
-            <label className="cp-details">
-              {t('قراءة صورة الرمز', 'Read a QR image')}
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = '';
-                  if (f) void upload(f);
+              <button
+                type="button"
+                className="btn cp-scan"
+                onClick={() => {
+                  warn('');
+                  scan(true);
                 }}
-              />
-            </label>
-            <small>
-              {t(
-                'المسح للتحقق فقط. يتم الصرف بعد التأكيد.',
-                'Scanning checks the code. Confirm separately to redeem.',
-              )}
-            </small>
-          </>
+              >
+                {t('امسح QR', 'Scan with camera')}
+              </button>
+            </div>
+          </form>
         )}
       </fieldset>
+      {!result && !camera && (
+        <div className="card col">
+          <h2>{t('عندك صورة للرمز؟', 'Have a picture of the code?')}</h2>
+          <label className="f">
+            {t('قراءة صورة الرمز', 'Read a QR image')}
+            <input
+              type="file"
+              disabled={s.readOnly || busy}
+              accept="image/png,image/jpeg,image/webp"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) void upload(f);
+              }}
+            />
+          </label>
+          <p className="mute">
+            {t(
+              'المسح للتحقق فقط. يتم الصرف بعد التأكيد.',
+              'Scanning checks the code. Confirm separately to redeem.',
+            )}
+          </p>
+        </div>
+      )}
     </section>
   );
 }

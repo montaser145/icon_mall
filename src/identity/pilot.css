@@ -41,32 +41,40 @@
   align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
-  padding: 0.6rem 0;
+  padding: 0.7rem 0;
   gap: 0.5rem;
-  border-bottom: 1px solid #4b0d2220;
+  border-bottom: 1px solid var(--rule);
+}
+.pilot-checks li:last-child {
+  border: 0;
 }
 .pilot [data-pass] {
-  background: #fff1bd;
-  color: #612c04;
-  padding: 0.2rem 0.6rem;
-  border-radius: 0.6rem;
+  background: var(--yellow);
+  padding: 2px 9px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 600;
 }
 .pilot [data-pass='true'] {
-  background: #dbf4e9;
-  color: #104931;
+  background: var(--mint);
+}
+.pilot-head.panel h2 {
+  color: var(--yellow);
+  font-size: clamp(1.9rem, 4vw, 2.6rem);
 }
 .pilot-stores {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-  gap: 0.75rem;
+  gap: 12px;
 }
 .pilot-stores li {
   display: grid;
   justify-items: start;
   gap: 0.35rem;
-  padding: 1rem;
-  border: 1px solid #4b0d2230;
-  border-radius: 1rem;
+  padding: 14px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--paper);
 }
 .pilot ol {
   padding-inline-start: 1.3rem;

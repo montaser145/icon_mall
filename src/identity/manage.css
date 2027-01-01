@@ -1,8 +1,8 @@
 .mg-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(330px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
   align-items: start;
-  gap: 16px;
+  gap: var(--gutter);
 }
 .mg-grid,
 .mg-grid * {
@@ -11,40 +11,27 @@
 }
 .mg-grid label {
   display: grid;
-  gap: 6px;
-  font-weight: 600;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 500;
 }
-.mg-grid :is(select, input:not([type='checkbox']), textarea) {
-  width: 100%;
-  box-sizing: border-box;
-  background: #fff;
-  color: var(--wine);
-  font: inherit;
-  font-size: 16px;
-  min-height: 46px;
-  border: 1px solid #d6bfb7;
-  border-radius: 12px;
-  padding: 9px 11px;
-}
-.mg-grid .mg-check {
+.mg-grid :is(.mg-check, .cat-check) {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
   min-height: 44px;
-}
-.mg-grid input[type='checkbox'] {
-  accent-color: var(--wine);
-  width: 20px;
-  height: 20px;
-  flex: none;
+  font-size: 1rem;
+  cursor: pointer;
 }
 .mg-item {
-  border-block-start: 1px solid #dfcfc9;
+  border-block-start: 1px solid var(--rule);
   padding-block: 14px;
 }
 .mg-item summary {
   cursor: pointer;
   min-height: 44px;
+  padding-block: 10px;
+  font-weight: 700;
 }
 .mg-grid small {
   line-height: 1.7;
@@ -60,22 +47,9 @@
 }
 .mg-grid .btn {
   min-height: 46px;
-  white-space: normal;
 }
 .mg-grid [data-schedule] .cat-actions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(106px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
   gap: 6px;
-}
-.mg-grid [data-schedule] .cat-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 44px;
-  padding-inline: 8px;
-  border-radius: 10px;
-  background: #faf5f2;
-}
-.mg-grid [data-schedule] .cat-check:has(:checked) {
-  background: #f7dfdf;
 }
