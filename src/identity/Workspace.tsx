@@ -5,6 +5,7 @@ import { ROLE_PERMS, effectivePermissions, type Perm } from '../domain/permissio
 import { getLang, t } from '../i18n';
 import { roleName, permName } from '../ui/accessLabels';
 import { StaffFrame } from '../ui/StaffFrame';
+import { StaffIcon } from '../ui/StaffIcon';
 import { Icon } from '../ui/art';
 import {
   api,
@@ -145,7 +146,7 @@ function Account({ profile, s, run, accept }: Props & { profile: Profile }) {
             {label}
           </label>
         ))}
-        <button type="submit" className="btn main">
+        <button type="submit" className="btn main" disabled={s.readOnly}>
           {t('احفظ التغييرات', 'Save changes')}
         </button>
         {notice && <p role="status">{notice}</p>}
@@ -236,7 +237,9 @@ function Team({ all, s, run }: Props & { all: Member[] }) {
               onSubmit={(e) => {
                 e.preventDefault();
                 const data = new FormData(e.currentTarget);
-                const permissions = data.getAll('perm') as Perm[];
+                const picked = data.getAll('perm') as Perm[];
+                // Everything selected means the role default, so the person also gets permissions added to the role later.
+                const permissions = picked.length === ROLE_PERMS[m.role].length ? null : picked;
                 const active = data.has('active');
                 run(async () => {
                   const result = await api<{ revision: string }>('access', {
@@ -293,6 +296,7 @@ function Team({ all, s, run }: Props & { all: Member[] }) {
     </div>
   );
 }
+type Dashboard = { features?: string[]; [key: string]: number | string[] | undefined };
 const Manage = lazy(() => import('./Manage'));
 export function Workspace(props: Props) {
   const { route, s, toggle, run, accept, busy, error, logout, go, sync } = props;
@@ -325,6 +329,7 @@ export function Workspace(props: Props) {
   );
   const [slug, query] = rawPage.split('?');
   const page = slug.startsWith('support/') ? 'support' : (aliases.get(slug) ?? slug);
+  const activeOnly = new URLSearchParams(query).get('active') === '1';
   const filter = new URLSearchParams(query).get('state');
   const initialState =
     filter === 'pending' || filter === 'rejected' ? filter : slug === 'content' ? '' : undefined;
@@ -525,56 +530,78 @@ export function Workspace(props: Props) {
                   ) : (
                     <>
                       {(visible('catalog') || visible('malls')) && (
-                        <Read<Record<string, number>> s={s} sync={sync} url="/views/dashboard">
+                        <Read<Dashboard> s={s} sync={sync} url="/views/dashboard">
                           {(data) => (
-                            <div className="stats store-snapshot" data-dashboard>
-                              {(visible('malls')
-                                ? [
-                                    ['malls', t('المولات', 'Malls'), 'malls'],
-                                    ['active', t('اشتراكات فعّالة', 'Active malls'), 'malls'],
-                                  ]
-                                : [
-                                    [
-                                      'pending',
-                                      t('بانتظار الموافقة', 'Pending review'),
-                                      'catalog?state=pending',
-                                    ],
-                                    ['rejected', t('مرفوضة', 'Rejected'), 'catalog?state=rejected'],
-                                    ...(s.storeId
-                                      ? [
-                                          ['offers', t('عروضي', 'Offers'), 'offers'],
-                                          ['products', t('منتجاتي', 'Products'), 'products'],
-                                        ]
-                                      : []),
-                                  ]
-                              ).map(([k, label, target]) => (
-                                <button
-                                  className="stat"
-                                  key={k}
-                                  data-stat={k}
-                                  onClick={() => go(portal + '-' + target)}
-                                >
-                                  <b>{data[k]}</b>
-                                  <small>{label}</small>
-                                </button>
-                              ))}
-                            </div>
+                            <>
+                              {s.storeId && !s.readOnly && (
+                                <div className="live-actions" data-create>
+                                  {s.permissions.includes('m.offers') && data.features?.includes('offer') && (
+                                    <button className="btn main" onClick={() => go('shop-offers?new=1')}>
+                                      <StaffIcon name="offers" />
+                                      {t('إنشاء عرض', 'Create offer')}
+                                    </button>
+                                  )}
+                                  {s.permissions.includes('m.products') &&
+                                    data.features?.includes('product') && (
+                                      <button className="btn" onClick={() => go('shop-products?new=1')}>
+                                        <StaffIcon name="products" />
+                                        {t('إضافة منتج', 'Add product')}
+                                      </button>
+                                    )}
+                                </div>
+                              )}
+                              <div className="stats store-snapshot" data-dashboard>
+                                {(visible('malls')
+                                  ? [
+                                      ['malls', t('المولات', 'Malls'), 'malls'],
+                                      ['active', t('اشتراكات فعّالة', 'Active malls'), 'malls?active=1'],
+                                    ]
+                                  : [
+                                      [
+                                        'pending',
+                                        t('بانتظار الموافقة', 'Pending review'),
+                                        'catalog?state=pending',
+                                      ],
+                                      ['rejected', t('مرفوضة', 'Rejected'), 'catalog?state=rejected'],
+                                      ...(s.storeId
+                                        ? [
+                                            ['offers', t('عروضي', 'Offers'), 'offers'],
+                                            ['products', t('منتجاتي', 'Products'), 'products'],
+                                          ]
+                                        : []),
+                                    ]
+                                ).map(([k, label, target]) => (
+                                  <button
+                                    className="stat"
+                                    key={k}
+                                    data-stat={k}
+                                    onClick={() => go(portal + '-' + target)}
+                                  >
+                                    <b>{data[k]}</b>
+                                    <small>{label}</small>
+                                  </button>
+                                ))}
+                              </div>
+                            </>
                           )}
                         </Read>
                       )}
-                      <div className="row" data-shortcuts>
+                      <div className="live-actions" data-shortcuts>
                         {shortcuts.map((i) => (
                           <button className="btn" key={i.k} onClick={() => go(portal + '-' + i.k)}>
+                            <StaffIcon name={i.k === 'manage' ? 'store' : i.k} />
                             {i.label}
                           </button>
                         ))}
                         {visible('catalog') && s.permissions.includes('m.store') && (
                           <button className="btn" onClick={() => go('shop-store')}>
+                            <StaffIcon name="store" />
                             {t('صفحة المحل', 'Storefront')}
                           </button>
                         )}
                         {visible('catalog') && s.permissions.includes('content') && (
                           <button className="btn" onClick={() => go('admin-content')}>
+                            <StaffIcon name="content" />
                             {t('المحتوى', 'Content')}
                           </button>
                         )}
@@ -600,11 +627,9 @@ export function Workspace(props: Props) {
                 </div>
               )}
               {page === 'account' && (
-                <fieldset disabled={s.readOnly}>
-                  <Read<Profile> url="/profile" s={s} sync={sync}>
-                    {(data) => <Account profile={data} {...props} />}
-                  </Read>
-                </fieldset>
+                <Read<Profile> url="/profile" s={s} sync={sync}>
+                  {(data) => <Account profile={data} {...props} />}
+                </Read>
               )}
               {page === 'ai' && (
                 <Suspense fallback={<p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>}>
@@ -631,6 +656,7 @@ export function Workspace(props: Props) {
                   <Catalog
                     key={s.context + route}
                     initialKind={initialKind}
+                    create={new URLSearchParams(query).get('new') === '1'}
                     initialState={initialState}
                     s={s}
                     run={run}
@@ -662,14 +688,31 @@ export function Workspace(props: Props) {
                 <Read<Mall[]> url="/platform/malls" s={s} sync={sync}>
                   {(malls) => (
                     <div className="card col">
-                      {malls.map((m) => (
-                        <div className="row between" key={m.id}>
-                          <b>{m.name}</b>
-                          <button className="btn" onClick={() => to('preview', { mallId: m.id })}>
-                            {t('معاينة', 'Preview')}
+                      <div className="row">
+                        {[false, true].map((onlyActive) => (
+                          <button
+                            key={String(onlyActive)}
+                            className="btn"
+                            aria-pressed={onlyActive === activeOnly}
+                            onClick={() => go('platform-malls' + (onlyActive ? '?active=1' : ''))}
+                          >
+                            {onlyActive ? t('الفعّالة', 'Active') : t('كل المولات', 'All malls')}
                           </button>
-                        </div>
-                      ))}
+                        ))}
+                      </div>
+                      {!malls.some((m) => !activeOnly || m.active) && (
+                        <p role="status">{t('لا توجد مولات مطابقة', 'No matching malls')}</p>
+                      )}
+                      {malls
+                        .filter((m) => !activeOnly || m.active)
+                        .map((m) => (
+                          <div className="row between" key={m.id}>
+                            <b>{m.name}</b>
+                            <button className="btn" onClick={() => to('preview', { mallId: m.id })}>
+                              {t('معاينة', 'Preview')}
+                            </button>
+                          </div>
+                        ))}
                     </div>
                   )}
                 </Read>

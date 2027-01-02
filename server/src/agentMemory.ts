@@ -8,6 +8,7 @@ import {
   meaningful,
   remember,
   restore,
+  same,
   references,
   summary,
   type Filters,
@@ -46,9 +47,13 @@ export async function activate(tx: Tx, v: Visit, id: string | null) {
   v.active = id;
 }
 export async function thread(tx: Tx, v: Visit, id: string, create = false) {
-  if (create)
-    await tx.execute(sql`insert into agent_thread(mall_id,visitor_id,session_id,id,expires_at,transient)
- values(scope_id('mall'),${v.visitor},${v.id},${id},${deadline(v)},${!v.days}) on conflict do nothing`);
+  if (create && id !== v.active) {
+    const inserted = await tx.execute<Thread>(sql`insert into agent_thread(mall_id,visitor_id,session_id,id,expires_at,transient)
+ values(scope_id('mall'),${v.visitor},${v.id},${id},${deadline(v)},${!v.days}) on conflict do nothing
+ returning id,revision,generation,state,pinned,transient`);
+    // The new row is already locked by this transaction. Existing threads still require a scoped lookup.
+    if (inserted.rows[0]) return inserted.rows[0];
+  }
   const {
     rows: [row],
   } = await tx.execute<Thread>(sql`select id,revision,generation,state,pinned,transient from agent_thread
@@ -65,21 +70,15 @@ export async function record(tx: Tx, v: Visit, row: Thread, state: Working) {
 }
 function active(row: Thread) {
   const call = row.state?.call;
+  const focus = row.state?.focus ? [row.state.focus].flat() : [];
   return {
     id: row.id,
     revision: row.revision,
     generation: row.generation,
     pinned: row.pinned,
     current: call ? summary(call) : null,
-    optionCount: (row.state?.choices ?? row.state?.results)?.length ?? 0,
-    selected: row.state?.focus
-      ? (row.state.choices?.findIndex(
-          (x) =>
-            x.storeId === row.state?.focus?.storeId &&
-            x.itemId === row.state?.focus?.itemId &&
-            x.place === row.state?.focus?.place,
-        ) ?? -1) + 1
-      : 0,
+    optionCount: row.state?.results.length ?? 0,
+    selected: focus.length === 1 ? (row.state?.results.findIndex((x) => same(x, focus[0])) ?? -1) + 1 : 0,
     canUndo: (row.state?.cursor ?? (row.state?.history.length ?? 0) - 1) > 0,
     canSave: !!call && call.tool === 'recommend' && meaningful(filters(call)),
     history: row.state?.history.map(summary) ?? [],
@@ -201,8 +200,7 @@ export async function memory(
         );
         const call = {
           ...row.state.call,
-          minMinor: undefined,
-          invalidRange: undefined,
+          minMinor: null,
           currencyRequested: undefined,
           ...pref.filters,
         };
@@ -223,7 +221,8 @@ export async function memory(
   if (row?.state) {
     const { resolved, ...result } = await answer(tx, v.id, '', q.lang, 'local', undefined, row.state);
     // An ordinal after a refresh refers to the visible order. Never extend retention on reads.
-    const next = references(result.cards);
+    // While one result is being looked at, the numbers still belong to its list.
+    const next = row.state.focus ? row.state.results : references(result.cards);
     const previous = references(row.state.results);
     if (JSON.stringify(previous) !== JSON.stringify(next)) {
       row.state.results = next;

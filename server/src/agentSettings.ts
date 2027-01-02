@@ -53,7 +53,7 @@ async function scope(tx: Tx, a: Actor, mallId?: string) {
   requireAccess((await tx.execute(sql`select id from mall where id=${mall}`)).rowCount, 404);
   return mall;
 }
-export async function policy(tx: Tx) {
+export async function policy(tx: Tx, includeStoreHours = true) {
   const {
     rows: [p],
   } = await tx.execute<{
@@ -66,7 +66,7 @@ export async function policy(tx: Tx) {
   }>(
     sql`select settings,enabled,monthly::float8,daily::float8,per_session::float8 as "perSession",revision::text from agent_policy where mall_id=scope_id('mall')`,
   );
-  if (p) {
+  if (p && includeStoreHours) {
     const times = await tx.execute<{ id: string; hours: Options['hours'] | null; until_ms: number | null }>(
       sql`select * from store_times()`,
     );

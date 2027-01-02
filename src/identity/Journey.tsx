@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiFault, errorText, digits } from './api';
+import { api, ApiFault, errorText, digits, uuid } from './api';
 import { n, t } from '../i18n';
 import type { Label } from './directoryTypes';
 import './journey.css';
@@ -79,6 +79,7 @@ export function useJourney(base: string, expired: () => void) {
   const serial = useRef(0),
     working = useRef(false);
   const draft = useRef<Add[]>([]);
+  const last = useRef({ command: '', nonce: '' });
   const endpoint = base + '/journey';
   const refresh = useCallback(
     async (clear = true) => {
@@ -131,7 +132,8 @@ export function useJourney(base: string, expired: () => void) {
       () => {
         if (!document.hidden) void refresh();
       },
-      Math.max(200, Math.min(delay + 20, data?.plan ? 10000 : 30000)),
+      // The server names the moment a price ends. Without a plan there is nothing to watch.
+      offline ? 15000 : data?.plan ? Math.max(200, Math.min(delay + 20, 60000)) : 2147483647,
     );
     return () => clearTimeout(timer);
   }, [data, refresh, offline, pending]);
@@ -157,7 +159,14 @@ export function useJourney(base: string, expired: () => void) {
     const seq = ++serial.current;
     let reconcile = false;
     try {
-      const value = await api<Data & Partial<Preview>>(endpoint, { body: command });
+      // The same step sent again after a lost answer keeps its number, so it is never done twice.
+      const text = JSON.stringify(command);
+      if (last.current.command !== text) last.current = { command: text, nonce: uuid() };
+      const value = await api<Data & Partial<Preview>>(endpoint, {
+        body: command,
+        nonce: last.current.nonce,
+      });
+      last.current = { command: '', nonce: '' };
       if (seq !== serial.current) return;
       set(value);
       fail(false);
@@ -169,7 +178,11 @@ export function useJourney(base: string, expired: () => void) {
       return true;
     } catch (e) {
       if (seq !== serial.current) return;
-      preview(undefined);
+      // A dropped connection keeps the reviewed plan on screen, ready to confirm again.
+      if (e instanceof ApiFault) {
+        preview(undefined);
+        last.current = { command: '', nonce: '' };
+      }
       if (e instanceof ApiFault && e.status === 401) expired();
       else {
         warn(
@@ -446,6 +459,15 @@ export function JourneyPage({ j }: { j: Journey }) {
                       )}
                     </div>
                   </>
+                )}
+                {!review && s.state !== 'todo' && s.paidMinor === null && (
+                  <button
+                    className="geo-chip visit-undo"
+                    disabled={pending}
+                    onClick={() => edit({ op: 'undo', stopId: s.id })}
+                  >
+                    {t('تراجع', 'Undo')}
+                  </button>
                 )}
                 {!review && s.state !== 'done' && (
                   <button

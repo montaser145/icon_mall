@@ -120,7 +120,7 @@ export async function api<T>(
   const headers = new Headers({ accept: 'application/json' });
   if (opts.body) {
     headers.set('Content-Type', 'application/json');
-    headers.set('Idempotency-Key', opts.nonce ?? crypto.randomUUID());
+    headers.set('Idempotency-Key', opts.nonce ?? uuid());
   }
   if (opts.context) headers.set('X-Icon-Context', opts.context);
   if (opts.revision) headers.set('If-Match', opts.revision);
@@ -134,10 +134,23 @@ export async function api<T>(
       cache: 'no-store',
       redirect: 'error',
     });
-    if (!res.ok) throw new ApiFault(res.status);
+    if (!res.ok) {
+      // A read refused for an outdated session asks for the current one now, not at the next 30 second check.
+      if (res.status === 409 && opts.context && !opts.body) window.dispatchEvent(new Event('icon:stale'));
+      throw new ApiFault(res.status);
+    }
     const payload = await res.json();
     if (!payload?.ok || !payload.data) throw new ApiFault(503);
     return payload.data;
   });
+}
+// Browsers offer crypto.randomUUID only on HTTPS and localhost. A phone on the local network opens plain HTTP.
+export function uuid() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-');
 }
 export const digits = (input: string) => input.replace(/[٠-٩۰-۹]/g, (c) => String(c.charCodeAt(0) & 15));

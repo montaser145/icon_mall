@@ -1,8 +1,8 @@
 import { policy } from './agentSettings.ts';
-import { agentRoutes } from './agent.ts';
+import { agentRoutes, perVisit } from './agent.ts';
 import type { Engine } from './agentProvider.ts';
-import { catalogVisitor } from './catalog.ts';
-import { anchor, slug, directory, route, mapCache } from './directory.ts';
+import { catalogVisitor, type MallClock } from './catalog.ts';
+import { anchor, slug, directory, route } from './directory.ts';
 import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sql } from 'drizzle-orm';
@@ -54,36 +54,39 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
     requireAccess(device && token, 401);
     return { subject: digest(mall + ':' + device), digest: digest(token) };
   });
-  const cache = mapCache();
   const endpoint = '/v1/visitor/:mallId/session';
   for (const view of ['directory', 'route', 'catalog', 'home'] as const) {
-    // Isolate each public read path so refreshes do not consume the shared sign-in and write limit.
-    const options = { config: { rateLimit: { max: 120, timeWindow: 60000 } } };
-    app.get('/v1/visitor/:mallId/' + view, options, async (r) => {
+    // Everyone on the mall Wi-Fi shares one address, and open pages refresh every minute.
+    const shared = { config: { rateLimit: perVisit } };
+    app.get('/v1/visitor/:mallId/' + view, shared, async (r) => {
       const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
       const device = opaque.safeParse(read(r, 'icon_device')).data;
       const bearer = opaque.safeParse(read(r, 'icon_guest_' + mallId)).data;
       requireAccess(device && bearer, 401);
       const data = await db.transaction(
         async (tx) => {
-          await bindGuest(tx, mallId, digest(mallId + ':' + device));
+          const mapView = view === 'directory' || view === 'route';
           const {
             rows: [visit],
-          } = await tx.execute<{ id: string }>(
-            sql`select g.id, set_config('icon.visit',g.id::text,true) from guest_session g join mall x on x.id=g.mall_id where g.token_digest=${digest(bearer)} and g.revoked_at is null and g.expires_at>now() and x.active and (x.saas_end is null or x.saas_end>now())`,
+          } = await tx.execute<
+            MallClock & {
+              id: string;
+              map_id: string | null;
+              revision: number;
+              asset: string;
+              generation: string;
+            }
+          >(
+            sql`select * from visitor_read(${mallId},${digest(mallId + ':' + device)},${digest(bearer)},${mapView})`,
           );
           requireAccess(visit, 401);
           if (view === 'home') {
             z.strictObject({}).parse(r.query);
-            const {
-              rows: [clock],
-            } = await tx.execute<{ asOf: number; timezone: string }>(
-              sql`select timezone,floor(extract(epoch from now())*1000)::float8 as "asOf" from mall where id=${mallId}`,
-            );
+            const clock = { asOf: Number(visit.ms), timezone: visit.timezone };
             const { rows: categories } = await tx.execute(
               sql`select id,name from directory_category where mall_id=${mallId} order by name->>'ar',id`,
             );
-            const { settings } = await policy(tx);
+            const { settings } = await policy(tx, false);
             // Public fields only. Never expose inference policy, overrides or spending limits.
             const events = settings.events
               .filter((e) => e.from <= clock.asOf && e.until > clock.asOf)
@@ -91,10 +94,17 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
               .sort((a, b) => a.until - b.until);
             return { ...clock, categories, hours: settings.hours, events };
           }
-          if (view === 'catalog') return catalogVisitor(tx, r.query, visit.id, config.secret);
+          if (view === 'catalog') return catalogVisitor(tx, r.query, mallId, visit.id, config.secret, visit);
+          requireAccess(visit.map_id, 404);
+          const map = {
+            id: visit.map_id,
+            revision: visit.revision,
+            asset: visit.asset,
+            generation: visit.generation,
+          };
           return view === 'directory'
-            ? directory(tx, visit.id, r.query, config.secret, cache)
-            : route(tx, r.query, cache);
+            ? directory(tx, visit.id, r.query, config.secret, visit, map)
+            : route(tx, r.query, map);
         },
         { isolationLevel: 'repeatable read', accessMode: 'read only' },
       );
@@ -105,7 +115,6 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
     app.route({
       method,
       url: endpoint,
-      config: { rateLimit: { max: 120, timeWindow: 60000 } },
       handler: async (r, reply) => {
         const { mallId } = z.strictObject({ mallId: z.uuid() }).parse(r.params);
         if (method === 'DELETE') requireAccess(r.headers.origin === config.origin);
@@ -125,25 +134,28 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
         const subjectToken = device ?? token();
         const subject = digest(mallId + ':' + subjectToken);
         const issued = token();
-        let renewed = false;
-        const locate = async (tx: Tx, id: string) => {
-          if (!create) return anchor(tx, id, undefined);
+        const locate = async (tx: Tx, id: string, created = false) => {
+          if (!zone) return created ? null : anchor(tx, id);
           // Serialise scans on this visit. A delayed retry must not undo a subsequent scan.
           const key = digest('entry:' + id + ':' + String(r.headers['idempotency-key']).trim());
-          const value = digest('zone:' + id + ':' + (zone ?? ''));
-          const {
-            rows: [scan],
-          } = await tx.execute<{ prior: string | null }>(sql`select entry_keys->>${key}::text as prior
-            from guest_session where id=${id} and revoked_at is null and expires_at>clock_timestamp() for update`);
-          requireAccess(scan, 401);
-          if (scan.prior) {
-            requireAccess(scan.prior === value, 409);
-            return anchor(tx, id, undefined);
+          const value = digest('zone:' + id + ':' + zone);
+          // A session inserted by this transaction cannot have prior scans.
+          if (!created) {
+            const {
+              rows: [scan],
+            } = await tx.execute<{
+              prior: string | null;
+              full: boolean;
+            }>(sql`select entry_keys->>${key}::text as prior,
+            pg_column_size(entry_keys)>20000 as "full" from guest_session where id=${id} and revoked_at is null and expires_at>clock_timestamp() for update`);
+            requireAccess(scan, 401);
+            if (scan.prior) {
+              requireAccess(scan.prior === value, 409);
+              return anchor(tx, id);
+            }
+            requireAccess(!scan.full, 429);
           }
-          await tx.execute(
-            sql`update guest_session set entry_keys=entry_keys||jsonb_build_object(${key}::text,${value}::text) where id=${id}`,
-          );
-          return anchor(tx, id, zone);
+          return anchor(tx, id, { zone, key, value });
         };
         const data = await db.transaction(async (tx) => {
           await bindGuest(tx, mallId, subject);
@@ -160,17 +172,21 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
               await tx.execute<Visit>(sql`select id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt",floor(extract(epoch from clock_timestamp())*1000)::bigint as "asOf"
             from guest_session where token_digest=${digest(bearer)} and revoked_at is null and expires_at>clock_timestamp() for update`);
             if (active) {
-              if (activity || zone) {
-                requireAccess(!activity || activity === active.id, 401);
+              requireAccess(!activity || activity === active.id, 401);
+              // Activity and scans renew at once, opening the page again only in the last 20 minutes. Never past 12 hours.
+              if (
+                activity ||
+                zone ||
+                (create && Number(active.expiresAt) - Number(active.asOf) < 20 * 60000)
+              ) {
                 const {
                   rows: [extended],
                 } =
-                  await tx.execute<Visit>(sql`update guest_session set expires_at=clock_timestamp()+interval '30 minutes'
+                  await tx.execute<Visit>(sql`update guest_session set expires_at=greatest(expires_at,least(clock_timestamp()+interval '30 minutes',started_at+interval '12 hours'))
                   where id=${active.id} and expires_at>clock_timestamp() and revoked_at is null
                   returning floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt",floor(extract(epoch from clock_timestamp())*1000)::bigint as "asOf"`);
                 requireAccess(extended, 401);
                 Object.assign(active, extended);
-                renewed = true;
               }
               if (method === 'DELETE')
                 await tx.execute(sql`update guest_session set revoked_at=now() where id=${active.id}`);
@@ -194,27 +210,37 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
           returning id,visitor_id as "visitorId",floor(extract(epoch from expires_at)*1000)::bigint as "expiresAt",floor(extract(epoch from clock_timestamp())*1000)::bigint as "asOf"`);
           return {
             ...session,
-            location: await locate(tx, session.id),
+            location: await locate(tx, session.id, true),
             mallName: mall.name,
             created: true,
           };
         });
-        if (data.created || renewed) {
-          const value = renewed ? bearer! : issued;
+        if (data.created) {
           if (!device) cookie(reply, 'icon_device', subjectToken, 86400 * 30);
-          cookie(reply, cookieName, value, 1800);
+          cookie(reply, cookieName, issued, 1800);
+        }
+        // Renewed together with the visit, which lasts longer than its first half hour.
+        const holder = data.created ? issued : bearer;
+        if (method === 'POST' && holder) {
           const until = String(data.expiresAt);
           cookie(
             reply,
             'icon_limit_' + mallId,
-            until + '.' + ticket(config.secret, mallId, value, until),
-            1800,
+            until + '.' + ticket(config.secret, mallId, holder, until),
+            Math.max(1, Math.ceil((Number(until) - Date.now()) / 1000)),
           );
         }
         if (method === 'DELETE') {
           cookie(reply, cookieName, '', 0);
           cookie(reply, 'icon_limit_' + mallId, '', 0);
         }
+        if (method === 'POST' && !data.created && bearer)
+          cookie(
+            reply,
+            cookieName,
+            bearer,
+            Math.max(1, Math.ceil((Number(data.expiresAt) - Date.now()) / 1000)),
+          );
         return {
           ok: true,
           requestId: r.id,

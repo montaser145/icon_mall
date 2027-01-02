@@ -3,7 +3,7 @@ import { AddStop, type Journey } from './Journey';
 import { useState, useEffect, useRef } from 'react';
 import { getLang, t } from '../i18n';
 import { MemoryPanel, type Memory, type Review } from './AgentMemory';
-import { api, ApiFault, errorText, withDeadline } from './api';
+import { api, ApiFault, errorText, withDeadline, uuid } from './api';
 import './agent.css';
 type Card = {
   sponsored?: boolean;
@@ -104,6 +104,7 @@ export default function Agent({
     [work, send] = useState<{ request?: Request; command?: object; nonce?: string }>({}),
     [data, set] = useState<Answer>(),
     [issue, fail] = useState(''),
+    [again, retry] = useState(false),
     [busy, wait] = useState(t('لحظة…', 'One moment…'));
   const lang = getLang();
   const active = memory?.active;
@@ -115,7 +116,7 @@ export default function Agent({
       allow(false);
       edit('');
     }
-    send({ command, nonce: crypto.randomUUID() });
+    send({ command, nonce: uuid() });
   }
   const field = useRef<HTMLInputElement>(null);
   const prompts = [
@@ -134,12 +135,12 @@ export default function Agent({
     set(undefined);
     send({
       request: {
-        nonce: crypto.randomUUID(),
+        nonce: uuid(),
         draft: text.trim(),
         payload: JSON.stringify({
           message: text.trim(),
           consent,
-          conversation: active?.id ?? crypto.randomUUID(),
+          conversation: active?.id ?? uuid(),
           revision: active?.revision ?? 0,
           generation: active?.generation ?? 1,
           lang,
@@ -151,15 +152,15 @@ export default function Agent({
     let c: AbortController | undefined,
       timer: number,
       ready = false,
-      loading = false,
+      running = false,
       revision: number | undefined,
       conversation: string | undefined;
     const load = async (initial: boolean) => {
-      loading = true;
       c?.abort();
       clearTimeout(timer);
       c = new AbortController();
       const { signal } = c;
+      running = true;
       const start = performance.now();
       try {
         let response: { memory: Memory; result?: Answer; review?: Review };
@@ -176,6 +177,8 @@ export default function Agent({
             if (!signal.aborted && steps[stage]) wait(steps[stage]);
           });
           response = { memory: result.memory, result };
+          const asked = work.request.draft;
+          if (!signal.aborted) edit((old) => (old === asked ? '' : old));
         } else {
           response = await api(
             base + '/memory?lang=' + lang + (conversation ? '&conversation=' + conversation : ''),
@@ -195,48 +198,63 @@ export default function Agent({
         update(response.memory);
         set(value);
         if (initial) inspect(response.review);
-        if (value) {
+        if (value?.cards.length) {
+          // The server names the moment a price or offer ends. Otherwise once a minute is enough.
           const due = Math.min(
-            15000,
+            60000,
             ...[value.nextAt, ...value.cards.map((x) => x.validUntil)].flatMap((n) =>
               n ? [n - value.asOf - (performance.now() - start)] : [],
             ),
           );
           timer = window.setTimeout(
             () => {
-              if (!document.hidden) void load(false);
+              if (document.hidden) return;
+              // Take ended offers away at once. The rest stays readable while it is checked again.
+              const now = value.asOf + performance.now() - start;
+              set({ ...value, cards: value.cards.filter((x) => !x.validUntil || x.validUntil > now) });
+              void load(false);
             },
             Math.max(250, due + 10),
           );
         } else if (response.memory.saved || response.memory.threads.length) {
           timer = window.setTimeout(() => {
             if (!document.hidden) void load(false);
-          }, 30000);
+          }, 60000);
         }
       } catch (e) {
         if (signal.aborted) return;
-        set(undefined);
+        if (e instanceof ApiFault && e.status === 401) return expired();
         inspect(undefined);
-        show('');
+        // The conversation changed elsewhere, for example in another tab. Only then is this screen out of date.
+        const outdated = e instanceof ApiFault && [404, 409].includes(e.status);
+        if (outdated) {
+          set(undefined);
+          show('');
+          update(undefined);
+        }
+        // The question goes back into the box, so nothing has to be typed again.
         const draft = work.request?.draft;
-        if (initial && draft) edit((old) => old || draft);
-        update(undefined);
-        if (e instanceof ApiFault && e.status === 401) expired();
-        else fail(errorText(e));
+        if (draft && (initial || outdated)) edit((old) => old || draft);
+        retry(!outdated && initial);
+        fail(errorText(e));
+        // A dropped connection erases nothing. Look again by itself.
+        if (!outdated && !initial)
+          timer = window.setTimeout(() => !document.hidden && void load(false), 15000);
       } finally {
         if (!signal.aborted) {
-          loading = false;
+          running = false;
           wait('');
         }
       }
     };
     const resume = () => {
-      if (!document.hidden && ready && !loading) void load(false);
+      // Returning to the page must not cancel a question that is still being answered.
+      if (!document.hidden && ready && !running) void load(false);
     };
     void load(true);
     // Re-read state only. Never resubmit a potentially paid question on reconnect.
     const reconnect = () => {
-      if (!document.hidden && !loading && !c?.signal.aborted) void load(false);
+      if (!document.hidden && !running && !c?.signal.aborted) void load(false);
     };
     window.addEventListener('online', reconnect);
     document.addEventListener('visibilitychange', resume);
@@ -348,10 +366,13 @@ export default function Agent({
           <button
             className="geo-chip"
             onClick={() => {
-              send({});
+              wait(t('لحظة…', 'One moment…'));
+              fail('');
+              // The same question keeps its number, so an answer that was already paid for is not paid again.
+              send(again ? { ...work } : {});
             }}
           >
-            {t('تحديث المحادثة', 'Reload conversation')}
+            {again ? t('إعادة المحاولة', 'Retry') : t('تحديث المحادثة', 'Reload conversation')}
           </button>
         </div>
       )}
@@ -563,8 +584,8 @@ export default function Agent({
           <label className="ag-opt">
             <input type="checkbox" checked={consent} onChange={(e) => allow(e.target.checked)} />
             {t(
-              'أسمح بإرسال سؤالي إلى OpenAI لفهم الطلب عند الحاجة.',
-              'Allow OpenAI to interpret my question when needed.',
+              'أسمح بإرسال سؤالي وملخص بحثي الحالي إلى OpenAI لفهم الطلب عند الحاجة.',
+              'Allow OpenAI to interpret my question and current search when needed.',
             )}
           </label>
           <div>

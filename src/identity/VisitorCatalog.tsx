@@ -12,6 +12,50 @@ type Page = {
   after: string | null;
   items: { id: string; kind: Kind; storeId: string; storeName: Label; data: Data }[];
 };
+// Build canonical links from published records, never from the current QR or visit URL.
+function ShareLink({ mall, path }: { mall: string; path: string }) {
+  const [state, report] = useState<'idle' | 'copied' | 'manual'>('idle');
+  const link = new URL(location.pathname, location.origin);
+  link.searchParams.set('mall', mall);
+  link.hash = path;
+  const native = typeof navigator.share === 'function';
+  async function share() {
+    if (native) {
+      try {
+        await navigator.share({ url: link.href });
+        return;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(link.href);
+      report('copied');
+    } catch {
+      report('manual');
+    }
+  }
+  return (
+    <>
+      <button className="geo-chip" data-share onClick={share}>
+        {native ? t('مشاركة', 'Share') : t('نسخ الرابط', 'Copy link')}
+      </button>
+      {state === 'copied' && <span role="status">{t('تم نسخ الرابط', 'Link copied')}</span>}
+      {state === 'manual' && (
+        <label className="col">
+          {t('انسخ الرابط', 'Copy this link')}
+          <input
+            className="inp"
+            readOnly
+            dir="ltr"
+            value={link.href}
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        </label>
+      )}
+    </>
+  );
+}
 export default function VisitorCatalog({
   base,
   storeId,
@@ -44,10 +88,12 @@ export default function VisitorCatalog({
   });
   if (!stack.length) query.delete('after');
   const url = base + '/catalog?' + query;
-  const [result, set] = useState<{ url: string; page?: Page; error?: string }>();
-  const view = result?.url === url ? result : undefined;
+  const [result, set] = useState<{ url: string; page: Page }>();
+  const [failure, fail] = useState('');
+  const page = result?.url === url ? result.page : undefined;
   useEffect(() => {
     let controller: AbortController | undefined, timer: number;
+    let ends = Infinity;
     function update(clear = false) {
       window.clearTimeout(timer);
       controller?.abort();
@@ -60,17 +106,24 @@ export default function VisitorCatalog({
         .then((page) => {
           if (signal.aborted) return;
           const due = page.nextAt === null ? Infinity : page.nextAt - page.asOf - (performance.now() - start);
+          fail('');
+          ends = performance.now() + due;
           if (due > 0) set({ url, page });
           else set(undefined);
-          timer = window.setTimeout(() => update(due <= 15000), Math.max(75, Math.min(15000, due + 10)));
+          timer = window.setTimeout(() => update(due <= 60000), Math.max(75, Math.min(60000, due + 10)));
         })
         .catch((e) => {
           if (signal.aborted) return;
           if (e instanceof ApiFault && e.status === 401) expired();
-          else set({ url, error: errorText(e) });
+          else {
+            // Keep what is on screen through a dropped connection, but never past the end of an offer.
+            fail(errorText(e));
+            const left = ends - performance.now();
+            timer = window.setTimeout(() => update(left <= 15000), Math.max(1000, Math.min(15000, left)));
+          }
         });
     }
-    const resume = () => update(true);
+    const resume = () => update(performance.now() >= ends);
     update();
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('focus', resume);
@@ -85,8 +138,9 @@ export default function VisitorCatalog({
       window.removeEventListener('pageshow', resume);
     };
   }, [url, version, expired]);
-  const page = view?.page;
   const grid = useRef<HTMLDivElement>(null);
+  // The page looks again by itself. A card is reported once while it stays open.
+  const told = useRef(new Set<string>());
   // Record visible cards only. Analytics delivery is best effort and never blocks shopping.
   useEffect(() => {
     if (!page || !grid.current || document.hidden || typeof IntersectionObserver === 'undefined') return;
@@ -96,7 +150,8 @@ export default function VisitorCatalog({
         const items: string[] = [];
         for (const e of entries) {
           const id = e.target.getAttribute('data-item');
-          if (id && e.isIntersecting && e.intersectionRatio >= 0.25) {
+          if (id && !told.current.has(id) && e.isIntersecting && e.intersectionRatio >= 0.25) {
+            told.current.add(id);
             items.push(id);
             observer.unobserve(e.target);
           }
@@ -122,11 +177,20 @@ export default function VisitorCatalog({
         </a>
       ) : (
         <>
-          <h1>{t('المنتجات والعروض', 'Products & offers')}</h1>
+          <h1 dir="auto">
+            {storeId && page?.items.length
+              ? n(page.items[0].storeName)
+              : t('المنتجات والعروض', 'Products & offers')}
+          </h1>
           {storeId && (
-            <a href="#v-catalog" className="geo-chip">
-              {t('كل المحلات', 'All stores')}
-            </a>
+            <div className="cat-actions">
+              <a href="#v-catalog" className="geo-chip">
+                {t('كل المحلات', 'All stores')}
+              </a>
+              {!!page?.items.length && (
+                <ShareLink mall={base.split('/').at(-1)!} path={'v-store/' + storeId} />
+              )}
+            </div>
           )}
           <form
             className="cat-actions"
@@ -165,19 +229,42 @@ export default function VisitorCatalog({
           </div>
         </>
       )}
-      {view?.error ? (
+      {failure && (
         <div role="alert">
-          {view.error}{' '}
+          {failure}{' '}
           <button className="btn" onClick={() => reload((v) => v + 1)}>
             {t('إعادة المحاولة', 'Retry')}
           </button>
         </div>
-      ) : !page ? (
-        <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>
+      )}
+      {!page ? (
+        !failure && <p role="status">{t('جارٍ التحميل…', 'Loading…')}</p>
       ) : (
         <>
           {!page.items.length && (
-            <p role="status">{t('لا توجد نتائج متاحة حاليًا.', 'Nothing available right now.')}</p>
+            <>
+              <p role="status">{t('لا توجد نتائج متاحة حاليًا.', 'Nothing available right now.')}</p>
+              {!featured && (
+                <div className="cat-actions">
+                  {!itemId && (q || kind) && (
+                    <button
+                      className="geo-chip"
+                      onClick={() => {
+                        search('');
+                        filter('');
+                        pick('');
+                        move([]);
+                      }}
+                    >
+                      {t('مسح الفلاتر', 'Clear filters')}
+                    </button>
+                  )}
+                  <a className="geo-chip" href="#v-stores">
+                    {t('تصفّح دليل المحلات', 'Browse directory')}
+                  </a>
+                </div>
+              )}
+            </>
           )}
           <div className={featured ? 'live-deals' : 'cat-grid'} ref={grid}>
             {page.items.map((i) => (
@@ -192,18 +279,12 @@ export default function VisitorCatalog({
                     {t('التفاصيل والمشاركة', 'Details & sharing')}
                   </a>
                 )}
-                {itemId && typeof navigator.share === 'function' && (
-                  <button
-                    className="geo-chip"
-                    onClick={() => {
-                      const link = new URL(location.href);
-                      link.search = new URLSearchParams({ mall: base.split('/').at(-1)! }).toString();
-                      void navigator.share({ url: link.href }).catch(() => {});
-                    }}
-                  >
-                    {t('مشاركة', 'Share')}
-                  </button>
+                {!featured && !storeId && (
+                  <a className="geo-chip" href={'#v-store/' + i.storeId}>
+                    {t('صفحة المحل', 'Storefront')}
+                  </a>
                 )}
+                {itemId && <ShareLink mall={base.split('/').at(-1)!} path={'v-' + i.kind + '/' + i.id} />}
                 {i.data.claimable && (
                   <a className="geo-chip cp-claim" href={'#v-coupons/' + i.id}>
                     {t('خذ الكوبون', 'Claim coupon')}

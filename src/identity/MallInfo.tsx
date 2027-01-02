@@ -24,11 +24,19 @@ export function MallInfo({
     [error, warn] = useState(''),
     [version, reload] = useState(0);
   useEffect(() => {
+    let receivedAt = 0;
     let timer: number, controller: AbortController | undefined;
     function read() {
       controller?.abort();
       clearTimeout(timer);
       if (document.hidden) return;
+      // Retain the layout on refresh while dropping time-limited events immediately.
+      const elapsed = performance.now() - receivedAt;
+      set((old) =>
+        old && old.events.some((e) => e.until <= old.asOf + elapsed)
+          ? { ...old, events: old.events.filter((e) => e.until > old.asOf + elapsed) }
+          : old,
+      );
       controller = new AbortController();
       const { signal } = controller;
       const started = performance.now();
@@ -38,15 +46,10 @@ export function MallInfo({
           warn('');
           const elapsed = performance.now() - started;
           const events = data.events.filter((e) => e.until > data.asOf + elapsed);
+          receivedAt = started;
           set({ ...data, events });
           const delay = events.length ? Math.min(60000, events[0].until - data.asOf - elapsed) : 60000;
-          timer = window.setTimeout(
-            () => {
-              set(undefined);
-              read();
-            },
-            Math.max(100, delay + 10),
-          );
+          timer = window.setTimeout(read, Math.max(100, delay + 10));
         })
         .catch((e) => {
           if (signal.aborted) return;

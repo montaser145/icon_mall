@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef, type FormEvent } from 'react';
-import { api, ApiFault, digits, errorText, type Active, type Mall } from './api';
+import { api, ApiFault, digits, errorText, type Active, type Mall, uuid } from './api';
 import { n, t } from '../i18n';
 import type { Label } from './directoryTypes';
 import { HoursEditor } from './AgentSettings';
@@ -24,6 +24,7 @@ type View = {
   pending?: Pending[];
   configured?: boolean;
   units?: (Unit & { id: string })[];
+  placed?: boolean;
   hours?: Hours;
   closedUntil?: number;
   status?: string;
@@ -207,6 +208,13 @@ function Merchant({ v, send }: { v: View; send: Run }) {
           <button className="btn" onClick={() => send({ op: 'cancel', revision })}>
             {t('سحب الطلب', 'Withdraw request')}
           </button>
+        ) : v.placed === false ? (
+          <p>
+            {t(
+              'محلك بلا وحدة بعد. إدارة المول تحدد أول وحدة من الهيكل والدليل.',
+              'Your store has no unit yet. Mall management assigns the first one.',
+            )}
+          </p>
         ) : !v.units?.length ? (
           <p>{t('لا توجد وحدة متاحة للنقل.', 'No available units.')}</p>
         ) : (
@@ -315,7 +323,7 @@ export default function Manage({ s, sync }: { s: Active; sync: () => void }) {
     [error, warn] = useState(''),
     [notice, saved] = useState('');
   const [probe, result] = useState<{ model: string; ok: boolean }[]>();
-  const key = useRef(crypto.randomUUID());
+  const key = useRef(uuid());
   const context = s.context;
   const update = () => refresh((x) => x + 1);
   useEffect(() => {
@@ -359,7 +367,7 @@ export default function Manage({ s, sync }: { s: Active; sync: () => void }) {
         body,
         nonce: key.current,
       });
-      key.current = crypto.randomUUID();
+      key.current = uuid();
       if (isProbe) {
         result(r.models ?? []);
         return;
@@ -372,7 +380,7 @@ export default function Manage({ s, sync }: { s: Active; sync: () => void }) {
     } catch (e) {
       warn(errorText(e));
       if (e instanceof ApiFault && e.status < 500) {
-        key.current = crypto.randomUUID();
+        key.current = uuid();
         if (e.status === 401 || e.status === 403) sync();
       }
     } finally {

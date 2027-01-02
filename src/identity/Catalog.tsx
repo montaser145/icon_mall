@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { t } from '../i18n';
 import { api, errorText, type Active } from './api';
 import { caption, Details, stamp, type Kind, type Snapshot, type Item } from './catalogView';
@@ -117,7 +117,6 @@ function Controls({
       {i.kind === 'product' && (
         <button
           className="btn"
-          disabled={!!i.inventory?.held}
           onClick={() => send('shop/stock', { id: i.id, stock: i.stock === 'in' ? 'out' : 'in' }, i)}
         >
           {i.stock === 'in' ? t('تسجيل النفاد', 'Mark sold out') : t('إعادة للمخزون', 'Restock')}
@@ -151,13 +150,18 @@ export default function Catalog({
   run,
   initialKind = '',
   initialState,
+  create = false,
 }: {
+  create?: boolean;
   initialKind?: string;
   initialState?: string;
   s: Active;
   run: (f: () => Promise<void>) => void;
 }) {
   const merchant = !!s.storeId;
+  const requested = useRef<Kind | null>(
+    create && (initialKind === 'product' || initialKind === 'offer') ? initialKind : null,
+  );
   const [state, filter] = useState(initialState ?? (merchant ? '' : 'pending')),
     [kind, pick] = useState(initialKind);
   const [stack, move] = useState<string[]>([]),
@@ -179,13 +183,24 @@ export default function Catalog({
     const controller = new AbortController();
     api<Snapshot>(url, { context: s.context, signal: controller.signal })
       .then((page) => {
-        if (!controller.signal.aborted) set({ url, page });
+        if (controller.signal.aborted) return;
+        set({ url, page });
+        const k = requested.current;
+        requested.current = null;
+        if (
+          merchant &&
+          !s.readOnly &&
+          k &&
+          s.permissions.includes(permission[k]) &&
+          page.features.includes(k)
+        )
+          change({ kind: k });
       })
       .catch((e) => {
         if (!controller.signal.aborted) set({ url, error: errorText(e) });
       });
     return () => controller.abort();
-  }, [s.context, url, version]);
+  }, [s.context, url, version, merchant, s.permissions, s.readOnly]);
   function reset(next: string[] = []) {
     mark([]);
     write('');
@@ -350,6 +365,14 @@ export default function Catalog({
                   {i.approved && i.pub !== 'active' && <span>{caption(i.pub)}</span>}
                   {i.approved?.end && i.approved.end <= page.asOf && (
                     <span>{t('انتهت مدة العرض', 'Offer expired')}</span>
+                  )}
+                  {i.priceChanged && (
+                    <b>
+                      {t(
+                        'مخفي عن الزوار: تغيّر سعر المنتج. عدّل العرض وأعد إرساله.',
+                        'Hidden from visitors: the product price changed. Edit and resubmit this offer.',
+                      )}
+                    </b>
                   )}
                   {i.approved?.start && i.approved.start > page.asOf && (
                     <span>{t('مجدول', 'Scheduled')}</span>

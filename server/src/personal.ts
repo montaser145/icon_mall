@@ -48,14 +48,15 @@ export async function personal(tx: Tx, visitor: string, days: number, body?: unk
       const key = hash('clear:' + nonce);
       const {
         rows: [row],
-      } = await tx.execute<{ prior: string | null }>(
-        sql`select entry_keys->>${key}::text as prior from guest_session where id=scope_id('visit')`,
+      } = await tx.execute<{ prior: string | null; full: boolean }>(
+        sql`select entry_keys->>${key}::text as prior,pg_column_size(entry_keys)>20000 as "full" from guest_session where id=scope_id('visit')`,
       );
       if (row.prior) {
         requireAccess(row.prior === c.revision, 409);
         return personalSnapshot(tx, visitor, map.id, days, await revision());
       }
       requireAccess(c.revision === (await revision()), 409);
+      requireAccess(!row.full, 429);
       await tx.execute(
         sql`update guest_session set entry_keys=entry_keys||jsonb_build_object(${key}::text,${c.revision}::text,'privacy',gen_random_uuid()) where id=scope_id('visit')`,
       );

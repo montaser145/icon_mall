@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parse } from '../src/agentTools.ts';
+import { grounded, needsInterpretation, parse } from '../src/agentTools.ts';
 import { continuation, remember } from '../src/agentContext.ts';
 import type { Intent } from '../src/agentProvider.ts';
 const read = (text: string) => parse(text, [], { faq: [] });
@@ -115,4 +115,63 @@ test('P16.4 changing the product beats filter removal, pure edits retain the pro
     assert.equal((result?.call ?? current).query, expected, question);
     if (expected !== 'قهوه') assert.deepEqual(result?.skip ?? [], []);
   }
+});
+
+test('a model may explain a wish, never add a limit the visitor did not state', () => {
+  const base = { ...read('هدية'), limit: 3 };
+  const wild = {
+    ...base,
+    query: 'ورد',
+    maxMinor: 3000,
+    people: 2,
+    floor: 1,
+    near: true,
+    offersOnly: true,
+    anchor: 'nike',
+    exclude: ['شوكولاته'],
+    limit: 1,
+  };
+  assert.deepEqual(grounded(wild, 'بدي إشي لأمي'), {
+    ...base,
+    query: 'ورد',
+    maxMinor: null,
+    minMinor: null,
+    people: null,
+    floor: null,
+    near: false,
+    offersOnly: false,
+    anchor: '',
+    exclude: [],
+    limit: 3,
+  });
+  // Said in words, in digits or in the search in progress.
+  assert.equal(grounded(wild, 'إشي لأمي بتلاتين').maxMinor, 3000);
+  assert.equal(grounded(wild, 'إشي لأمي ٣٠').maxMinor, 3000);
+  const before = {
+    query: 'ورد',
+    maxMinor: 8000,
+    minMinor: null,
+    people: null,
+    floor: null,
+    offersOnly: false,
+    near: false,
+    exclude: [],
+  };
+  assert.equal(grounded(wild, 'جيبتي ما بتسمح', before).maxMinor, 8000);
+  assert.equal(grounded({ ...wild, maxMinor: null }, 'ما بهم المصاري', before).maxMinor, null);
+});
+test('the paid model is asked only when the words are not understood', () => {
+  const mall = new Set(['قهو', 'بيتزا', 'ورد']);
+  const asks = (text: string) => needsInterpretation(read(text), mall, text);
+  for (const text of [
+    'بدي قهوة',
+    'بدي بيتزا لشخصين',
+    'بدي لابتوب',
+    'بدي ساعة ذكية',
+    'شو في عروض؟',
+    'وين المصعد؟',
+  ])
+    assert.equal(asks(text), false, text);
+  for (const text of ['بدي إشي يدفيني', 'بدي هدية لأمي', 'وين بصف سيارتي', 'معزوم على عرس ومش عارف شو ألبس'])
+    assert.equal(asks(text), true, text);
 });

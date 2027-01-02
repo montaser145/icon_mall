@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { t } from '../i18n';
-import { api, ApiFault, errorText, type Active, type Mall } from './api';
+import { api, ApiFault, errorText, type Active, type Mall, uuid } from './api';
 import { Annual, Terms } from './Terms';
 import Invoices from './Invoices';
 import { type BillingData, type Send, code } from './billingTypes';
@@ -61,7 +61,7 @@ export default function Billing({ s, run }: { s: Active; run: (fn: () => Promise
     run(async () => {
       report('');
       const summary = JSON.stringify([op, body, revision]);
-      const nonce = pending.current?.summary === summary ? pending.current.nonce : crypto.randomUUID();
+      const nonce = pending.current?.summary === summary ? pending.current.nonce : uuid();
       pending.current = { summary, nonce };
       const result = await api<{ number?: string; invoiceId?: string }>('/commands/' + op, {
         body,

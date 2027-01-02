@@ -140,3 +140,17 @@ fieldset .f {
     padding-inline: 8px;
   }
 }
+
+.shell .live-actions {
+  display:grid;
+  gap:10px;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));
+}
+.shell .live-actions:empty { display:none }
+.shell .live-actions .btn { display:flex; align-items:center; gap:8px; min-height:50px; justify-content:center; white-space:normal }
+.shell .live-actions svg { flex:none }
+.shell .store-snapshot:has(>:nth-child(4):last-child) { grid-template-columns:repeat(4,minmax(0,1fr)) }
+@media(max-width:760px) {
+  .shell .live-actions,.shell .store-snapshot:has(>:nth-child(4):last-child) { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .shell .live-actions .btn { padding-inline:5px; font-size:.9rem }
+}

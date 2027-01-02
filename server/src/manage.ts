@@ -69,7 +69,9 @@ export async function management(tx: Tx, a: Actor, query: unknown, provider?: En
     from store_service where mall_id=${a.mallId} and store_id=${a.storeId}`)
     ).rows[0];
     const zone = (await tx.execute(sql`select timezone from mall where id=${a.mallId}`)).rows[0].timezone;
-    return { revision: 0, ...row, zone, units: (await tx.execute(sql`select * from vacant_units()`)).rows };
+    const { placed } = (await tx.execute(sql`select store_placed() as placed`)).rows[0];
+    const units = placed ? (await tx.execute(sql`select * from vacant_units()`)).rows : [];
+    return { revision: 0, ...row, zone, placed, units };
   }
   requireAccess(canCreate(a) || canMove(a));
   return {
@@ -180,6 +182,8 @@ export async function manage(
       update = sql`hours=${c.hours ? JSON.stringify(c.hours) : null}::jsonb,closed_until=${close}`;
     } else if (c.op === 'move') {
       requireAccess(old.status !== 'pending', 409);
+      // A store without a unit has nothing to move from. Management gives it the first one, with its place in the directory.
+      requireAccess((await tx.execute(sql`select store_placed() as ok`)).rows[0].ok, 409);
       requireAccess((await tx.execute(sql`select from vacant_units() where id=${c.unit}`)).rowCount, 409);
       update = sql`target=${c.unit},note=${c.note},status='pending',reason=null`;
     } else {

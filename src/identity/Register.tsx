@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiFault, digits, errorText, type Active } from './api';
+import { api, ApiFault, digits, errorText, type Active, uuid } from './api';
 import { description, PromiseDetails, type Outcome, type Quote } from './Coupon';
-import { t } from '../i18n';
+import { n, t } from '../i18n';
+import { toLocal } from './mallTime';
+import type { Label } from './directoryTypes';
 
 type Result = {
   inventory?: { physical: number | null; held: number; available: number | null };
@@ -9,6 +11,10 @@ type Result = {
   quote?: Quote;
   replayed?: boolean;
   attemptId: string;
+  mine?: boolean;
+  usedAt?: number;
+  title?: Label;
+  timezone?: string;
 };
 const normalize = (x: string) => digits(x).toUpperCase().replace(/[ -]/g, '');
 const valid = (x: string) => /^[A-Z0-9]{12}$/.test(x);
@@ -92,7 +98,8 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
     [busy, wait] = useState(false),
     [retry, uncertain] = useState(false);
   const lock = useRef(false),
-    key = useRef('');
+    key = useRef(''),
+    doubt = useRef(false);
   const stop = useCallback((failure: boolean) => {
     scan(false);
     if (failure)
@@ -112,7 +119,7 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
       scan(false);
       warn('');
       if (op === 'check') {
-        key.current = crypto.randomUUID();
+        key.current = uuid();
         set(undefined);
       }
       try {
@@ -122,10 +129,19 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
           nonce: op === 'redeem' ? key.current : undefined,
         });
         set(response);
+        doubt.current = false;
         uncertain(false);
       } catch (e) {
         if (e instanceof ApiFault && [401, 403, 409].includes(e.status)) sync();
-        if (op === 'redeem' && (!(e instanceof ApiFault) || e.status >= 500)) {
+        // While a result is unknown, no refusal of the question itself is an answer to it.
+        if (
+          op === 'redeem' &&
+          (!(e instanceof ApiFault) ||
+            e.status >= 500 ||
+            e.status === 429 ||
+            (doubt.current && e.status !== 422))
+        ) {
+          doubt.current = true;
           uncertain(true);
           warn(
             t(
@@ -135,6 +151,7 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
           );
         } else {
           set(undefined);
+          doubt.current = false;
           uncertain(false);
           warn(errorText(e));
         }
@@ -225,6 +242,16 @@ export default function Register({ s, sync }: { s: Active; sync: () => void }) {
                     : t('تأكيد الصرف', 'Confirm redemption')}
                 </button>
               </>
+            )}
+            {result.result === 'used' && result.usedAt && (
+              <p className="cp-used">
+                <b dir="auto">{n(result.title)}</b> ·{' '}
+                <bdi dir="ltr">{toLocal(result.usedAt, result.timezone!).replace('T', ' ')}</bdi>
+                <br />
+                {result.mine
+                  ? t('صُرف من حسابك أنت.', 'Redeemed from your own account.')
+                  : t('صُرف من حساب موظف آخر.', 'Redeemed from another staff account.')}
+              </p>
             )}
             {!retry && (
               <button className="btn cp-reset" onClick={reset}>
