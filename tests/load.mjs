@@ -33,6 +33,15 @@ pool.on('connect', (client) => {
   const query = client.query.bind(client);
   client.query = (...args) => {
     const start = performance.now();
+    // pool.query passes a callback for single-statement requests.
+    const callback = args.at(-1);
+    if (typeof callback === 'function') {
+      args[args.length - 1] = (...values) => {
+        timings.push(performance.now() - start);
+        return callback(...values);
+      };
+      return query(...args);
+    }
     const result = query(...args);
     if (!result?.then) return result;
     return result.then((value) => {

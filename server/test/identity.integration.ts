@@ -103,7 +103,11 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 32);
+  assert.equal(await migrate(owner, name), 34);
+  assert.deepEqual(
+    (await owner.query('select name from icon_migrations order by name desc limit 2')).rows.map((r) => r.name),
+    ['034_visitor_latency.sql', '033_visitor_read.sql'],
+  );
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
   b = await provision(owner, { kind: 'mall', name: 'ب' });

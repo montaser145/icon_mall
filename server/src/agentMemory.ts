@@ -48,7 +48,8 @@ export async function activate(tx: Tx, v: Visit, id: string | null) {
 }
 export async function thread(tx: Tx, v: Visit, id: string, create = false) {
   if (create && id !== v.active) {
-    const inserted = await tx.execute<Thread>(sql`insert into agent_thread(mall_id,visitor_id,session_id,id,expires_at,transient)
+    const inserted =
+      await tx.execute<Thread>(sql`insert into agent_thread(mall_id,visitor_id,session_id,id,expires_at,transient)
  values(scope_id('mall'),${v.visitor},${v.id},${id},${deadline(v)},${!v.days}) on conflict do nothing
  returning id,revision,generation,state,pinned,transient`);
     // The new row is already locked by this transaction. Existing threads still require a scoped lookup.
@@ -95,22 +96,24 @@ async function preference(tx: Tx) {
   return pref ?? null;
 }
 export async function snapshot(tx: Tx, v: Visit, row: Thread | null) {
-  const { rows: threads } = await tx.execute<{
-    id: string;
-    revision: number;
-    pinned: boolean;
-    topic: string;
-    tool: string;
-  }>(sql`select id,revision,pinned,
- state->'call'->>'query' as topic,state->'call'->>'tool' as tool,
- floor(extract(epoch from updated_at)*1000)::float8 as at
- from agent_thread where state is not null and not deleted and expires_at>now() order by pinned desc,updated_at desc limit 50`);
+  const {
+    rows: [{ threads, saved }],
+  } = await tx.execute<{
+    threads: { id: string; revision: number; pinned: boolean; topic: string; tool: string; at: number }[];
+    saved: Preference | null;
+  }>(sql`select coalesce((select json_agg(t) from (
+    select id,revision,pinned,state->'call'->>'query' as topic,state->'call'->>'tool' as tool,
+      floor(extract(epoch from updated_at)*1000)::float8 as at
+    from agent_thread where state is not null and not deleted and expires_at>now()
+    order by pinned desc,updated_at desc limit 50) t),'[]'::json) as threads,
+    (select json_build_object('revision',revision,'filters',filters) from agent_preference
+      where expires_at>now() order by transient asc limit 1 for update) as saved`);
   return {
     days: v.days,
     currency: v.currency,
     threads,
     active: row ? active(row) : null,
-    saved: await preference(tx),
+    saved,
   };
 }
 export async function memory(

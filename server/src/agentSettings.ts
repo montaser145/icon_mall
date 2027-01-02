@@ -53,6 +53,15 @@ async function scope(tx: Tx, a: Actor, mallId?: string) {
   requireAccess((await tx.execute(sql`select id from mall where id=${mall}`)).rowCount, 404);
   return mall;
 }
+export type StoreTime = { id: string; hours: Options['hours'] | null; until_ms: number | null };
+export function effectiveHours(settings: Options | null, times: StoreTime[]) {
+  if (!settings) return defaults;
+  for (const row of times) {
+    const h = row.until_ms != null ? { ...defaults.hours, days: [] } : row.hours;
+    if (h) settings.exceptions.unshift({ storeId: row.id, hours: h });
+  }
+  return settings;
+}
 export async function policy(tx: Tx, includeStoreHours = true) {
   const {
     rows: [p],
@@ -67,13 +76,8 @@ export async function policy(tx: Tx, includeStoreHours = true) {
     sql`select settings,enabled,monthly::float8,daily::float8,per_session::float8 as "perSession",revision::text from agent_policy where mall_id=scope_id('mall')`,
   );
   if (p && includeStoreHours) {
-    const times = await tx.execute<{ id: string; hours: Options['hours'] | null; until_ms: number | null }>(
-      sql`select * from store_times()`,
-    );
-    for (const row of times.rows) {
-      const h = row.until_ms != null ? { ...defaults.hours, days: [] } : row.hours;
-      if (h) p.settings.exceptions.unshift({ storeId: row.id, hours: h });
-    }
+    const times = await tx.execute<StoreTime>(sql`select * from store_times()`);
+    effectiveHours(p.settings, times.rows);
   }
   return p ?? { settings: defaults, enabled: false, monthly: 0, daily: 0, perSession: 0, revision: '0' };
 }

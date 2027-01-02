@@ -8,15 +8,19 @@ import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Fault, requireAccess } from './access.ts';
-import { bindGuest, type DB, type Tx } from './db.ts';
+import type { DB, Tx } from './db.ts';
 import { interpret, type Engine, type Intent, type Mode } from './agentProvider.ts';
 import { classify, answer, grounded, type Metrics } from './agentTools.ts';
 
-import { activate, memory, memoryQuery, record, snapshot, thread, type Visit } from './agentMemory.ts';
+import { memory, memoryQuery, snapshot, thread, type Visit } from './agentMemory.ts';
 import { about, remember, redact } from './agentContext.ts';
 type Decision = { ambiguous?: boolean; mode: Mode; call?: Intent; revision?: number; generation?: number };
-const nonceOf = (r: FastifyRequest) => z.string().min(8).max(128).parse(r.headers['idempotency-key']);
-const mallOf = (r: FastifyRequest) => z.strictObject({ mallId: z.uuid() }).parse(r.params).mallId;
+const nonceSchema = z.string().min(8).max(128);
+const nonceOf = (r: FastifyRequest) => nonceSchema.parse(r.headers['idempotency-key']);
+const mallParams = z.strictObject({ mallId: z.uuid() });
+const impressions = z.strictObject({ items: z.array(z.uuid()).min(1).max(30) });
+const empty = z.strictObject({});
+const mallOf = (r: FastifyRequest) => mallParams.parse(r.params).mallId;
 const bodySchema = z.strictObject({
   message: z.string().trim().min(1).max(400),
   lang: z.enum(['ar', 'en']),
@@ -50,23 +54,10 @@ export function agentRoutes(
     const mall = mallOf(r);
     const { subject, digest } = credentials(r, mall);
     return db.transaction(async (tx) => {
-      await bindGuest(tx, mall, subject);
       const {
         rows: [visit],
-      } = await tx.execute<Visit>(sql`select v.id,v.visitor_id as visitor,v.active_thread as active,m.currency
-  from guest_session v join mall m on m.id=v.mall_id
-  where v.token_digest=${digest} and v.mall_id=${mall} and v.expires_at>now() and v.revoked_at is null and m.active
-  and (m.saas_end is null or m.saas_end>now()) for update of v`);
+      } = await tx.execute<Visit>(sql`select * from lock_visit(${mall},${subject},${digest})`);
       requireAccess(visit, 401);
-      await tx.execute(
-        sql`select set_config('icon.visit',${visit.id},true),pg_advisory_xact_lock_shared(hashtextextended(${'ai:' + mall},0)),pg_advisory_xact_lock(hashtextextended(${'memory:' + visit.visitor},0))`,
-      );
-      const {
-        rows: [config],
-      } = await tx.execute<{ days: number }>(
-        sql`select (settings->>'keepDays')::int as days from agent_policy where mall_id=${mall}`,
-      );
-      visit.days = config?.days ?? 0;
       return work(tx, visit);
     });
   }
@@ -75,7 +66,7 @@ export function agentRoutes(
     url: '/v1/visitor/:mallId/personal',
     config: { rateLimit: perVisit },
     handler: async (r) => {
-      z.strictObject({}).parse(r.query);
+      empty.parse(r.query);
       requireAccess(r.method !== 'POST' || !!r.body, 422);
       const data = await authorized(r, (tx, v) =>
         personal(
@@ -97,7 +88,7 @@ export function agentRoutes(
       // Everyone on the mall Wi-Fi shares one address. Each visitor has a limit of their own on messages.
       config: { rateLimit: op === 'complaint' ? { max: 60, timeWindow: 60000 } : perVisit },
       handler: async (r) => {
-        if (post) z.strictObject({}).parse(r.query);
+        if (post) empty.parse(r.query);
         const data = await authorized(r, (tx, v) =>
           guestSupport(tx, v.visitor, op, post ? r.body : r.query, post ? nonceOf(r) : undefined),
         );
@@ -111,7 +102,7 @@ export function agentRoutes(
     config: { rateLimit: perVisit },
     handler: async (r) => {
       const post = r.method === 'POST';
-      z.strictObject({}).parse(r.query);
+      empty.parse(r.query);
       requireAccess(!post || !!r.body, 422);
       const data = await authorized(r, (tx, v) =>
         wallet(tx, secret, mallOf(r), v.visitor, post ? r.body : undefined, post ? nonceOf(r) : undefined),
@@ -127,7 +118,7 @@ export function agentRoutes(
     handler: async (r) => {
       const post = r.method === 'POST';
       requireAccess(!post || !!r.body, 422);
-      z.strictObject({}).parse(r.query);
+      empty.parse(r.query);
       return {
         ok: true,
         requestId: r.id,
@@ -161,14 +152,16 @@ export function agentRoutes(
     },
   });
   app.post('/v1/visitor/:mallId/impressions', { config: { rateLimit: perVisit } }, async (r) => {
-    z.strictObject({}).parse(r.query);
-    const { items } = z.strictObject({ items: z.array(z.uuid()).min(1).max(30) }).parse(r.body);
-    return authorized(r, async (tx) => {
-      await tx.execute(
-        sql`select capture_views(array(select jsonb_array_elements_text(${JSON.stringify(items)}::jsonb)::uuid))`,
-      );
-      return { ok: true, requestId: r.id, data: { recorded: true } };
-    });
+    empty.parse(r.query);
+    const { items } = impressions.parse(r.body);
+    const mall = mallOf(r);
+    const { subject, digest } = credentials(r, mall);
+    // A single statement is atomic. capture_views only runs for a verified visit.
+    const seen =
+      await db.execute(sql`select capture_views(array(select jsonb_array_elements_text(${JSON.stringify(items)}::jsonb)::uuid))
+      from lock_visit(${mall},${subject},${digest})`);
+    requireAccess(seen.rowCount, 401);
+    return { ok: true, requestId: r.id, data: { recorded: true } };
   });
   app.post(
     '/v1/visitor/:mallId/agent',
@@ -180,61 +173,60 @@ export function agentRoutes(
       const body = bodySchema.parse(r.body);
       const nonce = nonceOf(r);
       const signature = createHmac('sha256', secret).update(JSON.stringify(body)).digest('hex');
-      async function prepare(tx: Tx, v: Visit) {
+      async function prepare(tx: Tx, checked: () => void) {
+        const {
+          rows: [turn],
+        } = await tx.execute<{
+          visit: Visit;
+          status: number;
+          turn_id: string;
+          prior: Decision | null;
+          fresh: boolean;
+          memory: Awaited<ReturnType<typeof thread>>;
+        }>(sql`select to_jsonb(v) as visit, q.* from lock_visit(${mall},${subject},${digest}) v
+          cross join lateral open_question(${nonce},${signature},${body.conversation},${perMinute},v.days) q`);
+        requireAccess(turn, 401);
+        const v = turn.visit;
         const session = v.id;
-        type Turn = { id: string; digest: string; decision: Decision | null };
-        // Only retries need a second lookup. Keep the digest check on both paths.
-        const inserted =
-          await tx.execute<Turn>(sql`insert into agent_turn(mall_id,session_id,nonce,digest,conversation)
-            values(${mall},${session},${nonce},${signature},${body.conversation})
-            on conflict do nothing returning id,digest,decision`);
-        const turn =
-          inserted.rows[0] ??
-          (
-            await tx.execute<Turn>(
-              sql`select id,digest,decision from agent_turn where session_id=${session} and nonce=${nonce}`,
-            )
-          ).rows[0];
-        requireAccess(turn && turn.digest === signature, 409);
-        if (inserted.rowCount) {
-          const {
-            rows: [recent],
-          } = await tx.execute<{ n: number }>(
-            sql`select count(*)::int as n from agent_turn where session_id=${session} and created_at>now()-interval '1 minute'`,
-          );
-          requireAccess(recent.n <= perMinute, 429);
-        }
-        const row = await thread(tx, v, body.conversation, !turn.decision);
-        const rev = turn.decision?.revision ?? body.revision ?? row.revision;
-        const generation = turn.decision?.generation ?? body.generation ?? 1;
+        requireAccess(turn.status === 200, turn.status);
+        const row = turn.memory;
+        const rev = turn.prior?.revision ?? body.revision ?? row.revision;
+        const generation = turn.prior?.generation ?? body.generation ?? 1;
         requireAccess(
           row.revision === rev &&
             row.generation === generation &&
-            (!turn.decision || turn.decision.revision !== undefined),
+            (!turn.prior || turn.prior.revision !== undefined),
           409,
         );
-        if (!turn.decision && v.active !== row.id) await activate(tx, v, row.id);
-        const { unclear, selection: next } = await classify(
+        // A streaming retry may also have joined an ordinary JSON request.
+        checked();
+        const {
+          context,
+          unclear,
+          selection: next,
+        } = await classify(
           tx,
           redact(body.message),
           row.state,
           v.currency,
           // Without a decision the first run was cut off, perhaps after paying. Finish it without paying again.
-          !!inserted.rowCount && body.consent && !!provider,
+          turn.fresh && body.consent && !!provider,
         );
-        const selection = turn.decision
+        const selection = turn.prior
           ? row.state
-            ? { ...row.state, ambiguous: turn.decision.ambiguous }
+            ? { ...row.state, ambiguous: turn.prior.ambiguous }
             : undefined
           : next;
         return {
+          v,
           row,
+          context,
           request: {
             mall,
             subject,
             session,
-            turn: turn.id,
-            prior: turn.decision,
+            turn: turn.turn_id,
+            prior: turn.prior,
             rev,
             generation,
             selection,
@@ -252,6 +244,7 @@ export function agentRoutes(
         request: Prepared['request'],
         choice: Decision,
         progress: (stage: string) => void,
+        context?: Prepared['context'],
       ) {
         progress('searching');
         requireAccess(row.revision === request.rev && row.generation === request.generation, 409);
@@ -273,20 +266,22 @@ export function agentRoutes(
           request.prior ? undefined : request.turn,
           request.prior ? undefined : metrics,
           progress,
+          context,
         );
         if (!request.prior) {
-          if (metrics.searched && !request.selection?.ambiguous) {
-            const list = (items: Iterable<unknown>) =>
-              sql`select jsonb_array_elements_text(${JSON.stringify([...items])}::jsonb)`;
-            const shown = result.cards.map((c) => c.storeId).filter(Boolean);
-            // "Cheaper" and "something else" continue the same wish.
-            const last = row.state?.task?.call ?? row.state?.call;
-            const fresh = !request.selection || last?.query !== resolved.query;
-            await tx.execute(
-              sql`select capture_demand(${request.turn},array(${list(metrics.categories)})::uuid[],array(${list(metrics.eligible)})::uuid[],
- array(${list(shown)})::uuid[],${fresh},${!shown.length && !metrics.closed},array(${list(metrics.missing)}))`,
-            );
-          }
+          const shown = result.cards.map((c) => c.storeId).filter(Boolean);
+          const last = row.state?.task?.call ?? row.state?.call;
+          const demand =
+            metrics.searched && !request.selection?.ambiguous
+              ? JSON.stringify({
+                  categories: [...metrics.categories],
+                  eligible: [...metrics.eligible],
+                  shown,
+                  fresh: !request.selection || last?.query !== resolved.query,
+                  missed: !shown.length && !metrics.closed,
+                  missing: [...metrics.missing],
+                })
+              : null;
           const selection = {
             ...request.selection,
             placementTurn: request.turn,
@@ -294,21 +289,21 @@ export function agentRoutes(
             skip: request.selection?.skip ?? [],
           };
           const state = remember(row.state, selection, result.cards);
-          await record(tx, v, row, state);
           const decision = {
             ambiguous: request.selection?.ambiguous,
             mode: choice.mode,
-            revision: row.revision,
+            revision: row.revision + 1,
             generation: row.generation,
           };
-          requireAccess(
-            (
-              await tx.execute(
-                sql`update agent_turn set decision=${JSON.stringify(decision)}::jsonb where id=${request.turn} and decision is null`,
-              )
-            ).rowCount,
-            409,
+          const {
+            rows: [saved],
+          } = await tx.execute<{ ok: boolean }>(
+            sql`select save_question(${request.turn},${row.id},${row.revision},${v.days},
+              ${JSON.stringify(state)}::jsonb,${JSON.stringify(decision)}::jsonb,${demand}::jsonb) as ok`,
           );
+          requireAccess(saved.ok, 409);
+          row.revision = decision.revision;
+          row.state = state;
         }
         return {
           ok: true,
@@ -322,12 +317,27 @@ export function agentRoutes(
         };
       }
       async function answerOnce(checked: () => void, progress: (stage: string) => void) {
-        const prepared = await authorized(r, async (tx, v) => {
-          const { row, request } = await prepare(tx, v);
+        if (r.headers.accept === 'text/event-stream') {
+          // Release the connection after a short authenticated read. A burst of
+          // streams should not queue its first feedback behind entire answers.
+          // Only "checking" is available here. Recheck under lock before any work.
+          const visit = await db.execute(sql`select id from visitor_read(${mall},${subject},${digest},false)`);
+          requireAccess(visit.rowCount, 401);
           checked();
+        }
+        const prepared = await db.transaction(async (tx) => {
+          const { v, row, request, context } = await prepare(tx, checked);
           // Local questions need just one locked session and one read of the conversation.
           if (!request.prior && request.useModel && provider) return { request, provider };
-          const answer = await finishTurn(tx, v, row, request, request.prior ?? { mode: 'local' }, progress);
+          const answer = await finishTurn(
+            tx,
+            v,
+            row,
+            request,
+            request.prior ?? { mode: 'local' },
+            progress,
+            context,
+          );
           return { answer };
         });
         if (prepared.answer) return prepared.answer;

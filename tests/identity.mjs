@@ -809,8 +809,11 @@ try {
   const featured = visitor.locator('.live-deals [data-item]');
   await featured.getByText('10.00 ₪').waitFor();
   await check(visitor, 'Live home shows approved offer from this mall');
+  const featuredId = await featured.getAttribute('data-item');
   await featured.locator('a[href^="#v-offer/"]').tap();
-  await visitor.locator('.cat-panel .cp-claim').waitFor();
+  // The home card has a claim link too. Wait for the destination's share action.
+  const detail = visitor.locator(`.cat-panel[data-item="${featuredId}"]:has([data-share])`);
+  await detail.locator('.cp-claim').waitFor();
   assert.equal(await visitor.locator('.cat-panel').count(), 1);
   await visitor.reload();
   await visitor.locator('.cat-panel').getByText('10.00 ₪').waitFor();
@@ -1025,14 +1028,25 @@ try {
   await visitor.getByText('Rose deal').waitFor();
   await check(visitor, 'English catalog and store link');
   // Move the database boundary close, then leave the rendered page untouched.
+  const expiresAt = Date.now() + 2800;
   await owner.query(
     "update catalog_item set approved=approved||jsonb_build_object('end',$2::bigint),candidate=candidate||jsonb_build_object('end',$2::bigint) where store_id=$1 and kind='offer'",
-    [storeId, Date.now() + 2800],
+    [storeId, expiresAt],
   );
+  // A conservative timer may remove a card while the next page is still in transit.
+  // Verify the first committed post-expiry response and its rendered prices.
+  const expiredPage = visitor.waitForResponse(async (r) => {
+    if (!r.url().includes('/catalog?') || !r.ok()) return false;
+    const data = await r.json().catch(() => null);
+    return data?.data?.asOf >= expiresAt;
+  });
   const refreshed = visitor.waitForResponse((r) => r.url().includes('/catalog?'));
   await refocus();
   await refreshed;
   await visitor.getByText('Rose deal').waitFor();
+  const liveItems = (await (await expiredPage).json()).data.items;
+  assert.ok(liveItems.some((i) => i.data.name.en === 'Roses'));
+  assert.ok(!liveItems.some((i) => i.id === featuredId));
   await visitor.getByText('Rose deal').waitFor({ state: 'detached' });
   await visitor.getByText('Roses', { exact: true }).waitFor();
   assert.equal(await visitor.getByText('10.00 ₪').count(), 0);
@@ -1220,7 +1234,9 @@ try {
   await ai.locator('.ag-current').getByText(/20.00/).waitFor();
   await check(ai, 'a lost answer is retried without paying twice, and a side question keeps the task');
   await ai.locator('.ag-result a[href^="#v-map"]').tap();
-  await ai.locator('.geo-stage').waitFor();
+  // The wrapper mounts before the lazy Three.js module. Wait for a drawn map
+  // before testing the return tap, as on the other WebGL screens.
+  await ai.locator('.geo-stage canvas[data-rendered=model], .geo-stage[data-mode=plan] svg[role=img]').first().waitFor({ timeout: 18000 });
   assert.ok(ai.url().includes(storeId));
   await check(ai, 'agent route uses a valid mapped store');
   await ai.locator('a[href="#v-agent"]').tap();

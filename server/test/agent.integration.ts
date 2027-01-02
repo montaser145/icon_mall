@@ -25,6 +25,15 @@ const at = (user: string) => {
 };
 const owner = connect(at(name + '_own'));
 const pool = connect(at(name), 5);
+let trips = 0;
+pool.on('connect', (c) => {
+  c.query = new Proxy(c.query, {
+    apply(target, client, args) {
+      trips++;
+      return Reflect.apply(target, client, args);
+    },
+  });
+});
 const origin = 'http://localhost:3000';
 let app: Awaited<ReturnType<typeof buildApp>>;
 let mall: string;
@@ -205,6 +214,27 @@ test('setup', async () => {
   await sell(stores[3], 'بيتزا عائلية', 6000, { serves: 4 });
   await save();
   guest = await visitor();
+});
+test('a warm local question, fresh QR and impression have bounded database round trips', async () => {
+  const who = client();
+  trips = 0;
+  const scan = await who(`visitor/${mall}/session`, { zone: 'floor-0-gate-a' });
+  const qr = trips;
+  assert.equal(scan.data.location.slug, 'floor-0-gate-a');
+  await ask(who, 'بدي ورد');
+  trips = 0;
+  const coffee = await ask(who, 'بدي قهوة');
+  const question = trips;
+  assert.equal(coffee.cards[0].title, 'قهوة عربية');
+  assert.equal(coffee.from, undefined);
+  trips = 0;
+  const seen = await who(`visitor/${mall}/impressions`, { items: [coffee.cards[0].itemId] });
+  assert.ok(seen.data.recorded);
+  const impressions = trips;
+  const cookie = 'icon_device=' + 'a'.repeat(64) + '; icon_guest_' + mall + '=' + 'b'.repeat(64);
+  await who(`visitor/${mall}/impressions`, { items: [coffee.cards[0].itemId] }, 401, { cookie });
+  console.log('database calls including begin/commit', { qr, question, impressions });
+  assert.ok(qr === 1 && question <= 8 && impressions === 1);
 });
 test('everyday Palestinian phrasing finds the product without paying for a model', async () => {
   for (const [message, title] of [

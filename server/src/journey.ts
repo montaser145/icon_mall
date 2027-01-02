@@ -6,8 +6,8 @@ import { requireAccess } from './access.ts';
 import { thread, type Visit } from './agentMemory.ts';
 import { open, type Item } from './agentTools.ts';
 import { policy } from './agentSettings.ts';
-import { catalogClock, personal, wake } from './catalog.ts';
-import { position, edition, listed, route, together } from './directory.ts';
+import { catalogClock, personal, wake, type MallClock } from './catalog.ts';
+import { resolvePosition, visitMarker, type Marker, listed, route, together } from './directory.ts';
 
 const id = z.uuid(),
   money = z.int().min(0).max(999999999);
@@ -85,66 +85,97 @@ type Prepare = Extract<z.infer<typeof command>, { op: 'prepare' }>;
 
 async function current(tx: Tx) {
   const {
-    rows: [head],
-  } = await tx.execute<{ revision: string; budget: number | null }>(
-    sql`select revision,budget::float8 from journey where expires_at>now()`,
-  );
-  const stops = head
-    ? (
-        await tx.execute<Stop>(sql`select id,store_id as "storeId",item_id as "itemId",source,people,quote,state,paid::float8 as "paidMinor"
- from journey_stop order by position`)
-      ).rows
-    : [];
-  return { revision: head?.revision ?? null, budget: head?.budget ?? null, stops } as Plan;
+    rows: [plan],
+  } = await tx.execute<Plan>(sql`select j.revision,j.budget::float8,
+    coalesce((select jsonb_agg(to_jsonb(t)-'position' order by t.position) from (
+      select s.position,s.id,s.store_id as "storeId",s.item_id as "itemId",s.source,s.people,
+        s.quote,s.state,s.paid::float8 as "paidMinor"
+      from journey_stop s where s.mall_id=j.mall_id and s.visitor_id=j.visitor_id
+    ) t),'[]'::jsonb) as stops from journey j where j.expires_at>now()`);
+  return plan ?? { revision: null, budget: null, stops: [] };
 }
 
-async function live(tx: Tx, v: Visit) {
-  const map = await edition(tx);
+// Reads only need the sources referenced by this plan. Commands may add
+// stops or confirm a previously prepared proposal, so check every source.
+async function live(tx: Tx, v: Visit, existing?: Stop[]) {
+  const assistant = !existing || existing.some((s) => s.source === 'assistant');
+  const shop = !existing || existing.some((s) => s.source === 'catalog');
   const {
     rows: [clock],
-  } = await tx.execute<{ day: number; minute: number; expiresAt: number }>(sql`
- select extract(dow from t)::int as "day", (extract(hour from t)*60+extract(minute from t))::int as "minute",
+  } = await tx.execute<
+    MallClock & {
+      day: number;
+      minute: number;
+      expiresAt: number;
+      marker: Marker | null;
+      map_id: string;
+      revision: number;
+      asset: string;
+      generation: string;
+    }
+  >(sql`
+ select v.map_id,v.revision,v.asset,v.generation,${visitMarker} as marker,timezone,floor(extract(epoch from now())*1000)::text as ms,
+ floor(extract(epoch from saas_end)*1000)::text as paid,extract(dow from t)::int as "day", (extract(hour from t)*60+extract(minute from t))::int as "minute",
  (extract(epoch from ((t::date+case when late and closes>extract(hour from t)*60+extract(minute from t) then 0 else 1 end)::timestamp
   +make_interval(mins=>case when late then closes else 0 end)) at time zone timezone)*1000)::float8 as "expiresAt"
- from (select now() at time zone timezone t,timezone,closes,coalesce(closes<opens,false) as late from mall m
+ from (select now() at time zone timezone t,timezone,saas_end,closes,coalesce(closes<opens,false) as late from mall m
   left join (select mall_id,(settings#>>'{hours,opens}')::int as opens,(settings#>>'{hours,closes}')::int as closes from agent_policy) h on h.mall_id=m.id
-  where m.id=scope_id('mall')) c`);
+  where m.id=scope_id('mall')) c
+ cross join (select ${v.id}::uuid as id, id as map_id, revision, asset, public_generation as generation
+   from map_version where mall_id=scope_id('mall') and published_at is not null) v`);
+  requireAccess(clock, 404);
+  const map = {
+    id: clock.map_id,
+    revision: clock.revision,
+    asset: clock.asset,
+    generation: clock.generation,
+  };
   const stores = await listed(tx, map);
-  const origin = (await position(tx, v.id, map, stores))?.nodeId ?? null;
-  const p = await policy(tx);
+  const origin = resolvePosition(clock.marker, stores)?.nodeId ?? null;
+  const p = assistant ? await policy(tx) : null;
   // The same for every visitor. Those asking at the same moment share one query, and nothing is kept.
-  const offers = await personal(
-    tx,
-    await together(
-      'visits:' + map.generation,
-      async () => (await tx.execute<Item>(sql`select * from visit_inventory()`)).rows,
-    ),
-  );
-  const shelves = await together(
-    'shelves:' + map.generation,
-    async () =>
-      (
-        await tx.execute<Item>(
-          sql`select id,store_id,kind,data,boundary from shelf_catalog() where kind in ('offer','product')`,
-        )
-      ).rows,
-  );
+  const offers = assistant
+    ? await personal(
+        tx,
+        await together(
+          'visits:' + map.generation,
+          async () => (await tx.execute<Item>(sql`select * from visit_inventory()`)).rows,
+        ),
+      )
+    : [];
+  const shelves = shop
+    ? await together(
+        'shelves:' + map.generation,
+        async () =>
+          (
+            await tx.execute<Item>(
+              sql`select id,store_id,kind,data,boundary from shelf_catalog() where kind in ('offer','product')`,
+            )
+          ).rows,
+      )
+    : [];
   const catalog = await personal(tx, shelves);
   // A coupon in the wallet keeps its price, also when the offer is gone for everyone else, and after it was used.
-  const promised = (
-    await tx.execute<Item>(sql`select distinct on (offer_id) offer_id as id,store_id,'offer' as kind,
+  const promised =
+    assistant || shop
+      ? (
+          await tx.execute<Item>(sql`select distinct on (offer_id) offer_id as id,store_id,'offer' as kind,
  jsonb_build_object('name',promise->'title','priceMinor',promise->'priceMinor') as data,
  floor(extract(epoch from expires_at)*1000)::bigint as boundary
  from coupon where cancelled_at is null and (redeemed_at is not null or expires_at>now())
  order by offer_id,redeemed_at nulls first`)
-  ).rows;
+        ).rows
+      : [];
   function quote(target: Target): Quote | null {
     const store = stores.find((s) => s.id === target.storeId);
     if (!store) return null;
     const product = target.source !== 'directory';
     const ai = target.source === 'assistant';
-    const hours = p.settings.exceptions.find((e) => e.storeId === store.id)?.hours ?? p.settings.hours;
-    if (ai && (!p.enabled || !open(hours, clock.day, clock.minute))) return null;
+    if (ai) {
+      if (!p?.enabled) return null;
+      const hours = p.settings.exceptions.find((e) => e.storeId === store.id)?.hours ?? p.settings.hours;
+      if (!open(hours, clock.day, clock.minute)) return null;
+    }
     const wanted = (x: Item) => x.store_id === store.id && x.id === target.itemId;
     const row = product ? (promised.find(wanted) ?? (ai ? offers : catalog).find(wanted)) : undefined;
     if (product && !row) return null;
@@ -168,7 +199,7 @@ async function live(tx: Tx, v: Visit) {
       validUntil: row ? Number(row.boundary) : null,
     };
   }
-  const { timezone, asOf, soonest } = await catalogClock(tx, map.generation);
+  const { timezone, asOf, soonest } = await catalogClock(tx, map.generation, clock);
   return {
     quote,
     meta: {
@@ -325,7 +356,7 @@ export async function journey(
   let plan = await current(tx);
   const cmd = body === undefined ? null : command.parse(body);
   if (!plan.revision && !cmd && !query) return { plan: null };
-  const env = await live(tx, v);
+  const env = await live(tx, v, cmd ? undefined : plan.stops);
   const response = () => ({ ...env.meta, plan: plan.revision ? project(plan, env) : null });
   const next = () => plan.stops.find((s) => s.state === 'todo');
   if (query) {

@@ -344,7 +344,7 @@ test('a new entrance is on the map of the next visitor at once', async () => {
   });
   assert.ok(!JSON.stringify((await v(`visitor/${mall}/directory`)).data).includes('غرفة الرضاعة'));
 });
-test('a visitor who leaves in the middle does not stop the server', async () => {
+test('a visitor who leaves in the middle does not stop the server', async (t) => {
   const address = await app.listen({ port: 0, host: '127.0.0.1' });
   const open = await fetch(`${address}/v1/visitor/${mall}/session`, {
     method: 'POST',
@@ -376,6 +376,40 @@ test('a visitor who leaves in the middle does not stop the server', async () => 
   await new Promise((r) => setTimeout(r, 400));
   assert.equal((await fetch(address + '/health/live').catch(() => ({ status: 0 }))).status > 0, true);
   assert.equal((await say(await visitor(), 'بدي قهوة')).cards.length, 1);
+  await t.test('checking arrives before the turn lock, but revocation still prevents an answer', async () => {
+    const { data } = await open.json();
+    const nonce = randomUUID();
+    const send = () => fetch(`${address}/v1/visitor/${mall}/agent`, {
+      method: 'POST',
+      signal: AbortSignal.timeout(5000),
+      headers: { origin, cookie, accept: 'text/event-stream', 'content-type': 'application/json', 'idempotency-key': nonce },
+      body: JSON.stringify({ message: 'بدي قهوة', lang: 'ar', conversation: randomUUID(), consent: false }),
+    });
+    const hold = await owner.connect();
+    try {
+      await hold.query('begin');
+      await hold.query('update guest_session set revoked_at=now() where mall_id=$1 and id=$2', [mall, data.sessionId]);
+      // The uncommitted revocation blocks the write, but not the initial scoped read.
+      const response = await send();
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+      const first = (await reader.read()).value;
+      assert.match(first ?? '', /event: progress\ndata: {"stage":"checking"}/);
+      await hold.query('commit');
+      let text = first ?? '';
+      for (;;) {
+        const part = await reader.read();
+        if (part.done) break;
+        text += part.value;
+      }
+      assert.match(text, /event: error\ndata: {"status":401}/);
+      assert.doesNotMatch(text, /event: answer/);
+      assert.equal((await send()).status, 401);
+      assert.equal((await owner.query('select from agent_turn where nonce=$1', [nonce])).rowCount, 0);
+    } finally {
+      await hold.query('rollback');
+      hold.release();
+    }
+  });
 });
 test('a store closed for a while: directory yes, sales no, issued coupons yes', async () => {
   const info = await view(keeper);

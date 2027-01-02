@@ -2,10 +2,11 @@ import { spoken } from './agentLanguage.ts';
 import { allowed, chat, clean, continuation, type Selection, type Working } from './agentContext.ts';
 import { sql } from 'drizzle-orm';
 import type { Tx } from './db.ts';
-import { position, distances, edition, listed, overview, together } from './directory.ts';
+import { position, distances, listed, overview, together } from './directory.ts';
 import type { entries } from './directory.ts';
 import { catalogClock, type MallClock, personal, wake } from './catalog.ts';
-import { policy, type Options } from './agentSettings.ts';
+import { requireAccess } from './access.ts';
+import { effectiveHours, type StoreTime, type Options } from './agentSettings.ts';
 import type { Context, Intent, Mode } from './agentProvider.ts';
 
 type Label = { ar: string; en: string };
@@ -76,7 +77,16 @@ const norm = (x: string) =>
     .replace(/ى/g, 'ي')
     .replace(/[^\p{L}\d]+/gu, ' ')
     .trim();
-const names = (n: Label) => [norm(n.ar), norm(n.en)].filter(Boolean);
+// Public labels are immutable within a map generation. A weak key lets them
+// leave memory with the map, without indexing any visitor text.
+const normalized = new WeakMap<Label, string[]>();
+function names(n: Label) {
+  const cached = normalized.get(n);
+  if (cached) return cached;
+  const result = [norm(n.ar), norm(n.en)].filter(Boolean);
+  normalized.set(n, result);
+  return result;
+}
 const includes = (s: string, w: string) => !!w && (' ' + s + ' ').includes(' ' + w + ' ');
 const aliases: Record<string, string> = {
   pizza: 'بيتزا',
@@ -528,14 +538,54 @@ export function grounded(call: Intent, message: string, before?: Context): Inten
     limit: 3,
   };
 }
-export async function classify(tx: Tx, text: string, state: Working | null, currency?: string, ask = false) {
-  const { settings, enabled } = await policy(tx);
-  const map = await edition(tx);
+// Used only within the current transaction. After a provider call the data
+// must be read again, including store hours and the current map generation.
+async function readContext(tx: Tx, text: string) {
+  const {
+    rows: [data],
+  } = await tx.execute<
+    MallClock & {
+      id: string;
+      revision: number;
+      asset: string;
+      generation: string;
+      currency: string;
+      day: number;
+      minute: number;
+      settings: Options | null;
+      enabled: boolean;
+      times: StoreTime[];
+    }
+  >(sql`select v.id,v.revision,v.asset,v.public_generation as generation,
+      m.currency,m.timezone,floor(extract(epoch from now())*1000)::text as ms,
+      floor(extract(epoch from m.saas_end)*1000)::text as paid,
+      extract(dow from localtime_at)::int as day,
+      (extract(hour from localtime_at)*60+extract(minute from localtime_at))::int as minute,
+      p.settings,coalesce(p.enabled,false) as enabled,
+      coalesce((select json_agg(t) from store_times() t),'[]'::json) as times
+    from map_version v join mall m on m.id=v.mall_id
+    left join agent_policy p on p.mall_id=m.id
+    cross join lateral (select now() at time zone m.timezone as localtime_at) l
+    where v.mall_id=scope_id('mall') and v.published_at is not null`);
+  requireAccess(data, 404);
+  const { id, revision, asset, generation, settings, times, enabled, ...clock } = data;
+  const map = { id, revision, asset, generation };
+  const p = { enabled, settings: effectiveHours(settings, times) };
   const stores = await listed(tx, map);
-  const { places } = await overview(tx, map);
-  const call = parse(text, stores, settings, places);
-  if (chat(text))
-    return { call, enabled, unclear: false, selection: { call, skip: [], aside: 'chat' as const } };
+  const info = await overview(tx, map);
+  const local = parse(text, stores, p.settings, info.places);
+  return { map, stores, p, info, local, clock };
+}
+export async function classify(tx: Tx, text: string, state: Working | null, currency?: string, ask = false) {
+  const context = await readContext(tx, text);
+  const {
+    map,
+    stores,
+    p: { settings, enabled },
+    info: { places, categories },
+    local: call,
+  } = context;
+  if (chat(text)) return { context, unclear: false, selection: { call, skip: [], aside: 'chat' as const } };
   // In a follow-up a number may stand alone, written as a word: "خليها بخمسين", "احنا أربعة".
   const numbers = state ? spell(spoken(text)) : text;
   const selection =
@@ -548,12 +598,8 @@ export async function classify(tx: Tx, text: string, state: Working | null, curr
     !selection &&
     !foreign &&
     call.tool === 'recommend' &&
-    needsInterpretation(
-      call,
-      vocabularyOf(await inventory(tx, map.generation), stores, (await overview(tx, map)).categories),
-      text,
-    );
-  return { call, enabled, selection, unclear };
+    needsInterpretation(call, vocabularyOf(await inventory(tx, map.generation), stores, categories), text);
+  return { context, selection, unclear };
 }
 
 export function open(h: Options['hours'], day: number, minute: number) {
@@ -580,12 +626,9 @@ export async function answer(
   freshTurn?: string,
   metrics?: Metrics,
   progress?: (stage: string) => void,
+  prepared?: Awaited<ReturnType<typeof readContext>>,
 ) {
-  const map = await edition(tx),
-    stores = await listed(tx, map),
-    p = await policy(tx);
-  const info = await overview(tx, map);
-  const local = parse(text, stores, p.settings, info.places);
+  const { map, stores, p, info, local, clock } = prepared ?? (await readContext(tx, text));
   const remote = external && local.tool === 'recommend' ? external : undefined;
   // A parsed model intent may narrow a search. It never grants directory access by fallback.
   const initial = remote
@@ -610,16 +653,6 @@ export async function answer(
       }
     : local;
   const call = selection?.call ?? initial;
-  const {
-    rows: [clock],
-  } = await tx.execute<MallClock & {
-    currency: string;
-    day: number;
-    minute: number;
-  }>(sql`select currency,timezone,floor(extract(epoch from now())*1000)::text as ms,
- floor(extract(epoch from saas_end)*1000)::text as paid,extract(dow from localtime_at)::int as day,
- (extract(hour from localtime_at)*60+extract(minute from localtime_at))::int as minute
- from (select currency,timezone,saas_end,now() at time zone timezone as localtime_at from mall where id=scope_id('mall')) x`);
   const { asOf, soonest, timezone } = await catalogClock(tx, map.generation, clock);
   const now = { timezone, asOf, nextAt: wake(soonest, asOf) };
   const floors = info.floors as { id: string; level: number; name: Label }[];
@@ -786,7 +819,9 @@ export async function answer(
     ? origins.length === 1
       ? origins[0].nodeId
       : places.find((f) => names(f.name).includes(norm(call.anchor)))?.id
-    : (await position(tx, session, map, stores))?.nodeId;
+    : call.near
+      ? (await position(tx, session, map, stores))?.nodeId
+      : undefined;
   if (call.near && !source)
     return result(
       t(

@@ -1,6 +1,6 @@
 import { catalogClock, type MallClock, wake } from './catalog.ts';
 import { createHmac } from 'node:crypto';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { type Tx, bind } from './db.ts';
 import { type Actor, requireAccess, once, audit } from './access.ts';
@@ -123,6 +123,23 @@ type Entry = {
 export async function entries(tx: Tx, map: string, admin = false) {
   return (await tx.execute<Entry>(sql`select * from directory_entries(${map},${admin})`)).rows;
 }
+export type Marker = {
+  node: string | null;
+  id: string | null;
+  nodeId: string | null;
+  floorId: string;
+  name: Label;
+  slug: string;
+};
+const markerQuery = (session: string | SQL, map: string | SQL) => sql`select case when g.arrived_map=${map}
+     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
+     from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
+       and q.enabled and q.map_id=${map}
+     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
+       and n.active and n.kind<>'unit'
+     where g.id=${session}`;
+// Correlate both fields to the verified visit. No position goes into a shared entry.
+export const visitMarker = sql`(select row_to_json(marker) from (${markerQuery(sql`v.id`, sql`v.map_id`)}) marker)`;
 export async function position(
   tx: Tx,
   session: string,
@@ -131,20 +148,10 @@ export async function position(
 ) {
   const {
     rows: [last],
-  } = await tx.execute<{
-    node: string | null;
-    id: string | null;
-    nodeId: string;
-    floorId: string;
-    name: Label;
-    slug: string;
-  }>(sql`select case when g.arrived_map=${map.id}
-     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
-     from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
-       and q.enabled and q.map_id=${map.id}
-     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
-       and n.active and n.kind<>'unit'
-     where g.id=${session}`);
+  } = await tx.execute<Marker>(markerQuery(session, map.id));
+  return resolvePosition(last, stores);
+}
+export function resolvePosition(last: Marker | null, stores: Entry[]) {
   // Any management edit raises the revision. The point stays valid while the same store is still there.
   const store = last?.node && stores.find((s) => s.nodeId === last.node && s.shapeId);
   if (store) return { nodeId: last.node!, name: store.name, floorId: store.floorId, arrival: true };
@@ -187,28 +194,62 @@ const haystack = (tx: Tx, map: Edition) =>
     undefined,
     LONG,
   );
+// Only public fields belong in this bundle. The clock, cursor and location
+// are resolved separately for each request, even on a warm directory.
+async function publicDirectory(tx: Tx, current: Edition, clock: MallClock) {
+  const info = await overview(tx, current);
+  const all = await listed(tx, current);
+  const text = await haystack(tx, current);
+  const { soonest } = await catalogClock(tx, current.generation, clock);
+  const published = new Set(
+    (await tx.execute(sql`select distinct store_id from shelf_catalog()`)).rows.map((r) => r.store_id),
+  );
+  const occupancy = all
+    .filter((s) => s.shapeId)
+    .map(({ id, name, floorId, shapeId, nodeId, unit, accuracy }) => ({
+      id,
+      name,
+      floorId,
+      shapeId,
+      nodeId,
+      unit,
+      accuracy,
+    }));
+  return { info, all, text, published, soonest, occupancy };
+}
 export async function directory(
-  tx: Tx,
+  tx: Tx | null,
   session: string,
   input: unknown,
   secret: string,
   clock: MallClock,
   current: Edition,
+  marker: Marker | null,
 ) {
+  const name = 'published:' + current.generation;
+  const held = shelf.get(name);
+  const bundle = tx
+    ? await shared(
+        name,
+        () => publicDirectory(tx, current, clock),
+        (v) => v.soonest,
+      )
+    : held && held.until > Date.now()
+      ? ((await held.value) as Awaited<ReturnType<typeof publicDirectory>>)
+      : undefined;
+  if (!bundle || !marker) return;
+  const { info, all, text, published, occupancy } = bundle;
   const opts = query.parse(input);
   const { cursor, ...filter } = opts;
   // The generation is a key of ours. It is not part of the answer.
   const map = { id: current.id, revision: current.revision, asset: current.asset };
-  const info = await overview(tx, current);
   requireAccess(!opts.floorId || info.floors.some((f) => f.id === opts.floorId), 422);
   requireAccess(!opts.categoryId || info.categories.some((c) => c.id === opts.categoryId), 422);
-  const all = await listed(tx, current);
   const words = fold(opts.q).split(' ').filter(Boolean);
-  const text = words.length ? await haystack(tx, current) : undefined;
   const rows = all.filter((s) => {
     if ((opts.floorId && s.floorId !== opts.floorId) || (opts.categoryId && s.categoryId !== opts.categoryId))
       return false;
-    return words.every((w) => text!.get(s.id)!.includes(w));
+    return words.every((w) => text.get(s.id)!.includes(w));
   });
   const key = (id: string) =>
     createHmac('sha256', secret)
@@ -217,16 +258,8 @@ export async function directory(
   const start = cursor === undefined ? 0 : rows.findIndex((s) => key(s.id) === cursor) + 1;
   requireAccess(cursor === undefined || start > 0, 409);
   const page = rows.slice(start, start + opts.limit);
-  const { asOf, soonest } = await catalogClock(tx, current.generation, clock);
-  // A hint for a link only. The catalog itself is always read live.
-  const published = await shared(
-    'published:' + current.generation,
-    async () =>
-      new Set(
-        (await tx.execute(sql`select distinct store_id from shelf_catalog()`)).rows.map((r) => r.store_id),
-      ),
-    () => soonest,
-  );
+  const asOf = Number(clock.ms);
+  const soonest = Math.min(bundle.soonest, Number(clock.paid ?? Infinity));
   return {
     asOf,
     nextAt: wake(soonest, asOf),
@@ -240,19 +273,9 @@ export async function directory(
     nextCursor: start + page.length < rows.length ? key(page.at(-1)!.id) : undefined,
     map: {
       ...map,
-      occupancy: all
-        .filter((s) => s.shapeId)
-        .map(({ id, name, floorId, shapeId, nodeId, unit, accuracy }) => ({
-          id,
-          name,
-          floorId,
-          shapeId,
-          nodeId,
-          unit,
-          accuracy,
-        })),
+      occupancy,
     },
-    location: await position(tx, session, map, all),
+    location: resolvePosition(marker, all),
   };
 }
 
@@ -260,19 +283,20 @@ type XY = [number, number];
 type Edge = { a: string; b: string; length: number; accessible: boolean; flipped?: boolean };
 type Node = { id: string; floor: string; kind: string; x: number; y: number };
 async function topology(tx: Tx, map: Edition) {
-  const nodes = (
-    await tx.execute<Node>(
-      sql`select n.id,n.kind,n.floor_id as floor,n.x,n.y from map_node n
+  const {
+    rows: [{ nodes, edges }],
+  } = await tx.execute<{ nodes: Node[]; edges: Edge[] }>(sql`select
+    coalesce((select json_agg(points) from (
+      select n.id,n.kind,n.floor_id as floor,n.x,n.y from map_node n
       where n.map_id=${map.id} and n.active and (n.kind<>'unit' or exists(
         select from occupancy o join listing l using(mall_id,store_id)
         join store s on (s.mall_id,s.id)=(l.mall_id,l.store_id)
-        where o.mall_id=n.mall_id and o.unit_id=n.unit_id and o.ended_at is null and l.listed and s.active))`,
-    )
-  ).rows;
+        where o.mall_id=n.mall_id and o.unit_id=n.unit_id and o.ended_at is null and l.listed and s.active))
+    ) points),'[]'::json) as nodes,
+    coalesce((select json_agg(links) from (
+      select a,b,length,accessible from map_edge where map_id=${map.id}
+    ) links),'[]'::json) as edges`);
   const visible = new Map(nodes.map((x) => [x.id, x]));
-  const edges = (
-    await tx.execute<Edge>(sql`select a,b,length,accessible from map_edge where map_id=${map.id}`)
-  ).rows;
   const adj = new Map([...visible.keys()].map((k) => [k, [] as Edge[]]));
   for (const e of edges) {
     if (!visible.has(e.a) || !visible.has(e.b)) continue;
@@ -307,20 +331,26 @@ export async function distances(
   }
   return { dist, prev, nextNode: visible };
 }
-export async function route(tx: Tx, input: unknown, current?: Edition) {
-  const opts = z
-    .strictObject({
-      from: id,
-      to: id,
-      version: id,
-      revision: z.coerce.number().int(),
-      mode: z.enum(['any', 'lift']).default('any'),
-    })
-    .parse(input);
-  const map = current ?? (await edition(tx));
+const routeQuery = z.strictObject({
+  from: id,
+  to: id,
+  version: id,
+  revision: z.coerce.number().int(),
+  mode: z.enum(['any', 'lift']).default('any'),
+});
+function routeKey(map: Edition, opts: z.infer<typeof routeQuery>) {
   requireAccess(map.id === opts.version && opts.revision === map.revision, 409);
-  // Only public geometry. The edition has already been checked under this visitor's mall scope.
-  const key = ['path', map.generation, map.id, map.revision, opts.from, opts.to, opts.mode].join(':');
+  return ['path', map.generation, map.id, map.revision, opts.from, opts.to, opts.mode].join(':');
+}
+// Only inspect public paths after reading the current generation under the verified visit.
+export function cachedRoute(input: unknown, map: Edition) {
+  const entry = shelf.get(routeKey(map, routeQuery.parse(input)));
+  return entry && entry.until > Date.now() ? entry.value : undefined;
+}
+export async function route(tx: Tx, input: unknown, current?: Edition) {
+  const opts = routeQuery.parse(input);
+  const map = current ?? (await edition(tx));
+  const key = routeKey(map, opts);
   return shared(
     key,
     async () => {

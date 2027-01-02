@@ -47,6 +47,7 @@ export async function migrate(pool: pg.Pool, runtime: string) {
       GRANT USAGE ON SCHEMA public TO ${role};
       GRANT EXECUTE ON FUNCTION purge_expired_access(),migration_matches(jsonb),admin_step_required(),identity_choices(),may_manage_team(boolean),delivery_allowed(uuid,boolean) TO ${role};
       GRANT SELECT,INSERT,UPDATE,DELETE ON "user","account","session",verification,"twoFactor",login_challenge,login_limit,auth_context TO ${role};
+      GRANT EXECUTE ON FUNCTION start_visit(uuid,text,text,uuid,text,text,text),lock_visit(uuid,text,text),open_question(text,text,uuid,int,int),save_question(uuid,uuid,int,int,jsonb,jsonb,jsonb) TO ${role};
       GRANT EXECUTE ON FUNCTION visitor_read(uuid,text,text,boolean),pilot_snapshot(),directory_access(boolean),directory_entries(uuid,boolean) TO ${role};
       GRANT SELECT ON mall_floor,directory_category,map_version,mall_unit,unit_shape,listing,occupancy,map_node,map_edge,mall_qr TO ${role};
       GRANT INSERT ON mall_qr,listing,occupancy,mall_unit,mall_floor,directory_category TO ${role};

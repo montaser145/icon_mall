@@ -105,12 +105,24 @@ export default function VisitorCatalog({
       api<Page>(url, { signal })
         .then((page) => {
           if (signal.aborted) return;
-          const due = page.nextAt === null ? Infinity : page.nextAt - page.asOf - (performance.now() - start);
+          const remaining = page.nextAt === null ? Infinity : page.nextAt - page.asOf;
+          const received = performance.now();
           fail('');
-          ends = performance.now() + due;
+          // The server sampled its clock between sending the request and receiving the page.
+          // Hide at the earliest possible expiry. Refetch at the latest, so a fast reply
+          // cannot briefly bring the same discount back on a slower mobile connection.
+          ends = start + remaining;
+          const due = ends - received;
           if (due > 0) set({ url, page });
           else set(undefined);
-          timer = window.setTimeout(() => update(due <= 60000), Math.max(75, Math.min(60000, due + 10)));
+          if (due > 60000) {
+            timer = window.setTimeout(() => update(), 60000);
+          } else {
+            timer = window.setTimeout(() => {
+              set(undefined);
+              timer = window.setTimeout(() => update(), Math.max(0, received + remaining + 10 - performance.now()));
+            }, Math.max(0, due));
+          }
         })
         .catch((e) => {
           if (signal.aborted) return;

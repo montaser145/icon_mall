@@ -208,6 +208,13 @@ export async function personal<T extends Offered>(tx: Tx, rows: T[]): Promise<T[
     return left > 0 ? [{ ...row, data: { ...row.data, perVisitor: left } }] : [];
   });
 }
+const catalogQuery = z.strictObject({
+  ...page,
+  storeId: id.optional(),
+  itemId: id.optional(),
+  kind: kind.optional(),
+  q: z.string().trim().max(100).default(''),
+});
 export async function catalogVisitor(
   tx: Tx,
   query: unknown,
@@ -216,15 +223,7 @@ export async function catalogVisitor(
   secret: string,
   clock: MallClock,
 ) {
-  const q = z
-    .strictObject({
-      ...page,
-      storeId: id.optional(),
-      itemId: id.optional(),
-      kind: kind.optional(),
-      q: z.string().trim().max(100).default(''),
-    })
-    .parse(query);
+  const q = catalogQuery.parse(query);
   const cursor = pagination(secret, ['visitor', visit], q);
   const question = JSON.stringify([mall, q.itemId, q.storeId, q.kind, q.q, q.limit, cursor.key]);
   const { rows } = await together('catalog:' + question, () =>

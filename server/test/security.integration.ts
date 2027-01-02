@@ -169,13 +169,18 @@ test('a long tail of ended visits is cleared in parts, within the time of a requ
   const who = await visitor();
   await who(`visitor/${mall}/session`);
   const { rows } = await owner.query(`select id from mall_qr where mall_id=$1 limit 1`, [mall]);
-  for (let part = 0; part < 6; part++)
-    await operator2.query(
-      `with g as (insert into guest(mall_id,subject) select $1,gen_random_uuid()::text from generate_series(1,40000) returning mall_id,id)
+  // Seed all 240,000 sessions in smaller statements so slow CI disks do
+  // not hit the runtime statement timeout before the timed purge starts.
+  const batch = 10000;
+  for (let inserted = 0; inserted < 240000; inserted += batch) {
+    const result = await operator2.query(
+      `with g as (insert into guest(mall_id,subject) select $1,gen_random_uuid()::text from generate_series(1,$3::int) returning mall_id,id)
       insert into guest_session(mall_id,visitor_id,token_digest,expires_at,qr_id)
       select mall_id,id,gen_random_uuid()::text,now()-interval '1 day',$2 from g`,
-      [mall, rows[0].id],
+      [mall, rows[0].id, batch],
     );
+    assert.equal(result.rowCount, batch);
+  }
   const start = performance.now();
   await pool.query('select purge_expired_access()');
   const spent = Math.round(performance.now() - start);

@@ -149,6 +149,26 @@ test('setup', async () => {
   await owner.query(`update mall set saas_end=now()+interval '2 months'`);
   await owner.query(`update listing set name='{"ar":"توأم","en":"Twin"}' where mall_id=$1`, [twin]);
 });
+test('a rejected first QR leaves no visitor or session and a warm directory keeps locations separate', async () => {
+  const counts = async () =>
+    (await owner.query('select (select count(*) from guest) as people, count(*) as visits from guest_session')).rows[0];
+  const before = await counts();
+  const first = client(), second = client();
+  const url = `visitor/${mall}/session`;
+  const invalid = await first(url, { zone: 'missing-gate' }, 404);
+  assert.equal(invalid.cookies.length, 0);
+  assert.deepEqual(await counts(), before);
+  const key = { 'idempotency-key': randomUUID() };
+  await first(url, { zone: 'floor-0-gate-a' }, 200, key);
+  await first(url, { zone: 'floor-1-gate-a' }, 409, key);
+  await second(url, { zone: 'floor-1-gate-a' });
+  const directory = `visitor/${mall}/directory`;
+  for (const visit of [first, second, first]) {
+    const { data } = await visit(directory);
+    assert.equal(data.location.slug, visit === first ? 'floor-0-gate-a' : 'floor-1-gate-a');
+    assert.equal(data.marker, undefined);
+  }
+});
 test('two malls with the same map identifiers never see each other through the shared map', async () => {
   const pairs = await Promise.all(Array.from({ length: 30 }, (_, i) => enter(i % 2 ? twin : mall)));
   for (let round = 0; round < 3; round++) {
@@ -176,6 +196,12 @@ test('a warm route respects a hidden destination even without a manual revision 
   const warm = await path(mall, here);
   assert.ok(warm.legs.length);
   assert.deepEqual(await path(mall, here), warm);
+  const revoked = client();
+  const { data: visit } = await revoked(`visitor/${mall}/session`, {});
+  const url = `visitor/${mall}/route?version=${data.map.id}&revision=${data.map.revision}&from=${from.nodeId}&to=${to.nodeId}&mode=lift`;
+  assert.deepEqual((await revoked(url)).data, warm);
+  await owner.query('update guest_session set revoked_at=now() where mall_id=$1 and id=$2', [mall, visit.sessionId]);
+  await revoked(url, undefined, 401);
   const change = (active: boolean) => owner.query(
     'update map_node set active=$3 where mall_id=$1 and id=$2', [mall, to.nodeId, active],
   );
