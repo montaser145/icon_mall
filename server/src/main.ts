@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { buildApp } from './app.ts';
 import { connect } from './db.ts';
 import { reason } from './access.ts';
-import { settings } from './identity.ts';
+import { smsSender, settings } from './identity.ts';
 
 const config = settings.parse({
   origin: process.env.APP_ORIGIN,
@@ -27,7 +27,7 @@ try {
     console.error('Paid inference disabled. Check model rates and platform budget.');
   }
   let upkeep = true;
-  const app = await buildApp(pool, config, undefined, provider, () => upkeep);
+  const app = await buildApp(pool, config, smsSender(process.env), provider, () => upkeep);
   // Housekeeping must never keep the mall offline. Each job stands alone, and a failure is reported and tried again.
   const purge = async () => {
     let ok = true;

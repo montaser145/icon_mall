@@ -124,6 +124,7 @@ export async function entries(tx: Tx, map: string, admin = false) {
   return (await tx.execute<Entry>(sql`select * from directory_entries(${map},${admin})`)).rows;
 }
 export type Marker = {
+  manual: boolean;
   node: string | null;
   id: string | null;
   nodeId: string | null;
@@ -132,10 +133,11 @@ export type Marker = {
   slug: string;
 };
 const markerQuery = (session: string | SQL, map: string | SQL) => sql`select case when g.arrived_map=${map}
-     then g.arrived_node end as node,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
+     then g.arrived_node end as node,(g.arrived_node is not null and g.arrived_revision is null) as manual,q.id,n.id as "nodeId",n.floor_id as "floorId",n.name,q.slug
      from guest_session g left join mall_qr q on (q.mall_id,q.id)=(g.mall_id,g.qr_id)
        and q.enabled and q.map_id=${map}
-     left join map_node n on (n.mall_id,n.map_id,n.id)=(q.mall_id,q.map_id,q.node_id)
+     left join map_node n on n.mall_id=g.mall_id and n.map_id=${map}
+       and n.id=case when g.arrived_map=${map} and g.arrived_revision is null then g.arrived_node else q.node_id end
        and n.active and n.kind<>'unit'
      where g.id=${session}`;
 // Correlate both fields to the verified visit. No position goes into a shared entry.
@@ -154,9 +156,16 @@ export async function position(
 export function resolvePosition(last: Marker | null, stores: Entry[]) {
   // Any management edit raises the revision. The point stays valid while the same store is still there.
   const store = last?.node && stores.find((s) => s.nodeId === last.node && s.shapeId);
-  if (store) return { nodeId: last.node!, name: store.name, floorId: store.floorId, arrival: true };
+  if (store)
+    return {
+      nodeId: last.node!,
+      name: store.name,
+      floorId: store.floorId,
+      ...(last.manual ? { manual: true } : { arrival: true }),
+    };
   if (!last?.nodeId) return null;
   const { id, nodeId, floorId, name, slug } = last;
+  if (last.manual) return { nodeId, floorId, name, manual: true };
   return { id, nodeId, floorId, name, slug };
 }
 export async function meta(tx: Tx, map: string) {

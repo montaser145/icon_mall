@@ -43,7 +43,7 @@ export const filters = ({ maxMinor, minMinor, people, floor, offersOnly }: Inten
   offersOnly,
 });
 export const meaningful = (f: Filters) =>
-  f.maxMinor !== null || f.people !== null || f.floor !== null || f.offersOnly;
+  f.minMinor != null || f.maxMinor !== null || f.people !== null || f.floor !== null || f.offersOnly;
 export function summary(call: Intent): Summary {
   return {
     ...filters(call),
@@ -59,7 +59,8 @@ export function references(cards: Ref[]) {
 }
 export function remember(prev: Working | null, selection: Selection, cards: Ref[]): Working {
   const { aside, ...rest } = selection;
-  if ((rest.ambiguous || aside) && prev) return prev;
+  if (aside && prev) return { ...prev, aside };
+  if (rest.ambiguous && prev) return { ...prev, aside: undefined };
   const { call } = rest;
   // Keep search terms and stable references in working memory, never transcripts, quotes or route anchors.
   const safe = {
@@ -78,6 +79,7 @@ export function remember(prev: Working | null, selection: Selection, cards: Ref[
   const end = prev?.cursor === undefined ? undefined : prev.cursor + 1;
   return {
     ...rest,
+    aside,
     call: safe,
     results,
     task: safe.tool === 'recommend' ? { call: safe, skip: rest.skip, results } : prev?.task,

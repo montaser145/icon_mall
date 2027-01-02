@@ -26,6 +26,27 @@ export const phone = z.string().regex(/^05[0-9]{8}$/);
 export const password = z.string().min(12).max(128);
 export const code = z.string().regex(/^\d{6}$/);
 export type Sender = (message: { phoneNumber: string; code: string }) => Promise<void>;
+// Optional operator-managed HTTPS relay. The browser receives only the enabled flag.
+export function smsSender(env: NodeJS.ProcessEnv, transport: typeof fetch = fetch): Sender | undefined {
+  const url = env.SMS_WEBHOOK_URL?.trim(),
+    token = env.SMS_WEBHOOK_TOKEN?.trim();
+  if (!url && !token) return;
+  if (!url || !token || !URL.canParse(url)) throw Error('Incomplete SMS relay configuration');
+  const target = new URL(url);
+  if (target.protocol !== 'https:' || target.username || target.password || target.hash || target.search)
+    throw Error('Invalid SMS relay endpoint');
+  return async ({ phoneNumber, code }) => {
+    const result = await transport(target, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ phoneNumber, code }),
+    });
+    await result.body?.cancel();
+    if (!result.ok) throw Error('SMS relay rejected message');
+  };
+}
 export function identity(pool: pg.Pool, config: Settings, send?: Sender) {
   const { origin, secret } = settings.parse(config);
   return betterAuth({

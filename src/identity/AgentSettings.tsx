@@ -35,7 +35,7 @@ type Config = {
     pending: number;
     cost: number;
   }[];
-  totals: { period: string; spent: number; held: number; alerts: number[] }[];
+  totals: { period: string; spent: number; held: number; blocked: boolean; alerts: number[] }[];
   models?: { model: string; input: number; output: number }[];
 };
 const dollars = (n: number) => (n / 1e9).toFixed(9).replace(/\.?0+$/, '') || '0';
@@ -174,6 +174,14 @@ export default function AgentSettings({ s, run }: { s: Active; run: (task: () =>
               <p>
                 {t('مستهلك', 'Spent')} {dollars(r.spent)} USD · {t('محجوز', 'Held')} {dollars(r.held)} USD
               </p>
+              {r.blocked && (
+                <small>
+                  {t(
+                    'الرصيد المتاح لم يكفِ لحجز تكلفة آخر طلب.',
+                    'The last request cost more than the available balance.',
+                  )}
+                </small>
+              )}
               {r.alerts.length > 0 && (
                 <strong>
                   {t('تنبيهات تشمل الحجوزات', 'Alerts including holds')} · {r.alerts.join('% · ')}%

@@ -13,6 +13,8 @@ services:
     build:
       context: .
       target: web
+      args:
+        VITE_MALL_ID: ${VITE_MALL_ID:-}
     restart: unless-stopped
     logging: *logs
     environment:
@@ -46,6 +48,8 @@ services:
       TRUSTED_PROXIES: 172.29.77.2
       DATABASE_URL: ${DATABASE_URL:?Use the restricted PostgreSQL role}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Supply the auth secret}
+      SMS_WEBHOOK_URL: ${SMS_WEBHOOK_URL:-}
+      SMS_WEBHOOK_TOKEN: ${SMS_WEBHOOK_TOKEN:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ICON_AI_MODELS: ${ICON_AI_MODELS:-}
       ICON_AI_CEILING_NANO: ${ICON_AI_CEILING_NANO:-}

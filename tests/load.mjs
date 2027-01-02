@@ -296,6 +296,52 @@ async function measure(n) {
   return () => Promise.all(clients.slice(0, 49).map((u, i) => [directory, catalog, route][i % 3](u)));
 }
 
+// Grow one tenant after the original scenarios, retaining the original stock and grants.
+// Exercise 50 independent sessions before and after the planner learns the new distribution.
+async function largeCatalog() {
+  const mall = malls[0];
+  const users = Array.from({ length: 50 }, (_, i) => ({ mall, i: 120 + i }));
+  await Promise.all(users.map((u) => send(u, 'session', { zone })));
+  await owner.query(
+    `insert into catalog_item(mall_id,store_id,kind,state,candidate,approved)
+ select $1,g.store_id,'product','approved',d,d from catalog_grant g cross join generate_series(1,124) k
+ cross join lateral (select jsonb_build_object('name',jsonb_build_object('ar','منتج '||k,'en','Item '||k),'priceMinor',k) d) x
+ where g.mall_id=$1`,
+    [mall.id],
+  );
+  const count = await owner.query('select count(*) from catalog_item where mall_id=$1', [mall.id]);
+  assert.equal(Number(count.rows[0].count), 2500);
+  await owner.query('analyze catalog_item');
+  for (const stage of ['after import', 'analyzed']) {
+    if (stage === 'analyzed') await owner.query('analyze');
+    const pages = await Promise.all(users.map((u) => send(u, 'catalog')));
+    assert.ok(pages.every((p) => p.data.items.length > 0));
+    metric(
+      '2500 catalog ' + stage,
+      pages.map((p) => p.duration),
+      300,
+    );
+    const replies = await Promise.all(
+      users.map((u) =>
+        send(u, 'agent', { message: 'بدي قهوة', conversation: randomUUID(), lang: 'ar', consent: false }),
+      ),
+    );
+    for (const { data } of replies) {
+      assert.equal(data.mode, 'local');
+      assert.equal(data.cards[0]?.priceMinor, mall.price);
+    }
+    metric(
+      '2500 local ' + stage,
+      replies.map((r) => r.duration),
+      3000,
+    );
+    metric(
+      '2500 feedback ' + stage,
+      replies.map((r) => r.feedback),
+      1000,
+    );
+  }
+}
 async function mobile(otherVisitors) {
   server = await preview({
     mode: 'identity',
@@ -452,6 +498,7 @@ try {
     const concurrent = await measure(n);
     if (n === 100) await mobile(concurrent);
   }
+  await largeCatalog();
   console.log('validated loopback HTTP requests (excluding Playwright)', requests);
   assert.deepEqual(violations, []);
 } finally {

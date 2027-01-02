@@ -119,11 +119,13 @@ function MapScreen({
   initialPlace,
   manual,
   setManual,
+  savingOrigin,
 }: {
   j: Journey;
   stopId: string | null;
   manual: string;
   setManual: (id: string) => void;
+  savingOrigin: boolean;
   initialFloor: string | null;
   initialPlace: string | null;
   data: Results;
@@ -398,7 +400,13 @@ function MapScreen({
         <fieldset disabled={busy} className="geo-go">
           <label>
             {t('من', 'From')}
-            <select className="inp" name="origin" value={origin} onChange={(e) => setManual(e.target.value)}>
+            <select
+              className="inp"
+              name="origin"
+              disabled={savingOrigin}
+              value={origin}
+              onChange={(e) => setManual(e.target.value)}
+            >
               <option value="">{t('حدّد مكانك', 'Choose your location')}</option>
               {options}
             </select>
@@ -461,7 +469,30 @@ export default function Directory({
 }) {
   const base = '/visitor/' + visit.mallId;
   const j = useJourney(base, expired);
-  const [manual, setManual] = useState('');
+  const [savingOrigin, setSavingOrigin] = useState(false);
+  async function saveOrigin(node: string) {
+    if (!result || savingOrigin) return;
+    setSavingOrigin(true);
+    try {
+      const data = await api<{ location: Results['location'] }>(base + '/location', {
+        body: { node: node || null, version: result.map.id, revision: result.map.revision },
+      });
+      set((old) => old && { ...old, location: data.location });
+      fail('');
+      void j.refresh();
+      if (requested.has('from')) {
+        requested.delete('from');
+        location.hash = raw + '?' + requested;
+      }
+      if (requested.get('return') === 'agent' && node) location.hash = 'v-agent';
+    } catch (e) {
+      if (e instanceof ApiFault && e.status === 401) return expired();
+      fail(errorText(e));
+      if (e instanceof ApiFault && e.status === 409) reset();
+    } finally {
+      setSavingOrigin(false);
+    }
+  }
   const [q, search] = useState(''),
     [floorId, floor] = useState(''),
     [categoryId, category] = useState('');
@@ -818,7 +849,7 @@ export default function Directory({
             <Personal
               key={path}
               clearedLocation={() => {
-                setManual('');
+                void j.refresh();
                 refresh((i) => i + 1);
               }}
               model={personal}
@@ -915,14 +946,9 @@ export default function Directory({
                     (stopId ? [j.active?.revision, j.data?.origin].join('/') : '')
                   }
                   data={result}
-                  manual={
-                    stopId
-                      ? origin?.stop === stopId
-                        ? origin.node
-                        : ''
-                      : manual || requested.get('from') || ''
-                  }
-                  setManual={stopId ? (node) => locate({ stop: stopId, node }) : setManual}
+                  manual={stopId ? (origin?.stop === stopId ? origin.node : '') : requested.get('from') || ''}
+                  savingOrigin={savingOrigin}
+                  setManual={stopId ? (node) => locate({ stop: stopId, node }) : saveOrigin}
                   base={base}
                   id={id}
                   refresh={reset}
@@ -935,9 +961,11 @@ export default function Directory({
                 <h1>{t('اكتشف المحلات', 'Explore stores')}</h1>
                 {result.location && (
                   <p className="geo-here">
-                    {result.location.arrival
-                      ? t('آخر وصول مؤكد', 'Last confirmed arrival')
-                      : t('موقع الرمز', 'QR location')}{' '}
+                    {result.location.manual
+                      ? t('الموقع المحدد', 'Selected location')
+                      : result.location.arrival
+                        ? t('آخر وصول مؤكد', 'Last confirmed arrival')
+                        : t('موقع الرمز', 'QR location')}{' '}
                     · {name(result.location.floorId)} · {n(result.location.name)}
                   </p>
                 )}

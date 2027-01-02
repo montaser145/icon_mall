@@ -311,8 +311,14 @@ export function parse(
   const range = priced.match(
     /(?:^| )(?:بين|between|من|from) (\d{1,7}(?:\.\d{1,2})?)\s*(?:شيكل )?(?:و|ل|and|الي|لحد|to|-)\s*(\d{1,7}(?:\.\d{1,2})?)(?= |$)/,
   );
+  const lower =
+    !range &&
+    priced.match(
+      /(?:^| )(فوق|ما (?:ي|ت)قل عن|علي الاقل|at least|من)\s+(\d{1,7}(?:\.\d{1,2})?)(?:\s*شيكل)?( و?طالع)?(?=$|[ ،؟?!])/,
+    );
+  const minimum = lower && (lower[1] !== 'من' || lower[3]) ? lower : null;
   // Remove editing phrases before splitting product exclusions (e.g. بدون ميزانية).
-  const raw = (range ? priced.replace(range[0], ' ') : priced)
+  const raw = (range ? priced.replace(range[0], ' ') : minimum ? priced.replace(minimum[0], ' ') : priced)
     .replace(
       /(?:^| )(?:الي لحالي|لحالي|ل?شخص واحد|بدون عدد|just me|no group|ب?اي طابق|كل الطوابق|كل الادوار|(?:مش|مو) مهم (?:الطابق|السعر|الميزانيه)|مش فارقه السعر|بدون (?:(?:ال)?ميزانيه|حد|سقف)|(?:الغي|شيل) الميزانيه|مش (?:بس عروض|شرط (?:عرض|عروض)|ضروري عرض)|بدون عروض|all floors|not just offers|all products|(?:remove|no|without) (?:the )?budget)(?= |$)/g,
       ' ',
@@ -351,7 +357,11 @@ export function parse(
   // "Not pizza, I want a burger": what is refused ends where the wish begins.
   const exclude: string[] = [];
   const negated = '(?:بدون |بلا |مش |مو |(?<!معي )غير |ما بدي |except |excluding |without )';
-  const wanted = (start ? raw.slice(start[0].length) : raw).replace(
+  // A correction names a new product, not an additional stop or a banned ingredient.
+  const positiveRequest = (start ? raw.slice(start[0].length) : raw)
+    .replace(/^(?:لا |مش |مو |بدون ).+?[،, ]+ *(?:قصدي|اقصد|بدي) /, '')
+    .replace(/ (?:بدل|بدلا من|instead of) (?!\d)[^،,؟?!]+(?=$|[،,؟?!])/, '');
+  const wanted = positiveRequest.replace(
     new RegExp(`${negated}(.+?)(?=[،,؟?!]|\\s(?:بدي|خلي|لكن|but|i want)|\\s?${negated}|$)`, 'gi'),
     (_, refused: string) => {
       exclude.push(refused);
@@ -417,7 +427,11 @@ export function parse(
           .join(' ');
   const cents = (n: string) => Math.min(999999999, Math.round(Number(n) * 100));
   // "Between 25 and 10" says the same as "between 10 and 25".
-  const minMinor = range ? Math.min(cents(range[1]), cents(range[2])) : null;
+  const minMinor = range
+    ? Math.min(cents(range[1]), cents(range[2]))
+    : minimum
+      ? cents(minimum[2]) + (minimum[1] === 'فوق' ? 1 : 0)
+      : null;
   const maxMinor = range
     ? Math.max(cents(range[1]), cents(range[2]))
     : amount
@@ -471,27 +485,49 @@ const inventory = async (tx: Tx, generation: string) =>
     'inventory:' + generation,
     async () => (await tx.execute<Item>(sql`select * from agent_inventory()`)).rows,
   );
-// Every word a product, store or category of this mall goes by.
-function vocabularyOf(rows: Item[], stores: Store[], categories: { id: string; name: Label }[]) {
+// Cache only the spelling of public labels, never a result, price or eligibility.
+// The same key requires exactly the same label and keywords, even after an edit.
+const vocabulary = new Map<string, string[]>();
+function labelWords(parts: string[]) {
+  const key = parts.join(' ');
+  let value = vocabulary.get(key);
+  if (!value) {
+    value = words(key);
+    if (vocabulary.size >= 12000) vocabulary.clear();
+    vocabulary.set(key, value);
+  }
+  return value;
+}
+type Index = { byStore: Map<string, Store>; terms: Map<string, Item[]> };
+// In-flight inventory reads already share a snapshot. Index it once, after personal
+// coupon limits have been applied. Dropping the rows also releases the index.
+const indexes = new WeakMap<Item[], Index>();
+function indexOfInventory(rows: Item[], stores: Store[], categories: { id: string; name: Label }[]) {
+  const indexed = indexes.get(rows);
+  if (indexed) return indexed;
   const byStore = new Map(stores.map((s) => [s.id, s]));
-  const cat = new Map(categories.map((c) => [c.id, c.name]));
-  const none = { ar: '', en: '' };
-  return new Set(
-    rows.flatMap(({ store_id, data }) => {
-      const s = byStore.get(store_id);
-      return s
-        ? words(
-            [
-              ...names(data.name),
-              ...(data.keywords ?? []),
-              ...names(cat.get(data.catId ?? '') ?? none),
-              ...names(s.name),
-              ...names(cat.get(s.categoryId ?? '') ?? none),
-            ].join(' '),
-          )
-        : [];
-    }),
-  );
+  const cats = new Map(categories.map((c) => [c.id, names(c.name)]));
+  const terms = new Map<string, Item[]>();
+  for (const row of rows) {
+    const s = byStore.get(row.store_id);
+    if (!s) continue;
+    const d = row.data;
+    const tags = labelWords([
+      ...names(d.name),
+      ...(d.keywords ?? []),
+      ...(cats.get(d.catId ?? '') ?? []),
+      ...names(s.name),
+      ...(cats.get(s.categoryId ?? '') ?? []),
+    ]);
+    for (const tag of tags) {
+      const list = terms.get(tag);
+      if (!list) terms.set(tag, [row]);
+      else if (list.at(-1) !== row) list.push(row);
+    }
+  }
+  const index = { byStore, terms };
+  indexes.set(rows, index);
+  return index;
 }
 const vague = new Set(
   words('هدية شي اشي مشروب something drink warm cold hot دافي ساخن بارد جوعان عطشان خفيف'),
@@ -514,13 +550,25 @@ const knownProducts = new Set([...products].map(root));
 // state. Limits come from the message, or stay as they are when it only changes the search in progress.
 export function grounded(call: Intent, message: string, before?: Context): Intent {
   const said = spell(amounts(spoken(message)));
-  const numbers = new Set((said.match(/\d+(?:\.\d+)?/g) ?? []).map(Number));
+  // A floor, party size, option number or device model is never evidence of a price.
+  const money = said
+    .replace(
+      /(?:^| )(?:طابق|دور|floor|باب|بوابه|البوابه|gate|رقم|الخيار|option|ايفون|iphone|galaxy|احنا|نحنا|عددنا|we are)\s*\d+/g,
+      ' ',
+    )
+    .replace(
+      /\d+\s*(?:اشخاص|شخص|نفر|people|persons?|محلات|خيارات|مطاعم|عروض|stores|options|shops|restaurants)(?=$| )/g,
+      ' ',
+    );
+  const numbers = new Set((money.match(/\d+(?:\.\d+)?/g) ?? []).map(Number));
+  const explicit = parse(message, [], { faq: [] });
   const heard = new Set(words(message));
   const same = !!before && norm(call.query) === norm(before.query);
   const keep = <K extends 'maxMinor' | 'minMinor' | 'people' | 'floor'>(key: K, unit = 1) => {
     const value = call[key] ?? null;
     if (value === null || (same && value === (before[key] ?? null))) return value;
-    if (numbers.has(Math.ceil(value / unit)) || numbers.has(value / unit)) return value;
+    if (key === 'floor' || key === 'people') return explicit[key] === value ? value : null;
+    if (explicit[key] === value || numbers.has(value / unit)) return value;
     return same ? (before[key] ?? null) : null;
   };
   return {
@@ -598,7 +646,11 @@ export async function classify(tx: Tx, text: string, state: Working | null, curr
     !selection &&
     !foreign &&
     call.tool === 'recommend' &&
-    needsInterpretation(call, vocabularyOf(await inventory(tx, map.generation), stores, categories), text);
+    needsInterpretation(
+      call,
+      new Set(indexOfInventory(await inventory(tx, map.generation), stores, categories).terms.keys()),
+      text,
+    );
   return { context, selection, unclear };
 }
 
@@ -684,7 +736,7 @@ export async function answer(
     quantity?: number;
   };
   const literal = plain(selection ? call.query : local.query);
-  const known = new Set([...products].map(root));
+  const known = knownProducts;
   const topic = [
     ...new Set([
       ...plain(call.query),
@@ -773,6 +825,24 @@ export async function answer(
       'clarify',
     );
   if (call.tool === 'clarify') return clarify();
+  // A missing ingredient in a product title is not a verified dietary guarantee.
+  if (
+    call.tool === 'recommend' &&
+    call.exclude.some((x) =>
+      /(?:^| )(?:ال)?(?:لحمه?|دجاج|سكر|جلوتين|غلوتين|حليب|لاكتوز|مكسرات|فول سوداني|بيض|meat|chicken|sugar|gluten|milk|lactose|nuts|peanuts|eggs?)(?: |$)/.test(
+        norm(x),
+      ),
+    )
+  ) {
+    return result(
+      t(
+        'المكونات غير مؤكدة. تأكد من المحل قبل الطلب.',
+        'Ingredients are unverified. Please check with the store before ordering.',
+      ),
+      [],
+      'browse-directory',
+    );
+  }
   if (call.tool === 'knowledge') {
     if (faq) return result(faq.answer);
     // Opening hours answer only a question about opening hours.
@@ -900,6 +970,7 @@ export async function answer(
       ...words([...(row.data.keywords ?? []), ...tagsOf(row, s).slice(-4)].join(' ')),
     ]);
   const meal = root('مطاعم');
+  const { byStore, terms: vocabulary } = indexOfInventory(rows, stores, info.categories);
   const fits = (terms: string[], row: Item, s: Store) => {
     const tags = new Set(words(tagsOf(row, s).join(' ')));
     if (!terms.every((w) => tags.has(w))) return false;
@@ -918,8 +989,15 @@ export async function answer(
     return !terms.includes(meal) || !own.some((w) => snack.has(w)) || terms.some((w) => snack.has(w));
   };
   const search = (terms: string[], loose = false) => {
-    const pool = rows.flatMap((row) => {
-      const s = stores.find((s) => s.id === row.store_id);
+    let matches = rows;
+    if (!focused)
+      for (const word of terms) {
+        const hits = vocabulary.get(word);
+        if (!hits) return [];
+        if (hits.length < matches.length) matches = hits;
+      }
+    const pool = matches.flatMap((row) => {
+      const s = byStore.get(row.store_id);
       return s && (focused || fits(terms, row, s)) ? [{ row, s }] : [];
     });
     // Several wishes and a group: food needs a stated serving size, a pair of shoes does not.
@@ -976,7 +1054,7 @@ export async function answer(
     }
     return candidates;
   };
-  const vocabulary = vocabularyOf(rows, stores, info.categories);
+
   // Words of the product list that no shelf of this mall holds. Never the visitor's own wording.
   const seek = (terms: string[]) => {
     if (!metrics || focused) return;

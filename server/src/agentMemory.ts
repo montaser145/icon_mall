@@ -225,9 +225,9 @@ export async function memory(
     const { resolved, ...result } = await answer(tx, v.id, '', q.lang, 'local', undefined, row.state);
     // An ordinal after a refresh refers to the visible order. Never extend retention on reads.
     // While one result is being looked at, the numbers still belong to its list.
-    const next = row.state.focus ? row.state.results : references(result.cards);
+    const next = row.state.focus || row.state.aside ? row.state.results : references(result.cards);
     const previous = references(row.state.results);
-    if (JSON.stringify(previous) !== JSON.stringify(next)) {
+    if (previous.length !== next.length || previous.some((r, i) => !same(r, next[i]))) {
       row.state.results = next;
       row.revision++;
       await tx.execute(

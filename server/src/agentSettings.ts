@@ -89,7 +89,7 @@ export async function controls(tx: Tx, a: Actor, input: unknown, engine?: Engine
   } = await tx.execute(sql`select allocation::float8,revision::text from agent_fund where mall_id=${mall}`);
   const p = await policy(tx);
   const totals = (
-    await tx.execute(sql`select split_part(bucket,':',1) as period,spent::float8,held::float8,
+    await tx.execute(sql`select split_part(bucket,':',1) as period,spent::float8,held::float8,blocked,
  array(select threshold from agent_alert a where a.bucket=b.bucket order by threshold) as alerts
  from agent_meter b join mall m on m.id=${mall} where bucket in ('platform:'||to_char(now() at time zone 'UTC','YYYY-MM'),
  'month:'||m.id||':'||to_char(now() at time zone m.timezone,'YYYY-MM'),'day:'||m.id||':'||to_char(now() at time zone m.timezone,'YYYY-MM-DD'))`)

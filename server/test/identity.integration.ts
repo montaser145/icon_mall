@@ -103,10 +103,12 @@ async function account(who: string, role: string, mallId: string, storeId: strin
 before(async () => {
   await operator.query('CREATE DATABASE ' + name);
   await operator.query('CREATE ROLE ' + name + " LOGIN PASSWORD '" + dbUrl.password + "'");
-  assert.equal(await migrate(owner, name), 34);
+  assert.equal(await migrate(owner, name), 35);
   assert.deepEqual(
-    (await owner.query('select name from icon_migrations order by name desc limit 2')).rows.map((r) => r.name),
-    ['034_visitor_latency.sql', '033_visitor_read.sql'],
+    (await owner.query('select name from icon_migrations order by name desc limit 2')).rows.map(
+      (r) => r.name,
+    ),
+    ['035_search_and_budget.sql', '034_visitor_latency.sql'],
   );
   assert.equal(await migrate(owner, name), 0);
   a = await provision(owner, { kind: 'mall', name: 'أ' });
@@ -864,7 +866,7 @@ test('merchant submit, once-only decision, tenant isolation and public projectio
   assert.equal((await reviewer.request('/v1/views/dashboard')).pending, 1);
   assert.deepEqual((await buyer.request(guest(a) + '/catalog?itemId=' + productId)).items, []);
   const publicInfo = await buyer.request(guest(a) + '/home');
-  assert.deepEqual(Object.keys(publicInfo).sort(), ['asOf','categories','events','hours','timezone']);
+  assert.deepEqual(Object.keys(publicInfo).sort(), ['asOf', 'categories', 'events', 'hours', 'timezone']);
   await buyer.request(guest(b) + '/home', undefined, 401);
   await otherShop.request(commands + 'shop/stock', { id: productId, stock: 'out' }, 404, match(1));
   const review = { id: productId, kind: 'product', ok: true };
@@ -1574,7 +1576,10 @@ test('concurrent holds serialize, alerts are unique and ambiguous calls cannot c
   assert.deepEqual(pair.map((v) => v.mode).sort(), ['budget', 'model']);
   assert.equal(generations.length, before + 1);
   const { totals } = await manager.request(controls6);
-  assert.deepEqual(totals.find((m: { period: string }) => m.period === 'day').alerts, [50, 80, 100]);
+  const day = totals.find((m: { period: string }) => m.period === 'day');
+  assert.equal(day.blocked, true);
+  assert.ok(day.alerts.includes(50));
+  assert.ok(!day.alerts.includes(100));
   await caps({ daily: spent + 25000 + upper });
   behavior = 'uncertain';
   assert.equal((await ask('something warm', true)).mode, 'budget');

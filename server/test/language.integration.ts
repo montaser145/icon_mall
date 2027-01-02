@@ -175,3 +175,30 @@ test('the paid model is asked only when the words are not understood', () => {
   for (const text of ['بدي إشي يدفيني', 'بدي هدية لأمي', 'وين بصف سيارتي', 'معزوم على عرس ومش عارف شو ألبس'])
     assert.equal(asks(text), true, text);
 });
+
+test('P16.4.4 price direction and spoken ceilings', () => {
+  for (const [q, min, max] of [
+    ['قهوة ما تزيد عن ١٠', null, 1000],
+    ['قهوة فوق ٢٠ شيكل', 2001, null],
+    ['قهوة أغلى من ٢٠ شيكل', 2001, null],
+    ['قهوة من 20 شيكل وطالع', 2000, null],
+    ['قهوة ما بتزيد عن عشرة', null, 1000],
+    ['قهوة فوق ١٥٫٥', 1551, null],
+    ['قهوة مش أغلى من ١٠', null, 1000],
+    ['قهوة ما تقل عن ٢٠', 2000, null],
+    ['coffee over 20', 2001, null],
+  ] as const) {
+    const c = read(q);
+    assert.deepEqual([c.minMinor, c.maxMinor], [min, max], q);
+  }
+});
+test('P16.4.4 floors, groups and option counts cannot become model budgets', () => {
+  const model = { ...read('قهوة'), floor: 2, people: 2, maxMinor: 200 };
+  for (const phrase of ['بالطابق ٢', 'لـ ٢ أشخاص', '٢ خيارات', 'floor 2', 'for 2 people', 'عند البوابة ٢']) {
+    const c = grounded(model, 'بدي إشي يدفيني ' + phrase);
+    assert.equal(c.maxMinor, null, phrase);
+  }
+  assert.equal(grounded(model, 'بالطابق ٢').people, null);
+  assert.equal(grounded(model, '٢ أشخاص').floor, null);
+  assert.equal(grounded(model, 'بالطابق ٢ بسعر ٢ شيكل').maxMinor, 200);
+});

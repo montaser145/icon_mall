@@ -2,7 +2,18 @@ import { policy } from './agentSettings.ts';
 import { agentRoutes, perVisit } from './agent.ts';
 import type { Engine } from './agentProvider.ts';
 import { catalogVisitor, type MallClock } from './catalog.ts';
-import { anchor, slug, directory, route, cachedRoute, visitMarker, type Marker } from './directory.ts';
+import {
+  anchor,
+  slug,
+  directory,
+  route,
+  cachedRoute,
+  visitMarker,
+  overview,
+  listed,
+  position,
+  type Marker,
+} from './directory.ts';
 import { randomUUID, randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { sql } from 'drizzle-orm';
@@ -60,6 +71,44 @@ export function guestRoutes(app: FastifyInstance, db: DB, config: Settings, prov
     return { subject: digest(mall + ':' + device), digest: digest(token) };
   });
   const endpoint = '/v1/visitor/:mallId/session';
+  // Share the verified origin with directions, the assistant and the active journey.
+  // A manual starting point is not a completed stop. A later QR or arrival replaces it.
+  app.post('/v1/visitor/:mallId/location', { config: { rateLimit: perVisit } }, async (r) => {
+    const { mallId } = mallParams.parse(r.params);
+    const input = z
+      .strictObject({ version: z.uuid(), revision: z.int().nonnegative(), node: z.uuid().nullable() })
+      .parse(r.body);
+    const device = opaque.safeParse(read(r, 'icon_device')).data;
+    const bearer = opaque.safeParse(read(r, 'icon_guest_' + mallId)).data;
+    requireAccess(device && bearer, 401);
+    const data = await db.transaction(async (tx) => {
+      const {
+        rows: [v],
+      } = await tx.execute<{
+        id: string;
+        map_id: string;
+        revision: number;
+        asset: string;
+        generation: string;
+      }>(sql`select * from visitor_read(${mallId},${digest(mallId + ':' + device)},${digest(bearer)},true)`);
+      requireAccess(v, 401);
+      requireAccess(v.map_id === input.version && v.revision === input.revision, 409);
+      const map = { id: v.map_id, revision: v.revision, asset: v.asset, generation: v.generation };
+      const stores = await listed(tx, map);
+      if (input.node)
+        requireAccess(
+          stores.some((s) => s.nodeId === input.node && s.shapeId) ||
+            (await overview(tx, map)).places.some((p) => p.id === input.node),
+          404,
+        );
+      const saved =
+        await tx.execute(sql`update guest_session set arrived_map=${input.node ? map.id : null}, arrived_node=${input.node},arrived_revision=null,qr_id=null
+        where id=${v.id} and expires_at>clock_timestamp() and revoked_at is null and exists(select 1 from map_version where id=${map.id} and published_at is not null and revision=${map.revision}) returning id`);
+      requireAccess(saved.rows.length, 409);
+      return { location: await position(tx, v.id, map, stores) };
+    });
+    return { ok: true, requestId: r.id, data };
+  });
   for (const view of ['directory', 'route', 'catalog', 'home'] as const) {
     // Everyone on the mall Wi-Fi shares one address, and open pages refresh every minute.
     const shared = { config: { rateLimit: perVisit } };

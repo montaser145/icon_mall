@@ -215,6 +215,72 @@ test('setup', async () => {
   await save();
   guest = await visitor();
 });
+test('P16.4.4 only suggest within hard bounds, switch products and replay asides', async () => {
+  const who = await visitor();
+  for (const q of ['قهوة فوق ٢٠ شيكل', 'قهوة ما تزيد عن ١٠', 'قهوة من 20 شيكل وطالع']) {
+    assert.equal((await ask(who, q)).cards.length, 0, q);
+  }
+  assert.equal((await ask(who, 'ما معي غير ٥٠ شيكل وبدي ورد')).cards[0]?.priceMinor, 4500);
+  for (const q of ['بدي قهوة بدون سكر', 'بدي بيتزا بدون لحمة']) {
+    const reply = await ask(who, q);
+    assert.equal(reply.cards.length, 0);
+    assert.match(reply.message, /المكونات/);
+  }
+  const above = await ask(who, 'قهوة فوق ١٠ شيكل');
+  assert.equal(above.cards[0]?.priceMinor, 1500);
+  assert.equal(above.memory.active.current.minMinor, 1001);
+  assert.equal(above.memory.active.current.maxMinor, null);
+  const conversation = randomUUID();
+  const send = async (message: string, revision: number, key = randomUUID()) =>
+    (
+      await who('visitor/' + mall + '/agent', { ...text(message), conversation, revision }, 200, {
+        'idempotency-key': key,
+      })
+    ).data;
+  await send('بدي ورد', 0);
+  await send('أقل من ٤٠ شيكل', 1);
+  await send('لا خليها ٥٠', 2);
+  assert.equal((await send('بدي قهوة بدل الورد', 3)).cards[0]?.priceMinor, 1500);
+  await send('غيرها', 4);
+  assert.equal((await send('مش قهوة، قصدي بيتزا', 5)).cards[0]?.priceMinor, 6000);
+  const key = randomUUID();
+  const first = await send('شكرا', 6, key),
+    replay = await send('شكرا', 6, key);
+  assert.deepEqual([replay.message, replay.cards], [first.message, []]);
+  const current = (await who('visitor/' + mall + '/memory?lang=ar&conversation=' + conversation)).data;
+  assert.equal(current.result.message, first.message);
+  assert.equal((await send('أرخص', 7)).cards[0]?.priceMinor, 6000);
+});
+test('P16.4.4 a manual origin follows the current visit only, until another QR', async () => {
+  const who = await visitor(),
+    other = await visitor(),
+    path = 'visitor/' + mall + '/';
+  const { map, places } = (await who(path + 'directory')).data;
+  const location = { node: places[0].id, version: map.id, revision: map.revision };
+  const near = 'وين أقرب قهوة؟';
+  assert.equal((await ask(who, near)).action, 'set-location');
+  await who(path + 'location', location);
+  assert.equal((await ask(who, near)).cards[0]?.title, 'قهوة عربية');
+  assert.equal((await ask(other, near)).action, 'set-location');
+  await who(path + 'location', { ...location, node: randomUUID() }, 404);
+  await who(path + 'location', { ...location, revision: map.revision + 1 }, 409);
+  assert.equal((await who(path + 'directory')).data.location.manual, true);
+  await who(path + 'session', { zone: 'floor-0-gate-a' });
+  assert.equal((await who(path + 'directory')).data.location.slug, 'floor-0-gate-a');
+});
+test('P16.4.4 a refused reservation at zero spend is not a usage threshold', async () => {
+  const before = calls;
+  await save({ daily: 1 });
+  try {
+    assert.equal((await ask(await visitor(), 'بدي إشي يدفيني', true)).mode, 'budget');
+    const day = (await usage()).totals.find((r: { period: string }) => r.period === 'day');
+    assert.deepEqual(day.alerts, []);
+    assert.equal(day.blocked, true);
+    assert.equal(calls, before);
+  } finally {
+    await save();
+  }
+});
 test('a warm local question, fresh QR and impression have bounded database round trips', async () => {
   const who = client();
   trips = 0;
@@ -381,13 +447,13 @@ test('a busy provider neither uses the budget nor keeps being called', async () 
   assert.equal(held(end), held(start));
   assert.ok(calls - before <= 6, String(calls - before));
 });
-test('exhaustion raises the 100% alert, and a larger budget clears it', async () => {
+test('a rejected hold leaves the real thresholds alone and a larger budget clears the warning', async () => {
   guest = await visitor();
   provider.quiet = 0;
   await save({ daily: 1000 });
   assert.equal((await ask(guest, 'اشي دافي', true)).mode, 'budget');
   const day = async () => (await usage()).totals.find((t: { period: string }) => t.period === 'day').alerts;
-  assert.ok((await day()).includes(100));
+  assert.ok(!(await day()).includes(100));
   await save();
   assert.deepEqual(await day(), []);
 });

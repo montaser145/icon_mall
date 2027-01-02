@@ -505,7 +505,7 @@ export default function Agent({
             </article>
           ))}
           {data.action === 'set-location' && (
-            <a className="geo-chip" href="#v-map">
+            <a className="geo-chip" href="#v-map?return=agent">
               {t('حدّد موقعي', 'Set location')}
             </a>
           )}
@@ -553,7 +553,7 @@ export default function Agent({
               {t('خيارات أخرى', 'Other options')}
             </button>
           )}
-          {active?.current?.maxMinor != null && (
+          {(active?.current?.maxMinor != null || active?.current?.minMinor != null) && (
             <button
               className="geo-chip"
               disabled={!!busy}
